@@ -6,7 +6,7 @@ import urllib.request
 from email.message import Message
 from html.parser import HTMLParser
 from pathlib import Path
-from urllib.parse import urljoin
+from urllib.parse import urljoin, urlparse, unquote
 
 
 PRIMARY_URL = "http://redump.org/downloads/"
@@ -406,6 +406,19 @@ def get_content_disposition_filename(headers):
     return message.get_filename()
 
 
+def filename_from_url(url):
+    if not url:
+        return None
+
+    parsed = urlparse(url)
+    filename = Path(unquote(parsed.path)).name
+
+    if not filename:
+        return None
+
+    return filename
+
+
 def head_download_endpoint(url, timeout=120):
     request = urllib.request.Request(
         url,
@@ -415,6 +428,9 @@ def head_download_endpoint(url, timeout=120):
 
     with urllib.request.urlopen(request, timeout=timeout) as response:
         filename = get_content_disposition_filename(response.headers)
+
+        if not filename:
+            filename = filename_from_url(response.geturl())
 
         return {
             "url": url,
@@ -628,6 +644,108 @@ def write_redump_yaml_validation_gate(path, duplicates):
 
     path.write_text("".join(lines), encoding="utf-8")
 
+def platform_has_supported_content(info):
+    return bool(info.get("available"))
+
+
+def platform_availability(inventory, platform):
+    info = inventory["platforms"].get(platform)
+
+    if info is None:
+        return "missing"
+
+    if platform_has_supported_content(info):
+        return "available"
+
+    return "unavailable"
+
+
+def compare_redump_inventories(old_inventory, new_inventory):
+    old_platforms = set(old_inventory["platforms"])
+    new_platforms = set(new_inventory["platforms"])
+
+    added = sorted(new_platforms - old_platforms)
+    removed = sorted(old_platforms - new_platforms)
+
+    availability_changed = []
+
+    for platform in sorted(old_platforms & new_platforms):
+        old_status = platform_availability(old_inventory, platform)
+        new_status = platform_availability(new_inventory, platform)
+
+        if old_status != new_status:
+            availability_changed.append(
+                {
+                    "platform": platform,
+                    "from": old_status,
+                    "to": new_status,
+                }
+            )
+
+    return {
+        "added": added,
+        "removed": removed,
+        "availability_changed": availability_changed,
+    }
+
+
+def redump_inventory_has_changes(changes):
+    return bool(
+        changes["added"]
+        or changes["removed"]
+        or changes["availability_changed"]
+    )
+
+
+def write_redump_inventory_changes_gate(path, changes):
+    lines = [
+        "# dat-curator Redump inventory changes gate\n",
+        "#\n",
+        "# dat-curator stops while this file exists.\n",
+        "\n",
+        'status: "redump_inventory_changes_detected"\n',
+        "\n",
+        "message: >\n",
+        "  Changes were detected in the Redump downloads inventory.\n",
+        "  Review these changes, update redump.yaml if required, then delete this file\n",
+        "  and run dat-curator again.\n",
+        "\n",
+    ]
+
+    lines.append("added_platforms:\n")
+    if changes["added"]:
+        for platform in changes["added"]:
+            escaped = platform.replace('"', '\\"')
+            lines.append(f'  - "{escaped}"\n')
+    else:
+        lines.append("  []\n")
+
+    lines.append("\nremoved_platforms:\n")
+    if changes["removed"]:
+        for platform in changes["removed"]:
+            escaped = platform.replace('"', '\\"')
+            lines.append(f'  - "{escaped}"\n')
+    else:
+        lines.append("  []\n")
+
+    lines.append("\navailability_changed:\n")
+    if changes["availability_changed"]:
+        for item in changes["availability_changed"]:
+            escaped_platform = item["platform"].replace('"', '\\"')
+            lines.append(f'  - platform: "{escaped_platform}"\n')
+            lines.append(f'    from: "{item["from"]}"\n')
+            lines.append(f'    to: "{item["to"]}"\n')
+    else:
+        lines.append("  []\n")
+
+    lines.append("\nrequired_action:\n")
+    lines.append('  - "Review config/sources/redump_changes.yaml"\n')
+    lines.append('  - "Edit config/sources/redump.yaml if required"\n')
+    lines.append('  - "Delete config/sources/redump_changes.yaml"\n')
+    lines.append('  - "Run dat-curator again"\n')
+
+    path.write_text("".join(lines), encoding="utf-8")
+
 
 def initialise_redump_first_run(sources_dir, cache_dir, state_dir):
     project_root = sources_dir.parents[1]
@@ -691,7 +809,27 @@ def initialise_redump_first_run(sources_dir, cache_dir, state_dir):
         inventory = parse_redump_inventory(html, base_url)
         write_inventory_state(redump_state, inventory, html_source)
     else:
-        inventory = load_inventory_state(redump_state)
+        old_inventory = load_inventory_state(redump_state)
+
+        print("Checking Redump downloads inventory for changes...")
+        html, html_source, base_url = get_cached_or_fetch_html(cache_dir)
+        new_inventory = parse_redump_inventory(html, base_url)
+
+        changes = compare_redump_inventories(old_inventory, new_inventory)
+
+        if redump_inventory_has_changes(changes):
+            write_redump_inventory_changes_gate(redump_changes, changes)
+            write_inventory_state(redump_state, new_inventory, html_source)
+
+            print("Redump inventory changes detected.")
+            print(f"Details written to: {redump_changes}")
+            print()
+            print("Review redump_changes.yaml, update redump.yaml if needed,")
+            print("delete redump_changes.yaml, then run dat-curator again.")
+            return
+
+        inventory = new_inventory
+        write_inventory_state(redump_state, inventory, html_source)
 
     process_selected_redump_platforms(
         redump_yaml=redump_yaml,
