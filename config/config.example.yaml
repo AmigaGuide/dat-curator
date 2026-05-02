@@ -1,0 +1,22 @@
+# dat-curator configuration
+#
+# This file controls how DAT files and related content are deployed
+# for use with RomVault.
+
+romvault:
+  # Root folder used by RomVault to store DAT files
+  datroot_parent: "C:/Path/To/RomVault/DatRoot"
+
+  # Folder used by RomVault to scan for new content (CUE/GDI etc.)
+  # WARNING: RomVault may delete files from this folder during processing
+  tosort: "C:/Path/To/RomVault/ToSort"
+
+sources:
+  redump:
+    enabled: true
+
+    # Folder created under DatRoot for this ROM set
+    romset_folder: "Redump"
+
+    # Subfolder used for BIOS DAT files
+    bios_folder: "BIOS"
