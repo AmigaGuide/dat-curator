@@ -3,6 +3,16 @@
 # This file controls how DAT files and related content are deployed
 # for use with RomVault.
 
+archive:
+  # Number of archived versions to keep per platform
+  #
+  # -1 = keep all versions (no pruning)
+  #  1 = keep only the latest version
+  #  N = keep the latest N versions (e.g. 2, 3, 4, ...)
+  #
+  # 0 is not allowed
+  keep_versions: 5
+
 romvault:
   # Root folder used by RomVault to store DAT files
   datroot_parent: "C:/Path/To/RomVault/DatRoot"

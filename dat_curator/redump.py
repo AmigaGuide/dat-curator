@@ -3,14 +3,17 @@ import re
 import time
 import urllib.error
 import urllib.request
+import threading
 from email.message import Message
 from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import urljoin, urlparse, unquote
+from .deploy import DeploymentError, deploy_selected_redump_platforms
+from .utils import safe_folder_name, redump_archive_folder_name
 
 
 PRIMARY_URL = "http://redump.org/downloads/"
-MIRROR_URL = "https://old.redump.info/downloads/"
+MIRROR_URL = None
 
 CACHE_MAX_AGE_SECONDS = 24 * 60 * 60
 
@@ -136,6 +139,65 @@ class RedumpDownloadsParser(HTMLParser):
                 self.in_statistics_table = False
 
 
+def fetch_with_progress(url, logger, timeout_seconds=600):
+    result = {"html": None, "final_url": None, "error": None}
+    completed = threading.Event()
+
+    def worker():
+        try:
+            html, final_url = fetch_url(url, timeout=timeout_seconds)
+            result["html"] = html
+            result["final_url"] = final_url
+        except Exception as error:
+            result["error"] = error
+        finally:
+            completed.set()
+
+    thread = threading.Thread(target=worker, daemon=True)
+    thread.start()
+
+    start_time = time.time()
+
+    logger.log("Fetching Redump downloads page...")
+    logger.log("This page can take several minutes to generate. Please wait...")
+
+    while not completed.wait(timeout=60):
+        elapsed = int(time.time() - start_time)
+
+        if elapsed >= timeout_seconds:
+            raise TimeoutError("Redump downloads page timed out after 10 minutes.")
+
+        logger.log(f"Still waiting for Redump downloads page... ({elapsed}s elapsed)")
+
+    if result["error"]:
+        raise result["error"]
+
+    logger.log("Redump downloads page received.")
+
+    return result["html"], result["final_url"]
+
+
+def check_redump_homepage(logger):
+    logger.log("Checking Redump homepage: http://redump.org/")
+
+    try:
+        request = urllib.request.Request(
+            PRIMARY_URL.replace("/downloads/", "/"),
+            headers={"User-Agent": "dat-curator/0.1"},
+        )
+
+        with urllib.request.urlopen(request, timeout=30) as response:
+            if response.status == 200:
+                logger.log("Redump homepage is reachable.")
+                return True
+
+    except Exception as error:
+        logger.log(f"Redump homepage check failed: {error}")
+        return False
+
+    return False
+
+
 def fetch_url(url, timeout=120):
     request = urllib.request.Request(
         url,
@@ -146,7 +208,7 @@ def fetch_url(url, timeout=120):
         return response.read().decode("utf-8", errors="replace"), response.geturl()
 
 
-def get_cached_or_fetch_html(cache_dir):
+def get_cached_or_fetch_html(cache_dir, logger):
     cache_file = cache_dir / REDUMP_CACHE_HTML
     cache_meta_file = cache_dir / REDUMP_CACHE_META_JSON
 
@@ -164,32 +226,36 @@ def get_cached_or_fetch_html(cache_dir):
                 except json.JSONDecodeError:
                     pass
 
-            print(f"Using cached Redump downloads page from: {base_url}")
+            logger.log(f"Using cached Redump downloads page from: {base_url}")
             return cache_file.read_text(encoding="utf-8"), html_source, base_url
 
-    for url_name, url in (("primary", PRIMARY_URL), ("mirror", MIRROR_URL)):
-        try:
-            html, final_url = fetch_url(url)
-            cache_file.write_text(html, encoding="utf-8")
+    if not check_redump_homepage(logger):
+        raise RuntimeError(
+            "Redump homepage is not reachable. Please try again later."
+        )
 
-            cache_meta = {
-                "html_source": final_url,
-                "base_url": final_url,
-                "source_type": url_name,
-                "cached_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-            }
-            cache_meta_file.write_text(
-                json.dumps(cache_meta, indent=2, ensure_ascii=False),
-                encoding="utf-8",
-            )
+    html, final_url = fetch_with_progress(
+        PRIMARY_URL,
+        logger,
+        timeout_seconds=600,
+    )
 
-            print(f"Using Redump {url_name}: {final_url}")
-            return html, final_url, final_url
+    cache_file.write_text(html, encoding="utf-8")
 
-        except (urllib.error.URLError, TimeoutError) as error:
-            print(f"Redump {url_name} failed ({url}): {error}")
+    cache_meta = {
+        "html_source": final_url,
+        "base_url": final_url,
+        "source_type": "primary",
+        "cached_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+    }
 
-    raise RuntimeError("Unable to fetch Redump downloads page from primary or mirror URL.")
+    cache_meta_file.write_text(
+        json.dumps(cache_meta, indent=2, ensure_ascii=False),
+        encoding="utf-8",
+    )
+
+    logger.log(f"Using Redump live site: {final_url}")
+    return html, final_url, final_url
 
 
 def classify_content_link(link):
@@ -212,7 +278,6 @@ def parse_redump_inventory(html, base_url):
     inventory = {
         "source": "Redump",
         "primary_url": PRIMARY_URL,
-        "mirror_url": MIRROR_URL,
         "base_url": base_url,
         "supported_columns": sorted(SUPPORTED_COLUMNS.values()),
         "ignored_columns": sorted(IGNORED_COLUMNS),
@@ -316,7 +381,6 @@ def write_first_run_redump_yaml(path, supported_platforms, unavailable_platforms
 source:
   name: "Redump"
   primary_url: "{PRIMARY_URL}"
-  mirror_url: "{MIRROR_URL}"
 
 # Platforms listed here will be downloaded.
 # On first run this section is empty. Move wanted platforms here from "skip".
@@ -443,23 +507,57 @@ def head_download_endpoint(url, timeout=120):
         }
 
 
+def latest_local_dat_file(platform_folder, artefact_type):
+    if not platform_folder.exists():
+        return None, None
+
+    version_folders = [
+        folder for folder in platform_folder.iterdir()
+        if folder.is_dir()
+    ]
+
+    if not version_folders:
+        return None, None
+
+    version_folders.sort(key=lambda folder: folder.name, reverse=True)
+
+    for folder in version_folders:
+        for file_path in sorted(folder.iterdir()):
+            if not file_path.is_file():
+                continue
+
+            filename = file_path.name
+
+            if artefact_type == "datfile":
+                if " Datfile " in filename and " BIOS Datfile " not in filename:
+                    return filename, extract_version_from_filename(filename)
+
+            elif artefact_type == "bios_datfile":
+                if " BIOS Datfile " in filename:
+                    return filename, extract_version_from_filename(filename)
+
+    return None, None
+
+
 def extract_version_from_filename(filename):
     if not filename:
         return None
 
+    # Full timestamp, e.g. (2026-05-10 09-53-06)
     matches = re.findall(r"\((\d{4}-\d{2}-\d{2} \d{2}-\d{2}-\d{2})\)", filename)
-    if not matches:
-        return None
+    if matches:
+        return matches[-1]
 
-    return matches[-1]
+    # Date-only version, e.g. (2010-09-13)
+    matches = re.findall(r"\((\d{4}-\d{2}-\d{2})\)", filename)
+    if matches:
+        return matches[-1]
+
+    return None
 
 
 def version_folder_name(version):
     return version.replace(" ", "_")
-
-
-def safe_folder_name(name):
-    return re.sub(r'[<>:"/\\|?*]', "_", name).strip()
 
 
 def download_file(url, destination, timeout=300):
@@ -495,106 +593,200 @@ def get_all_related_artefacts(platform_info):
     return artefacts
 
 
-def process_selected_redump_platforms(redump_yaml, inventory, project_root):
+def process_redump_dat_type(
+    platform,
+    platform_info,
+    archive_root,
+    artefact_type,
+    label,
+    logger,
+):
+    url = get_single_url(platform_info, artefact_type)
+
+    if not url:
+        return None, False, False
+
+    logger.log(f"  {label}:")
+    logger.log(f"    URL: {url}")
+
+    try:
+        head = head_download_endpoint(url)
+    except (urllib.error.URLError, TimeoutError) as error:
+        logger.log(f"    Status: failed - {error}")
+        return None, False, True
+
+    online_filename = head["filename"]
+    online_version = extract_version_from_filename(online_filename)
+
+    platform_folder = archive_root / redump_archive_folder_name(platform, artefact_type)
+
+    local_filename, local_version = latest_local_dat_file(
+        platform_folder,
+        artefact_type,
+    )
+
+    if local_filename:
+        logger.log(f"    Local filename: {local_filename}")
+        logger.log(f"    Local version: {local_version}")
+    else:
+        logger.log("    Local filename: none")
+        logger.log("    Local version: none")
+
+    logger.log(f"    Online filename: {online_filename}")
+    logger.log(f"    Online version: {online_version}")
+
+    if not online_filename or not online_version:
+        logger.log("    Status: failed - unable to determine filename/version")
+        return None, False, True
+
+    version_folder = platform_folder / version_folder_name(online_version)
+    destination = version_folder / online_filename
+
+    if destination.exists():
+        logger.log("    Status: skipped - already obtained")
+        return version_folder, False, False
+
+    version_folder.mkdir(parents=True, exist_ok=True)
+
+    logger.log("    Status: downloading")
+
+    try:
+        download_file(url, destination)
+    except (urllib.error.URLError, TimeoutError) as error:
+        logger.log(f"    Status: failed - {error}")
+        return None, False, True
+
+    logger.log(f"    Saved to: {destination}")
+
+    return version_folder, True, False
+
+
+def process_selected_redump_platforms(redump_yaml, inventory, project_root, logger):
     selected_platforms = parse_simple_yaml_list(redump_yaml, "download")
 
     if not selected_platforms:
-        print("No Redump platforms selected for download.")
+        logger.log("No Redump platforms selected for download.")
         print("Edit config/sources/redump.yaml and move platforms into the download section.")
         return
 
     archive_root = project_root / "data" / "archive" / "redump"
     archive_root.mkdir(parents=True, exist_ok=True)
 
-    print("Loaded Redump configuration.")
-    print(f"Selected platforms: {len(selected_platforms)}")
+    changed_platforms = set()
+    redump_errors = False
+
+    logger.log("Loaded Redump configuration.")
+    logger.log(f"Selected platforms: {len(selected_platforms)}")
 
     for platform in selected_platforms:
         print()
-        print(f"Checking Redump platform: {platform}")
+        logger.log(f"Checking Redump platform: {platform}")
 
         platform_info = inventory["platforms"].get(platform)
         if not platform_info:
-            print("  Status: skipped - platform not found in Redump inventory")
+            logger.log("  Status: skipped - platform not found in Redump inventory")
+            redump_errors = True
             continue
 
-        dat_url = get_single_url(platform_info, "datfile")
+        main_version_folder, main_dat_changed, main_dat_error = process_redump_dat_type(
+            platform=platform,
+            platform_info=platform_info,
+            archive_root=archive_root,
+            artefact_type="datfile",
+            label="DAT",
+            logger=logger,
+        )
 
-        if not dat_url:
-            print("  DAT:")
-            print("    Status: skipped - no DAT endpoint available")
+        if main_dat_error or main_version_folder is None:
+            redump_errors = True
             continue
 
-        print("  DAT:")
-        print(f"    URL: {dat_url}")
+        if main_dat_changed:
+            changed_platforms.add(platform)
 
-        try:
-            dat_head = head_download_endpoint(dat_url)
-        except (urllib.error.URLError, TimeoutError) as error:
-            print(f"    Status: failed - {error}")
+        bios_version_folder, bios_dat_changed, bios_dat_error = process_redump_dat_type(
+            platform=platform,
+            platform_info=platform_info,
+            archive_root=archive_root,
+            artefact_type="bios_datfile",
+            label="bios_datfile",
+            logger=logger,
+        )
+
+        if bios_dat_error:
+            redump_errors = True
             continue
 
-        dat_filename = dat_head["filename"]
-        dat_version = extract_version_from_filename(dat_filename)
+        if bios_dat_changed:
+            changed_platforms.add(platform)
 
-        print(f"    Filename: {dat_filename}")
-        print(f"    Online version: {dat_version}")
-
-        if not dat_filename or not dat_version:
-            print("    Status: failed - unable to determine DAT filename/version")
-            continue
-
-        platform_folder = archive_root / safe_folder_name(platform)
-        version_folder = platform_folder / version_folder_name(dat_version)
-
-        dat_destination = version_folder / dat_filename
-
-        if dat_destination.exists():
-            print("    Status: skipped - already obtained")
-
+        if not main_dat_changed:
             for artefact in get_all_related_artefacts(platform_info):
-                if artefact["type"] == "datfile":
+                if artefact["type"] in ("datfile", "bios_datfile"):
                     continue
 
-                print(f"  {artefact['type']}:")
-                print("    Status: skipped - DAT unchanged")
+                logger.log(f"  {artefact['type']}:")
+                logger.log("    Status: skipped - DAT unchanged")
 
             continue
 
-        version_folder.mkdir(parents=True, exist_ok=True)
-
-        print("    Status: downloading")
-        download_file(dat_url, dat_destination)
-        print(f"    Saved to: {dat_destination}")
+        version_folder = main_version_folder
 
         for artefact in get_all_related_artefacts(platform_info):
-            if artefact["type"] == "datfile":
+            if artefact["type"] in ("datfile", "bios_datfile"):
                 continue
 
-            print(f"  {artefact['type']}:")
-            print(f"    URL: {artefact['url']}")
+            logger.log(f"  {artefact['type']}:")
+            logger.log(f"    URL: {artefact['url']}")
 
             try:
                 artefact_head = head_download_endpoint(artefact["url"])
             except (urllib.error.URLError, TimeoutError) as error:
-                print(f"    Status: failed - {error}")
+                logger.log(f"    Status: failed - {error}")
+                redump_errors = True
                 continue
 
             artefact_filename = artefact_head["filename"]
 
             if not artefact_filename:
-                print("    Status: failed - unable to determine filename")
+                logger.log("    Status: failed - unable to determine filename")
+                redump_errors = True
                 continue
 
             artefact_destination = version_folder / artefact_filename
 
             if artefact_destination.exists():
-                print("    Status: skipped - already obtained")
+                logger.log("    Status: skipped - already obtained")
                 continue
 
-            print("    Status: downloading")
-            download_file(artefact["url"], artefact_destination)
-            print(f"    Saved to: {artefact_destination}")
+            logger.log("    Status: downloading")
+
+            try:
+                download_file(artefact["url"], artefact_destination)
+            except (urllib.error.URLError, TimeoutError) as error:
+                logger.log(f"    Status: failed - {error}")
+                redump_errors = True
+                continue
+
+            logger.log(f"    Saved to: {artefact_destination}")
+
+    if redump_errors:
+        print()
+        logger.log("Redump processing completed with errors.")
+        logger.log("Deployment skipped to avoid updating RomVault from a partial source run.")
+        return
+
+    try:
+        deploy_selected_redump_platforms(
+            project_root=project_root,
+            selected_platforms=selected_platforms,
+            changed_platforms=changed_platforms,
+            logger=logger,
+        )
+    except DeploymentError as error:
+        print()
+        logger.log(f"Deployment failed: {error}")
+        return
 
 
 def find_duplicate_platform_entries(redump_yaml):
@@ -643,6 +835,7 @@ def write_redump_yaml_validation_gate(path, duplicates):
             lines.append(f'      - "{section}"\n')
 
     path.write_text("".join(lines), encoding="utf-8")
+
 
 def platform_has_supported_content(info):
     return bool(info.get("available"))
@@ -747,7 +940,7 @@ def write_redump_inventory_changes_gate(path, changes):
     path.write_text("".join(lines), encoding="utf-8")
 
 
-def initialise_redump_first_run(sources_dir, cache_dir, state_dir):
+def initialise_redump_first_run(sources_dir, cache_dir, state_dir, logger):
     project_root = sources_dir.parents[1]
 
     redump_yaml = sources_dir / REDUMP_YAML
@@ -755,17 +948,17 @@ def initialise_redump_first_run(sources_dir, cache_dir, state_dir):
     redump_state = state_dir / REDUMP_STATE_JSON
 
     if redump_changes.exists():
-        print("Redump changes gate detected.")
-        print(f"Review and delete this file before running again: {redump_changes}")
+        logger.log("Redump changes gate detected.")
+        logger.log(f"Review and delete this file before running again: {redump_changes}")
         return
 
     if not redump_yaml.exists():
-        print("Fetching Redump downloads page...")
+        #print("Fetching Redump downloads page...")
         
-        html, html_source, base_url = get_cached_or_fetch_html(cache_dir)
-        print(f"Redump source used: {html_source}")
+        html, html_source, base_url = get_cached_or_fetch_html(cache_dir, logger)
+        logger.log(f"Redump source used: {html_source}")
 
-        print("Parsing Redump platform inventory...")
+        logger.log("Parsing Redump platform inventory...")
         inventory = parse_redump_inventory(html, base_url)        
         
         supported_platforms, unavailable_platforms = split_platforms(inventory)
@@ -779,10 +972,10 @@ def initialise_redump_first_run(sources_dir, cache_dir, state_dir):
         write_first_run_changes_yaml(redump_changes)
         write_inventory_state(redump_state, inventory, html_source)
 
-        print("Redump first-run setup complete.")
-        print(f"Created: {redump_yaml}")
-        print(f"Created: {redump_changes}")
-        print(f"Created: {redump_state}")
+        logger.log("Redump first-run setup complete.")
+        logger.log(f"Created: {redump_yaml}")
+        logger.log(f"Created: {redump_changes}")
+        logger.log(f"Created: {redump_state}")
         print()
         print("Next step:")
         print("  Edit config/sources/redump.yaml")
@@ -804,15 +997,15 @@ def initialise_redump_first_run(sources_dir, cache_dir, state_dir):
         return
 
     if not redump_state.exists():
-        print("Redump state missing. Rebuilding from downloads page...")
-        html, html_source, base_url = get_cached_or_fetch_html(cache_dir)
+        logger.log("Redump state missing. Rebuilding from downloads page...")
+        html, html_source, base_url = get_cached_or_fetch_html(cache_dir, logger)
         inventory = parse_redump_inventory(html, base_url)
         write_inventory_state(redump_state, inventory, html_source)
     else:
         old_inventory = load_inventory_state(redump_state)
 
-        print("Checking Redump downloads inventory for changes...")
-        html, html_source, base_url = get_cached_or_fetch_html(cache_dir)
+        logger.log("Checking Redump downloads inventory for changes...")
+        html, html_source, base_url = get_cached_or_fetch_html(cache_dir, logger)
         new_inventory = parse_redump_inventory(html, base_url)
 
         changes = compare_redump_inventories(old_inventory, new_inventory)
@@ -835,4 +1028,5 @@ def initialise_redump_first_run(sources_dir, cache_dir, state_dir):
         redump_yaml=redump_yaml,
         inventory=inventory,
         project_root=project_root,
+        logger=logger,
     )

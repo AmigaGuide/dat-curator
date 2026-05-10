@@ -2,6 +2,7 @@ from pathlib import Path
 import shutil
 
 from .redump import initialise_redump_first_run
+from .logger import Logger
 
 
 PROJECT_ROOT = Path.cwd()
@@ -40,14 +41,27 @@ def main():
     ensure_folders()
     create_main_config_if_missing()
 
+    logger = Logger(LOGS_DIR)   # ← create first
+
+    logger.log("dat-curator started.")  # ← now safe
+
     redump_yaml = SOURCES_DIR / "redump.yaml"
 
     if not redump_yaml.exists():
-        print("dat-curator: first run detected.")
-        print("Initialising Redump source...\n")
+        logger.log("dat-curator: first run detected.")
+        logger.log("Initialising Redump source...")
 
-    initialise_redump_first_run(
-        sources_dir=SOURCES_DIR,
-        cache_dir=CACHE_DIR,
-        state_dir=STATE_DIR,
-    )
+    try:
+        initialise_redump_first_run(
+            sources_dir=SOURCES_DIR,
+            cache_dir=CACHE_DIR,
+            state_dir=STATE_DIR,
+            logger=logger,
+        )
+    except KeyboardInterrupt:
+        print()
+        logger.log("User aborted (Ctrl+C). dat-curator stopped.")
+    except RuntimeError as error:
+        print()
+        logger.log("dat-curator stopped.")
+        logger.log(str(error))
