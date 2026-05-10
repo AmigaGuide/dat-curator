@@ -216,8 +216,9 @@ def copy_artefact_to_tosort(source_path, tosort_folder):
     return destination
 
 
-def prune_archive_versions(platform_archive_folder, keep_versions):
+def prune_archive_versions(platform_archive_folder, keep_versions, logger):
     if keep_versions == -1:
+        logger.log(f"    Archive pruning skipped: keep_versions is -1")
         return []
 
     if keep_versions < 1:
@@ -239,6 +240,10 @@ def prune_archive_versions(platform_archive_folder, keep_versions):
     for folder in folders_to_remove:
         shutil.rmtree(folder)
         removed.append(folder)
+        logger.log(f"    Pruned old archive version: {folder}")
+
+    if not removed:
+        logger.log("    Archive pruning: no old versions to remove")
 
     return removed
 
@@ -293,13 +298,12 @@ def deploy_redump_version_folder(project_root, platform, version_folder, copy_ar
         logger.log("    Nothing deployed.")
 
     platform_archive_folder = version_folder.parent
-    removed = prune_archive_versions(
-        platform_archive_folder,
-        config["keep_versions"],
-    )
 
-    for folder in removed:
-        logger.log(f"    Pruned old archive version: {folder}")
+    removed = prune_archive_versions(
+        platform_archive_folder=platform_archive_folder,
+        keep_versions=config["keep_versions"],
+        logger=logger,
+    )
 
 
 def latest_version_folder(platform_archive_folder):
