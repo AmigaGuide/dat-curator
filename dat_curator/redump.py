@@ -9,7 +9,7 @@ from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import urljoin, urlparse, unquote
 from .deploy import DeploymentError, deploy_selected_redump_platforms
-from .utils import safe_folder_name, redump_archive_folder_name
+from .utils import redump_archive_folder_name
 
 
 PRIMARY_URL = "http://redump.org/downloads/"
@@ -170,7 +170,7 @@ def fetch_with_progress(url, logger, timeout_seconds=600):
         logger.log(f"Still waiting for Redump downloads page... ({elapsed}s elapsed)")
 
     if result["error"]:
-        raise result["error"]
+        raise RuntimeError(result["error"])
 
     logger.log("Redump downloads page received.")
 
@@ -704,7 +704,7 @@ def process_selected_redump_platforms(redump_yaml, inventory, project_root, logg
         if main_dat_changed:
             changed_platforms.add(platform)
 
-        bios_version_folder, bios_dat_changed, bios_dat_error = process_redump_dat_type(
+        _, bios_dat_changed, bios_dat_error = process_redump_dat_type(
             platform=platform,
             platform_info=platform_info,
             archive_root=archive_root,
@@ -953,14 +953,12 @@ def initialise_redump_first_run(sources_dir, cache_dir, state_dir, logger):
         return
 
     if not redump_yaml.exists():
-        #print("Fetching Redump downloads page...")
-        
         html, html_source, base_url = get_cached_or_fetch_html(cache_dir, logger)
         logger.log(f"Redump source used: {html_source}")
 
         logger.log("Parsing Redump platform inventory...")
-        inventory = parse_redump_inventory(html, base_url)        
-        
+        inventory = parse_redump_inventory(html, base_url)
+
         supported_platforms, unavailable_platforms = split_platforms(inventory)
 
         write_first_run_redump_yaml(

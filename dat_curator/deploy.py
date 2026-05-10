@@ -2,7 +2,7 @@ import re
 import shutil
 import zipfile
 from pathlib import Path
-from .utils import safe_folder_name, redump_archive_folder_name
+from .utils import redump_archive_folder_name
 
 
 VALID_DAT_SUFFIXES = {".dat", ".xml"}
@@ -218,7 +218,7 @@ def copy_artefact_to_tosort(source_path, tosort_folder):
 
 def prune_archive_versions(platform_archive_folder, keep_versions, logger):
     if keep_versions == -1:
-        logger.log(f"    Archive pruning skipped: keep_versions is -1")
+        logger.log("    Archive pruning skipped: keep_versions is -1")
         return []
 
     if keep_versions < 1:
@@ -248,7 +248,7 @@ def prune_archive_versions(platform_archive_folder, keep_versions, logger):
     return removed
 
 
-def deploy_redump_version_folder(project_root, platform, version_folder, copy_artefacts, logger):
+def deploy_redump_version_folder(project_root, version_folder, copy_artefacts, logger):
     config = load_deployment_config(project_root)
 
     redump_datroot = (
@@ -299,7 +299,7 @@ def deploy_redump_version_folder(project_root, platform, version_folder, copy_ar
 
     platform_archive_folder = version_folder.parent
 
-    removed = prune_archive_versions(
+    prune_archive_versions(
         platform_archive_folder=platform_archive_folder,
         keep_versions=config["keep_versions"],
         logger=logger,
@@ -347,7 +347,6 @@ def deploy_selected_redump_platforms(project_root, selected_platforms, changed_p
 
             deploy_redump_version_folder(
                 project_root=project_root,
-                platform=platform,
                 version_folder=version_folder,
                 copy_artefacts=platform in changed_platforms,
                 logger=logger,
@@ -360,7 +359,6 @@ def deploy_selected_redump_platforms(project_root, selected_platforms, changed_p
 
             deploy_redump_version_folder(
                 project_root=project_root,
-                platform=platform,
                 version_folder=bios_version_folder,
                 copy_artefacts=False,
                 logger=logger,

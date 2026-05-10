@@ -10,4 +10,3 @@ def redump_archive_folder_name(platform, artefact_type):
         return safe_folder_name(f"{platform} BIOS")
 
     return safe_folder_name(platform)
-
