@@ -1,8 +1,9 @@
-from pathlib import Path
+import argparse
 import shutil
+from pathlib import Path
 
-from .redump import initialise_redump_first_run
 from .logger import Logger
+from .redump import initialise_redump_first_run
 
 
 PROJECT_ROOT = Path.cwd()
@@ -23,13 +24,13 @@ def ensure_folders():
         folder.mkdir(parents=True, exist_ok=True)
 
 
-def create_main_config_if_missing():
+def create_main_config_if_missing(logger):
     if CONFIG_FILE.exists():
         return
 
     if CONFIG_EXAMPLE_FILE.exists():
         shutil.copyfile(CONFIG_EXAMPLE_FILE, CONFIG_FILE)
-        print(f"Created local config from template: {CONFIG_FILE}")
+        logger.log(f"Created local config from template: {CONFIG_FILE}")
         return
 
     raise FileNotFoundError(
@@ -37,30 +38,93 @@ def create_main_config_if_missing():
     )
 
 
-def main():
-    ensure_folders()
-    create_main_config_if_missing()
+def build_parser():
+    parser = argparse.ArgumentParser(
+        prog="dat-curator",
+        description="Curated DAT acquisition and deployment helper for ROM managers.",
+    )
 
-    logger = Logger(LOGS_DIR)   # ← create first
+    subparsers = parser.add_subparsers(
+        dest="command",
+        metavar="command",
+    )
 
-    logger.log("dat-curator started.")  # ← now safe
+    subparsers.add_parser(
+        "redump",
+        help="Check/download Redump content and deploy it to RomVault.",
+    )
 
+    subparsers.add_parser(
+        "nointro",
+        help="Check/download No-Intro content. Not implemented yet.",
+    )
+
+    subparsers.add_parser(
+        "deploy",
+        help="Deploy local archive content only, without online checks. Not implemented yet.",
+    )
+
+    subparsers.add_parser(
+        "all",
+        help="Run all enabled sources. Currently runs Redump only.",
+    )
+
+    return parser
+
+
+def run_redump(logger):
     redump_yaml = SOURCES_DIR / "redump.yaml"
 
     if not redump_yaml.exists():
-        logger.log("dat-curator: first run detected.")
+        logger.log("dat-curator: Redump first run detected.")
         logger.log("Initialising Redump source...")
 
+    initialise_redump_first_run(
+        sources_dir=SOURCES_DIR,
+        cache_dir=CACHE_DIR,
+        state_dir=STATE_DIR,
+        logger=logger,
+    )
+
+
+def main():
+    ensure_folders()
+
+    logger = Logger(LOGS_DIR)
+    logger.log("dat-curator started.")
+
     try:
-        initialise_redump_first_run(
-            sources_dir=SOURCES_DIR,
-            cache_dir=CACHE_DIR,
-            state_dir=STATE_DIR,
-            logger=logger,
-        )
+        create_main_config_if_missing(logger)
+    except FileNotFoundError as error:
+        logger.log("dat-curator stopped.")
+        logger.log(str(error))
+        return
+
+    parser = build_parser()
+    args = parser.parse_args()
+
+    if args.command is None:
+        parser.print_help()
+        return
+
+    try:
+        if args.command == "redump":
+            run_redump(logger)
+
+        elif args.command == "nointro":
+            logger.log("No-Intro support is not implemented yet.")
+
+        elif args.command == "deploy":
+            logger.log("Local-only deployment is not implemented yet.")
+
+        elif args.command == "all":
+            logger.log("Running all enabled sources.")
+            run_redump(logger)
+
     except KeyboardInterrupt:
         print()
         logger.log("User aborted (Ctrl+C). dat-curator stopped.")
+
     except RuntimeError as error:
         print()
         logger.log("dat-curator stopped.")
