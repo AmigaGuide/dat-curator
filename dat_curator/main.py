@@ -1,9 +1,11 @@
 import argparse
 import shutil
 from pathlib import Path
+import urllib.error
 
 from .logger import Logger
 from .redump import initialise_redump_first_run
+from .nointro import run_nointro
 
 
 PROJECT_ROOT = Path.cwd()
@@ -112,7 +114,11 @@ def main():
             run_redump(logger)
 
         elif args.command == "nointro":
-            logger.log("No-Intro support is not implemented yet.")
+            run_nointro(
+                logger=logger,
+                sources_dir=SOURCES_DIR,
+                state_dir=STATE_DIR,
+            )
 
         elif args.command == "deploy":
             logger.log("Local-only deployment is not implemented yet.")
@@ -124,6 +130,11 @@ def main():
     except KeyboardInterrupt:
         print()
         logger.log("User aborted (Ctrl+C). dat-curator stopped.")
+
+    except urllib.error.URLError as error:
+        print()
+        logger.log("dat-curator stopped.")
+        logger.log(f"Network error: {error}")
 
     except RuntimeError as error:
         print()

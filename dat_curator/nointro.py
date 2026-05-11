@@ -1,0 +1,481 @@
+import json
+import re
+import urllib.request
+from html.parser import HTMLParser
+from urllib.parse import parse_qs, urljoin, urlparse
+
+
+NOINTRO_DOWNLOAD_URL = "https://datomatic.no-intro.org/index.php?page=download&s=64"
+SPECIAL_DATABASE_SECTION = "DATs not part of the database"
+
+
+class NointroDownloadParser(HTMLParser):
+    def __init__(self):
+        super().__init__()
+
+        self.entries = []
+        self.current_section = None
+        self.current_subcategory = None
+
+        self.in_row = False
+        self.current_row = None
+
+        self.in_td = False
+        self.current_cell = -1
+        self.current_td_colspan = None
+
+        self.in_bold = False
+        self.bold_text = []
+        self.cell_text = []
+
+    def handle_starttag(self, tag, attrs):
+        attrs = dict(attrs)
+
+        if tag == "tr":
+            class_name = attrs.get("class", "")
+
+            if class_name == "titlef":
+                self.in_row = False
+                self.current_row = None
+                return
+
+            if class_name == "discussion_section":
+                self.in_row = True
+                self.current_row = {"heading_candidate": True, "text": []}
+                return
+
+            if (
+                class_name in ("alternate1", "alternate2", "grey")
+                or self.current_section == SPECIAL_DATABASE_SECTION
+            ):
+                self.in_row = True
+                self.current_row = {
+                    "section": self.current_section,
+                    "subcategory": self.current_subcategory,
+                    "dat_url": None,
+                    "system_name": None,
+                    "details_text": "",
+                }
+                self.current_cell = -1
+                return
+
+        if self.in_row and tag == "td":
+            self.in_td = True
+            self.current_cell += 1
+            self.current_td_colspan = attrs.get("colspan")
+            self.cell_text = []
+
+        if self.in_row and tag == "a":
+            href = attrs.get("href")
+            if href:
+                full_url = urljoin(NOINTRO_DOWNLOAD_URL, href)
+                parsed = urlparse(full_url)
+                query = parse_qs(parsed.query)
+
+                is_standard_dat = query.get("op", [""])[0] == "dat"
+                is_direct_datset = "/datset/" in parsed.path
+
+                if is_standard_dat or is_direct_datset:
+                    if self.current_row is not None and "dat_url" in self.current_row:
+                        self.current_row["dat_url"] = full_url
+
+        if self.in_row and tag == "b":
+            self.in_bold = True
+            self.bold_text = []
+
+    def handle_endtag(self, tag):
+        if tag == "b" and self.in_bold:
+            self.in_bold = False
+            if self.current_row is not None and "system_name" in self.current_row:
+                self.current_row["system_name"] = clean_text("".join(self.bold_text))
+
+        if self.in_row and tag == "td":
+            text = clean_text("".join(self.cell_text))
+
+            if self.current_row is not None and self.current_row.get("heading_candidate"):
+                if text:
+                    if self.current_section == SPECIAL_DATABASE_SECTION:
+                        self.current_subcategory = text
+                    else:
+                        self.current_section = text
+                        self.current_subcategory = None
+
+            elif self.current_row is not None:
+                if (
+                    self.current_section == SPECIAL_DATABASE_SECTION
+                    and self.current_td_colspan == "4"
+                    and text
+                    and not self.current_row.get("dat_url")
+                ):
+                    self.current_subcategory = text
+                    self.current_row["subcategory_heading_only"] = True
+
+                elif self.current_cell >= 1:
+                    if text:
+                        existing = self.current_row.get("details_text", "")
+                        self.current_row["details_text"] = clean_text(f"{existing} {text}")
+
+                        if self.current_section == SPECIAL_DATABASE_SECTION:
+                            self.current_row["system_name"] = text
+                        elif not self.current_row.get("system_name"):
+                            self.current_row["system_name"] = text
+
+            self.in_td = False
+            self.current_td_colspan = None
+            self.cell_text = []
+
+        if tag == "tr" and self.in_row:
+            if self.current_row is not None:
+                if self.current_row.get("heading_candidate"):
+                    pass
+                elif self.current_row.get("subcategory_heading_only"):
+                    pass
+                elif self.current_row.get("system_name"):
+                    enrich_entry(self.current_row)
+                    self.entries.append(self.current_row)
+
+            self.in_row = False
+            self.current_row = None
+            self.current_cell = -1
+
+    def handle_data(self, data):
+        if self.in_row and self.current_row is not None:
+            if self.current_row.get("heading_candidate"):
+                self.current_row["text"].append(data)
+
+            if self.in_td:
+                self.cell_text.append(data)
+
+            if self.in_bold:
+                self.bold_text.append(data)
+
+
+def clean_text(value):
+    return " ".join(value.split())
+
+
+def yaml_quote(value):
+    escaped = value.replace("\\", "\\\\").replace('"', '\\"')
+    return f'"{escaped}"'
+
+
+def clean_special_section_system_name(system_name):
+    cleaned = system_name.strip()
+
+    # Remove final version/date bracket.
+    cleaned = re.sub(
+        r"\s*\((\d{4}-\d{2}-\d{2} \d{2}-\d{2}-\d{2}|\d{4}-\d{2}-\d{2}|\d{8})\)\s*$",
+        "",
+        cleaned,
+    )
+
+    # Remove trailing ROM count bracket, e.g. (9), (103), (2002).
+    cleaned = re.sub(r"\s*\(\d+\)\s*$", "", cleaned)
+
+    # Remove known attribution-style suffixes.
+    cleaned = re.sub(r"\s*\(SolidSnake\)\s*$", "", cleaned)
+
+    return cleaned.strip()
+
+
+def extract_special_section_version(system_name):
+    bracket_values = re.findall(r"\(([^()]*)\)", system_name)
+
+    for value in reversed(bracket_values):
+        value = value.strip()
+
+        if re.fullmatch(r"\d{4}-\d{2}-\d{2} \d{2}-\d{2}-\d{2}", value):
+            return value
+
+        if re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
+            return value
+
+        if re.fullmatch(r"\d{8}", value):
+            return value
+
+    return None
+
+
+def enrich_entry(entry):
+    details = entry.get("details_text", "")
+
+    match = re.search(
+        r"#([^~]+)~\s*([0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2})",
+        details,
+    )
+
+    if match:
+        entry["dat_number_raw"] = match.group(1).strip()
+        entry["timestamp"] = match.group(2).strip()
+    else:
+        entry["dat_number_raw"] = None
+        entry["timestamp"] = None
+
+    pc_match = re.search(r"P/C:\s*#(.+)$", details)
+    entry["pc_number_raw"] = pc_match.group(1).strip() if pc_match else None
+
+    if entry.get("dat_url"):
+        parsed = urlparse(entry["dat_url"])
+        query = parse_qs(parsed.query)
+        entry["system_id"] = query.get("s", [None])[0]
+    else:
+        entry["system_id"] = None
+
+    if entry.get("section") == SPECIAL_DATABASE_SECTION:
+        original_name = entry.get("system_name", "")
+        entry["display_name"] = original_name
+        entry["version"] = extract_special_section_version(original_name)
+        entry["system_name"] = clean_special_section_system_name(original_name)
+    else:
+        entry["display_name"] = entry.get("system_name")
+        entry["version"] = entry.get("timestamp")
+
+
+def fetch_nointro_download_page():
+    request = urllib.request.Request(
+        NOINTRO_DOWNLOAD_URL,
+        headers={"User-Agent": "dat-curator/0.1"},
+    )
+
+    with urllib.request.urlopen(request, timeout=60) as response:
+        return response.read().decode("utf-8", errors="replace")
+
+
+def parse_nointro_inventory(html):
+    parser = NointroDownloadParser()
+    parser.feed(html)
+    return parser.entries
+
+
+def grouped_sections(entries, include_available):
+    grouped = {}
+
+    for entry in entries:
+        has_dat = bool(entry.get("dat_url"))
+
+        if include_available and not has_dat:
+            continue
+
+        if not include_available and has_dat:
+            continue
+
+        section = entry.get("section") or "Unknown"
+        subcategory = entry.get("subcategory")
+        name = entry.get("system_name")
+
+        if subcategory:
+            grouped.setdefault(section, {}).setdefault(subcategory, []).append(name)
+        else:
+            grouped.setdefault(section, []).append(name)
+
+    return grouped
+
+
+def sort_grouped_sections(grouped):
+    sorted_grouped = {}
+
+    for section, value in grouped.items():
+        if isinstance(value, dict):
+            sorted_grouped[section] = {}
+
+            for subcategory, names in value.items():
+                if section == SPECIAL_DATABASE_SECTION:
+                    sorted_grouped[section][subcategory] = names
+                else:
+                    sorted_grouped[section][subcategory] = sorted(names, key=str.casefold)
+
+        else:
+            if section == SPECIAL_DATABASE_SECTION:
+                sorted_grouped[section] = value
+            else:
+                sorted_grouped[section] = sorted(value, key=str.casefold)
+
+    return sorted_grouped
+
+
+def empty_grouped_template(grouped):
+    template = {}
+
+    for section, value in grouped.items():
+        if isinstance(value, dict):
+            template[section] = {}
+
+            for subcategory in value:
+                template[section][subcategory] = []
+        else:
+            template[section] = []
+
+    return template
+
+
+def write_grouped_yaml_list(lines, heading, grouped):
+    lines.append(f"{heading}:")
+
+    if not grouped:
+        lines.append("  []")
+        return
+
+    for section, value in grouped.items():
+        lines.append(f"  {yaml_quote(section)}:")
+
+        if isinstance(value, dict):
+            for subcategory, names in value.items():
+                lines.append(f"    {yaml_quote(subcategory)}:")
+                if names:
+                    for name in names:
+                        lines.append(f"      - {yaml_quote(name)}")
+                else:
+                    lines.append("      []")
+        else:
+            if value:
+                for name in value:
+                    lines.append(f"    - {yaml_quote(name)}")
+            else:
+                lines.append("    []")
+
+
+def write_first_run_nointro_yaml(nointro_yaml, entries):
+    available = sort_grouped_sections(
+        grouped_sections(entries, include_available=True)
+    )
+    unavailable = sort_grouped_sections(
+        grouped_sections(entries, include_available=False)
+    )
+
+    download_template = empty_grouped_template(available)
+
+    lines = [
+        "# dat-curator No-Intro configuration",
+        "#",
+        "# This file was generated from the No-Intro DAT-o-MATIC downloads page.",
+        "#",
+        "# First-run instructions:",
+        '# - All available platforms have been placed in "skip" by default.',
+        '# - Move any platforms you want from "skip" to "download".',
+        "# - Categories and subcategories are preserved to match DAT-o-MATIC.",
+        "#",
+        "# For No-Intro, supported content currently means:",
+        "# - Standard DAT downloads only",
+        "#",
+        "# The following No-Intro DAT variants are intentionally ignored:",
+        "# - Parent/Clone DATs",
+        "# - Numbered DATs",
+        "# - Database exports",
+        "#",
+        "# Platforms under 'DATs not part of the database' may use",
+        "# non-standard version naming compared to normal DAT-o-MATIC entries.",
+        "",
+        "source:",
+        '  name: "No-Intro"',
+        f"  download_url: {yaml_quote(NOINTRO_DOWNLOAD_URL)}",
+        "",
+        "# Platforms listed here will be downloaded.",
+        '# On first run this section is empty. Move wanted platforms here from "skip".',
+    ]
+
+    write_grouped_yaml_list(lines, "download", download_template)
+    lines.append("")
+    lines.extend([
+        "",
+        "# Platforms listed here are available from No-Intro",
+        "# but will not be downloaded.",
+        '# Move platforms from here to "download" if you want them.',
+    ])    
+    write_grouped_yaml_list(lines, "skip", available)
+    lines.append("")
+    lines.extend([
+        "",
+        "# Platforms listed here are shown on DAT-o-MATIC",
+        "# but currently have no downloadable DAT available",
+        "# for dat-curator to obtain.",
+    ])    
+    write_grouped_yaml_list(lines, "unavailable", unavailable)
+    lines.append("")
+
+    nointro_yaml.write_text("\n".join(lines), encoding="utf-8")
+
+
+def write_nointro_inventory_json(inventory_json, entries):
+    data = {
+        "source": {
+            "name": "No-Intro",
+            "download_url": NOINTRO_DOWNLOAD_URL,
+        },
+        "entries": entries,
+    }
+
+    inventory_json.write_text(
+        json.dumps(data, indent=2, ensure_ascii=False),
+        encoding="utf-8",
+    )
+
+
+def print_nointro_inventory(entries, logger):
+    current_section = None
+    current_subcategory = None
+
+    for entry in entries:
+        section = entry.get("section") or "Unknown"
+        subcategory = entry.get("subcategory")
+
+        if section != current_section:
+            logger.log("")
+            logger.log(section)
+            current_section = section
+            current_subcategory = None
+
+        if subcategory and subcategory != current_subcategory:
+            logger.log(f"  {subcategory}")
+            current_subcategory = subcategory
+
+        system_id = entry.get("system_id") or "no-id"
+        timestamp = entry.get("timestamp") or "no timestamp"
+        version = entry.get("version") or "no version"
+
+        suffix = ""
+        if not entry.get("dat_url"):
+            suffix = " [unavailable]"
+
+        if section == SPECIAL_DATABASE_SECTION:
+            detail = f"[timestamp: {timestamp}] [version: {version}]{suffix}"
+        else:
+            detail = f"[{timestamp}]{suffix}"
+
+        if subcategory:
+            logger.log(f"    - {entry['system_name']} [s={system_id}] {detail}")
+        else:
+            logger.log(f"  - {entry['system_name']} [s={system_id}] {detail}")
+
+
+def run_nointro(logger, sources_dir, state_dir):
+    nointro_yaml = sources_dir / "nointro.yaml"
+    inventory_json = state_dir / "nointro_inventory.json"
+
+    logger.log("Fetching No-Intro DAT-o-MATIC download page...")
+    html = fetch_nointro_download_page()
+
+    logger.log("Parsing No-Intro platform inventory...")
+    entries = parse_nointro_inventory(html)
+
+    available_count = sum(1 for entry in entries if entry.get("dat_url"))
+    unavailable_count = len(entries) - available_count
+
+    logger.log(f"No-Intro entries found: {len(entries)}")
+    logger.log(f"No-Intro available entries: {available_count}")
+    logger.log(f"No-Intro unavailable entries: {unavailable_count}")
+
+    write_nointro_inventory_json(inventory_json, entries)
+    logger.log(f"Created/updated: {inventory_json}")
+
+    if not nointro_yaml.exists():
+        write_first_run_nointro_yaml(nointro_yaml, entries)
+        logger.log(f"Created: {nointro_yaml}")
+
+    print_nointro_inventory(entries, logger)
+
+    if nointro_yaml.exists():
+        print()
+        print("Next step:")
+        print("  Edit config/sources/nointro.yaml")
+        print("  Move wanted platforms from skip to download")
+        print("  Run dat-curator again")
