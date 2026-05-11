@@ -3,10 +3,17 @@ import re
 import urllib.request
 from html.parser import HTMLParser
 from urllib.parse import parse_qs, urljoin, urlparse
-
+import zipfile
+from pathlib import Path
 
 NOINTRO_DOWNLOAD_URL = "https://datomatic.no-intro.org/index.php?page=download&s=64"
 SPECIAL_DATABASE_SECTION = "DATs not part of the database"
+LOVE_PACK_PATTERN = "No-Intro Love Pack*.zip"
+SPECIAL_TO_LOVE_PACK_CATEGORY = {
+    "Old discontinued DATs": "Old discontinued DATs",
+    "Redump Custom DATs": "Redump Custom",
+    "Redump BIOS DATs": "Redump BIOS",
+}
 
 
 class NointroDownloadParser(HTMLParser):
@@ -150,6 +157,152 @@ class NointroDownloadParser(HTMLParser):
                 self.bold_text.append(data)
 
 
+def normalise_nointro_name(value):
+    value = clean_text(value)
+
+    # Remove trailing ROM/count bracket, e.g. (9), (103), (2002), (3776).
+    value = re.sub(r"\s*\(\d+\)\s*$", "", value)
+
+    return " ".join(value.casefold().split())
+
+
+def comparable_nointro_category(entry):
+    section = entry.get("section")
+    subcategory = entry.get("subcategory")
+
+    if section == SPECIAL_DATABASE_SECTION and subcategory:
+        return SPECIAL_TO_LOVE_PACK_CATEGORY.get(subcategory, subcategory)
+
+    return section
+
+
+def comparable_nointro_key(entry):
+    return (
+        normalise_nointro_name(comparable_nointro_category(entry) or ""),
+        normalise_nointro_name(entry.get("system_name", "")),
+    )
+
+
+def filter_special_entries_not_in_love_pack(special_entries, love_pack_entries):
+    love_pack_keys = {
+        comparable_nointro_key(entry)
+        for entry in love_pack_entries
+    }
+
+    return [
+        entry
+        for entry in special_entries
+        if comparable_nointro_key(entry) not in love_pack_keys
+    ]
+
+
+def find_latest_love_pack(incoming_dir):
+    love_packs = sorted(
+        incoming_dir.glob(LOVE_PACK_PATTERN),
+        key=lambda path: path.stat().st_mtime,
+        reverse=True,
+    )
+
+    return love_packs[0] if love_packs else None
+
+
+def extract_version_from_love_pack_filename(filename):
+    name = filename.removesuffix(".dat")
+
+    match = re.search(
+        r"\((\d{4}-\d{2}-\d{2} \d{2}-\d{2}-\d{2})\)$",
+        name,
+    )
+    if match:
+        return match.group(1)
+
+    match = re.search(r"\((\d{8}-\d{6})\)$", name)
+    if match:
+        return match.group(1)
+
+    match = re.search(r"\((\d{8})\)$", name)
+    if match:
+        return match.group(1)
+
+    match = re.search(r"\((\d{4}-\d{2}-\d{2})\)$", name)
+    if match:
+        return match.group(1)
+
+    return None
+
+
+def clean_love_pack_system_name(filename):
+    name = filename.removesuffix(".dat")
+
+    name = re.sub(
+        r"\s*\((\d{4}-\d{2}-\d{2} \d{2}-\d{2}-\d{2}|\d{8}-\d{6}|\d{8}|\d{4}-\d{2}-\d{2})\)$",
+        "",
+        name,
+    )
+
+    return name.strip()
+
+
+def parse_love_pack_zip(love_pack_path):
+    entries = []
+
+    with zipfile.ZipFile(love_pack_path, "r") as archive:        
+        
+        members = sorted(
+            archive.infolist(),
+            key=lambda item: item.filename.casefold(),
+        )
+
+        for member in members:        
+            if member.is_dir():
+                continue
+
+            member_path = Path(member.filename)
+
+            if member_path.name.lower() == "index.txt":
+                continue
+
+            if member_path.suffix.lower() != ".dat":
+                continue
+
+            parts = member_path.parts
+
+            if len(parts) < 2:
+                category = "Unknown"
+            else:
+                category = parts[0]
+
+            filename = member_path.name
+            display_name = filename.removesuffix(".dat")
+            system_name = clean_love_pack_system_name(filename)
+            version = extract_version_from_love_pack_filename(filename)
+
+            entries.append(
+                {
+                    "source": "love_pack",
+                    "section": category,
+                    "subcategory": None,
+                    "system_name": system_name,
+                    "display_name": display_name,
+                    "version": version,
+                    "timestamp": version,
+                    "dat_url": None,
+                    "zip_member": member.filename,
+                    "love_pack": love_pack_path.name,
+                }
+            )
+
+    return entries
+
+
+def datomatic_special_entries(entries):
+    return [
+        entry
+        for entry in entries
+        if entry.get("section") == SPECIAL_DATABASE_SECTION
+    ]
+
+
 def clean_text(value):
     return " ".join(value.split())
 
@@ -251,7 +404,7 @@ def grouped_sections(entries, include_available):
     grouped = {}
 
     for entry in entries:
-        has_dat = bool(entry.get("dat_url"))
+        has_dat = bool(entry.get("dat_url") or entry.get("zip_member"))
 
         if include_available and not has_dat:
             continue
@@ -433,7 +586,7 @@ def print_nointro_inventory(entries, logger):
         version = entry.get("version") or "no version"
 
         suffix = ""
-        if not entry.get("dat_url"):
+        if not (entry.get("dat_url") or entry.get("zip_member")):
             suffix = " [unavailable]"
 
         if section == SPECIAL_DATABASE_SECTION:
@@ -447,31 +600,70 @@ def print_nointro_inventory(entries, logger):
             logger.log(f"  - {entry['system_name']} [s={system_id}] {detail}")
 
 
-def run_nointro(logger, sources_dir, state_dir):
+def run_nointro(logger, sources_dir, state_dir, project_root):
     nointro_yaml = sources_dir / "nointro.yaml"
     inventory_json = state_dir / "nointro_inventory.json"
+    incoming_dir = project_root / "data" / "incoming" / "nointro"
+    incoming_dir.mkdir(parents=True, exist_ok=True)
+
+    latest_love_pack = find_latest_love_pack(incoming_dir)
+
+    if latest_love_pack:
+        logger.log(f"Using No-Intro Love Pack: {latest_love_pack}")
+        love_pack_entries = parse_love_pack_zip(latest_love_pack)
+    else:
+        logger.log(f"No No-Intro Love Pack found in: {incoming_dir}")
+        logger.log("Place a No-Intro Love Pack ZIP in this folder and run again.")
+        love_pack_entries = []
 
     logger.log("Fetching No-Intro DAT-o-MATIC download page...")
     html = fetch_nointro_download_page()
 
     logger.log("Parsing No-Intro platform inventory...")
-    entries = parse_nointro_inventory(html)
+    datomatic_entries = parse_nointro_inventory(html)
 
-    available_count = sum(1 for entry in entries if entry.get("dat_url"))
-    unavailable_count = len(entries) - available_count
+    special_entries = datomatic_special_entries(datomatic_entries)
+    missing_special_entries = filter_special_entries_not_in_love_pack(
+        special_entries,
+        love_pack_entries,
+    )
 
-    logger.log(f"No-Intro entries found: {len(entries)}")
-    logger.log(f"No-Intro available entries: {available_count}")
-    logger.log(f"No-Intro unavailable entries: {unavailable_count}")
+    combined_entries = love_pack_entries + missing_special_entries
 
-    write_nointro_inventory_json(inventory_json, entries)
+    available_count = len(combined_entries)
+    unavailable_count = sum(
+        1 for entry in datomatic_entries if not entry.get("dat_url")
+    )
+
+    love_pack_categories = sorted(
+        {entry["section"] for entry in love_pack_entries},
+        key=str.casefold,
+    )
+
+    logger.log(f"No-Intro Love Pack DATs found: {len(love_pack_entries)}")
+    logger.log(f"No-Intro Love Pack categories found: {len(love_pack_categories)}")
+
+    for category in love_pack_categories:
+        count = sum(1 for entry in love_pack_entries if entry["section"] == category)
+        logger.log(f"  {category}: {count}")
+
+    logger.log(f"No-Intro DAT-o-MATIC special entries found: {len(special_entries)}")
+    logger.log(
+        f"No-Intro DAT-o-MATIC special entries not in Love Pack: "
+        f"{len(missing_special_entries)}"
+    )
+
+    logger.log(f"No-Intro combined entries found: {available_count}")
+    logger.log(f"No-Intro unavailable DAT-o-MATIC entries: {unavailable_count}")
+
+    write_nointro_inventory_json(inventory_json, combined_entries)
     logger.log(f"Created/updated: {inventory_json}")
 
     if not nointro_yaml.exists():
-        write_first_run_nointro_yaml(nointro_yaml, entries)
+        write_first_run_nointro_yaml(nointro_yaml, combined_entries)
         logger.log(f"Created: {nointro_yaml}")
 
-    print_nointro_inventory(entries, logger)
+    print_nointro_inventory(combined_entries, logger)
 
     if nointro_yaml.exists():
         print()

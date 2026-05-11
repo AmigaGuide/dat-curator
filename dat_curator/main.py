@@ -118,6 +118,7 @@ def main():
                 logger=logger,
                 sources_dir=SOURCES_DIR,
                 state_dir=STATE_DIR,
+                project_root=PROJECT_ROOT,
             )
 
         elif args.command == "deploy":
