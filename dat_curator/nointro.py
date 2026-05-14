@@ -246,14 +246,14 @@ def clean_love_pack_system_name(filename):
 def parse_love_pack_zip(love_pack_path):
     entries = []
 
-    with zipfile.ZipFile(love_pack_path, "r") as archive:        
-        
+    with zipfile.ZipFile(love_pack_path, "r") as archive:
+
         members = sorted(
             archive.infolist(),
             key=lambda item: item.filename.casefold(),
         )
 
-        for member in members:        
+        for member in members:
             if member.is_dir():
                 continue
 
@@ -533,7 +533,7 @@ def write_first_run_nointro_yaml(nointro_yaml, entries):
         "# Platforms listed here are available from No-Intro",
         "# but will not be downloaded.",
         '# Move platforms from here to "download" if you want them.',
-    ])    
+    ])
     write_grouped_yaml_list(lines, "skip", available)
     lines.append("")
     lines.extend([
@@ -541,7 +541,7 @@ def write_first_run_nointro_yaml(nointro_yaml, entries):
         "# Platforms listed here are shown on DAT-o-MATIC",
         "# but currently have no downloadable DAT available",
         "# for dat-curator to obtain.",
-    ])    
+    ])
     write_grouped_yaml_list(lines, "unavailable", unavailable)
     lines.append("")
 

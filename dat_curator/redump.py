@@ -8,7 +8,7 @@ from email.message import Message
 from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import urljoin, urlparse, unquote
-from .deploy import DeploymentError, deploy_selected_redump_platforms
+from .redump_deploy import DeploymentError, deploy_selected_redump_platforms
 from .utils import redump_archive_folder_name
 
 

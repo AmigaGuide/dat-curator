@@ -1,3 +1,16 @@
+"""
+redump_deploy.py
+
+Redump deployment and archive management logic for dat-curator.
+
+Responsibilities:
+- DAT deployment
+- BIOS DAT deployment
+- Cuesheet/GDI deployment
+- Archive pruning
+- RomVault DAT root updates
+"""
+
 import re
 import shutil
 import zipfile
