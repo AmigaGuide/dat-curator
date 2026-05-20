@@ -30,3 +30,9 @@ sources:
 
     # Subfolder used for BIOS DAT files
     bios_folder: "BIOS"
+
+  nointro:
+    enabled: true
+    
+    # Folder created under DatRoot for this ROM set    
+    romset_folder: "No-Intro"

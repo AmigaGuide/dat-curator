@@ -6,6 +6,9 @@ from urllib.parse import parse_qs, urljoin, urlparse
 import zipfile
 from pathlib import Path
 
+from .nointro_deploy import deploy_selected_nointro_platforms
+
+
 NOINTRO_DOWNLOAD_URL = "https://datomatic.no-intro.org/index.php?page=download&s=64"
 SPECIAL_DATABASE_SECTION = "DATs not part of the database"
 LOVE_PACK_PATTERN = "No-Intro Love Pack*.zip"
@@ -155,6 +158,42 @@ class NointroDownloadParser(HTMLParser):
 
             if self.in_bold:
                 self.bold_text.append(data)
+
+
+def write_destinations_yaml(lines, destinations):
+    lines.append("destinations:")
+
+    if not destinations:
+        lines.append("  []")
+        return
+
+    for section, value in destinations.items():
+        if isinstance(value, dict):
+            lines.append(f"  {yaml_quote(section)}:")
+
+            if value:
+                for subcategory, destination in value.items():
+                    lines.append(
+                        f"    {yaml_quote(subcategory)}: {yaml_quote(destination)}"
+                    )
+            else:
+                lines.append("    []")
+        else:
+            lines.append(f"  {yaml_quote(section)}: {yaml_quote(value)}")
+
+
+def destination_template_from_grouped(grouped):
+    destinations = {}
+
+    for section, value in grouped.items():
+        if isinstance(value, dict):
+            destinations[section] = {}
+            for subcategory in value:
+                destinations[section][subcategory] = subcategory
+        else:
+            destinations[section] = section
+
+    return destinations
 
 
 def normalise_nointro_name(value):
@@ -496,11 +535,13 @@ def write_first_run_nointro_yaml(nointro_yaml, entries):
     )
 
     download_template = empty_grouped_template(available)
+    destination_template = destination_template_from_grouped(available)
 
     lines = [
         "# dat-curator No-Intro configuration",
         "#",
-        "# This file was generated from the No-Intro DAT-o-MATIC downloads page.",
+        "# This file was generated from the No-Intro Love Pack ZIP",
+        "# and the No-Intro DAT-o-MATIC downloads page.",
         "#",
         "# First-run instructions:",
         '# - All available platforms have been placed in "skip" by default.',
@@ -522,9 +563,32 @@ def write_first_run_nointro_yaml(nointro_yaml, entries):
         '  name: "No-Intro"',
         f"  download_url: {yaml_quote(NOINTRO_DOWNLOAD_URL)}",
         "",
+    ]
+
+    lines.extend([
+        "",
+        "# Destination folders under DatRoot/No-Intro/",
+        "#",
+        "# These values control where dat-curator deploys No-Intro DAT files.",
+        '# Folder names are relative to the parent "No-Intro" folder.',
+        "#",
+        "# The default structure mirrors the Love Pack ZIP folders.",
+        "# For DAT-o-MATIC-only entries, subcategory names are used directly.",
+        "# Edit these values if you prefer different RomVault folder names.",
+        "",
+    ])
+    
+    write_destinations_yaml(lines, destination_template)
+
+    lines.extend([
+        "",
         "# Platforms listed here will be downloaded.",
         '# On first run this section is empty. Move wanted platforms here from "skip".',
-    ]
+        "#",
+        "# Categories mirror the Love Pack ZIP structure where possible.",
+        "# DAT-o-MATIC-only entries appear under their original subcategory names.",
+        "",
+    ])
 
     write_grouped_yaml_list(lines, "download", download_template)
     lines.append("")
@@ -665,9 +729,23 @@ def run_nointro(logger, sources_dir, state_dir, project_root):
 
     print_nointro_inventory(combined_entries, logger)
 
-    if nointro_yaml.exists():
+    deploy_selected_nointro_platforms(
+        project_root=project_root,
+        sources_dir=sources_dir,
+        state_dir=state_dir,
+        logger=logger,
+    )
+
+    created_yaml = False
+
+    if not nointro_yaml.exists():
+        write_first_run_nointro_yaml(nointro_yaml, combined_entries)
+        logger.log(f"Created: {nointro_yaml}")
+        created_yaml = True
+        
+    if created_yaml:
         print()
         print("Next step:")
         print("  Edit config/sources/nointro.yaml")
         print("  Move wanted platforms from skip to download")
-        print("  Run dat-curator again")
+        print("  Run dat-curator again")    
