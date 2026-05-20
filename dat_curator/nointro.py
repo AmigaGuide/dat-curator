@@ -160,6 +160,143 @@ class NointroDownloadParser(HTMLParser):
                 self.bold_text.append(data)
 
 
+def write_nointro_first_run_changes_yaml(changes_yaml, love_pack_name, entries):
+    lines = [
+        "# dat-curator No-Intro first-run review gate",
+        "#",
+        "# The initial No-Intro inventory has been generated.",
+        "# Review config/sources/nointro.yaml, move wanted platforms",
+        "# from skip to download, then delete this file and run dat-curator again.",
+        "",
+        "love_pack:",
+        f"  {yaml_quote(love_pack_name or 'none')}",
+        "",
+        "dat_count:",
+        f"  {len(entries)}",
+        "",
+    ]
+
+    write_grouped_yaml_list(
+        lines,
+        "available_platforms",
+        grouped_change_entries(entries),
+    )
+
+    lines.append("")
+    changes_yaml.write_text("\n".join(lines), encoding="utf-8")
+
+
+def nointro_membership_key(entry):
+    return (
+        entry.get("section") or "",
+        entry.get("subcategory") or "",
+        entry.get("system_name") or "",
+    )
+
+
+def grouped_change_entries(entries):
+    grouped = {}
+
+    for entry in entries:
+        section = entry.get("section") or "Unknown"
+        subcategory = entry.get("subcategory")
+        name = entry.get("system_name")
+
+        if subcategory:
+            grouped.setdefault(section, {}).setdefault(subcategory, []).append(name)
+        else:
+            grouped.setdefault(section, []).append(name)
+
+    return sort_grouped_sections(grouped)
+
+
+def inventory_summary(entries, love_pack_name):
+    return {
+        "love_pack": love_pack_name,
+        "dat_count": len(entries),
+        "membership": sorted(
+            [
+                {
+                    "section": section,
+                    "subcategory": subcategory,
+                    "system_name": system_name,
+                }
+                for section, subcategory, system_name in {
+                    nointro_membership_key(entry) for entry in entries
+                }
+            ],
+            key=lambda item: (
+                item["section"].casefold(),
+                (item["subcategory"] or "").casefold(),
+                item["system_name"].casefold(),
+            ),
+        ),
+    }
+
+
+def write_nointro_changes_yaml(changes_yaml, previous_summary, current_summary):
+    previous_items = {
+        (item["section"], item["subcategory"], item["system_name"])
+        for item in previous_summary.get("membership", [])
+    }
+
+    current_items = {
+        (item["section"], item["subcategory"], item["system_name"])
+        for item in current_summary.get("membership", [])
+    }
+
+    added_keys = current_items - previous_items
+    removed_keys = previous_items - current_items
+
+    added_entries = [
+        {
+            "section": section,
+            "subcategory": subcategory,
+            "system_name": system_name,
+        }
+        for section, subcategory, system_name in added_keys
+    ]
+
+    removed_entries = [
+        {
+            "section": section,
+            "subcategory": subcategory,
+            "system_name": system_name,
+        }
+        for section, subcategory, system_name in removed_keys
+    ]
+
+    lines = [
+        "# dat-curator No-Intro change review",
+        "#",
+        "# The No-Intro Love Pack or DAT-o-MATIC supplemental inventory has changed.",
+        "# Review this file, update config/sources/nointro.yaml if needed,",
+        "# then delete this file and run dat-curator again.",
+        "",
+        "previous_love_pack:",
+        f"  {yaml_quote(previous_summary.get('love_pack') or 'none')}",
+        "",
+        "current_love_pack:",
+        f"  {yaml_quote(current_summary.get('love_pack') or 'none')}",
+        "",
+        "previous_dat_count:",
+        f"  {previous_summary.get('dat_count', 0)}",
+        "",
+        "current_dat_count:",
+        f"  {current_summary.get('dat_count', 0)}",
+        "",
+    ]
+
+    write_grouped_yaml_list(lines, "added_platforms", grouped_change_entries(added_entries))
+    lines.append("")
+    write_grouped_yaml_list(lines, "removed_platforms", grouped_change_entries(removed_entries))
+    lines.append("")
+
+    changes_yaml.write_text("\n".join(lines), encoding="utf-8")
+
+    return len(added_entries), len(removed_entries)
+
+
 def write_destinations_yaml(lines, destinations):
     lines.append("destinations:")
 
@@ -612,12 +749,14 @@ def write_first_run_nointro_yaml(nointro_yaml, entries):
     nointro_yaml.write_text("\n".join(lines), encoding="utf-8")
 
 
-def write_nointro_inventory_json(inventory_json, entries):
+def write_nointro_inventory_json(inventory_json, entries, love_pack_name):
     data = {
         "source": {
             "name": "No-Intro",
             "download_url": NOINTRO_DOWNLOAD_URL,
+            "daily_url": NOINTRO_DAILY_URL,
         },
+        "summary": inventory_summary(entries, love_pack_name),
         "entries": entries,
     }
 
@@ -665,16 +804,22 @@ def print_nointro_inventory(entries, logger):
 
 
 def run_nointro(logger, sources_dir, state_dir, project_root):
+    changes_yaml = sources_dir / "nointro_changes.yaml"
     nointro_yaml = sources_dir / "nointro.yaml"
     inventory_json = state_dir / "nointro_inventory.json"
     incoming_dir = project_root / "data" / "incoming" / "nointro"
     incoming_dir.mkdir(parents=True, exist_ok=True)
 
+    if changes_yaml.exists():
+        logger.log("No-Intro changes gate detected.")
+        logger.log(f"Review and delete this file before running again: {changes_yaml}")
+        return
+
     latest_love_pack = find_latest_love_pack(incoming_dir)
 
     if latest_love_pack:
         logger.log(f"Using No-Intro Love Pack: {latest_love_pack}")
-        love_pack_entries = parse_love_pack_zip(latest_love_pack)        
+        love_pack_entries = parse_love_pack_zip(latest_love_pack)
     else:
         logger.log("Error: No-Intro Love Pack ZIP archive not found.")
         logger.log("")
@@ -693,8 +838,8 @@ def run_nointro(logger, sources_dir, state_dir, project_root):
         logger.log("")
         logger.log("Then run:")
         logger.log("  python -m dat_curator nointro")
-        return                        
-        
+        return
+
     logger.log("Fetching No-Intro DAT-o-MATIC download page...")
     html = fetch_nointro_download_page()
 
@@ -708,6 +853,37 @@ def run_nointro(logger, sources_dir, state_dir, project_root):
     )
 
     combined_entries = love_pack_entries + missing_special_entries
+
+    love_pack_name = latest_love_pack.name
+    current_summary = inventory_summary(combined_entries, love_pack_name)
+
+    if inventory_json.exists():
+        previous_inventory = json.loads(inventory_json.read_text(encoding="utf-8"))
+        previous_summary = previous_inventory.get("summary", {})
+
+        previous_membership = previous_summary.get("membership", [])
+        current_membership = current_summary.get("membership", [])
+
+        if previous_membership and previous_membership != current_membership:
+            added_count, removed_count = write_nointro_changes_yaml(
+                changes_yaml=changes_yaml,
+                previous_summary=previous_summary,
+                current_summary=current_summary,
+            )
+
+            write_nointro_inventory_json(
+                inventory_json=inventory_json,
+                entries=combined_entries,
+                love_pack_name=love_pack_name,
+            )
+            logger.log(f"Created/updated: {inventory_json}")
+
+            logger.log("No-Intro inventory changes detected.")
+            logger.log(f"Added platforms: {added_count}")
+            logger.log(f"Removed platforms: {removed_count}")
+            logger.log(f"Created review gate: {changes_yaml}")
+            logger.log("Deployment skipped until changes are reviewed.")
+            return
 
     available_count = len(combined_entries)
     unavailable_count = sum(
@@ -731,16 +907,38 @@ def run_nointro(logger, sources_dir, state_dir, project_root):
         f"No-Intro DAT-o-MATIC special entries not in Love Pack: "
         f"{len(missing_special_entries)}"
     )
-
     logger.log(f"No-Intro combined entries found: {available_count}")
     logger.log(f"No-Intro unavailable DAT-o-MATIC entries: {unavailable_count}")
 
-    write_nointro_inventory_json(inventory_json, combined_entries)
+    write_nointro_inventory_json(
+        inventory_json=inventory_json,
+        entries=combined_entries,
+        love_pack_name=love_pack_name,
+    )
     logger.log(f"Created/updated: {inventory_json}")
+
+    created_yaml = False
 
     if not nointro_yaml.exists():
         write_first_run_nointro_yaml(nointro_yaml, combined_entries)
         logger.log(f"Created: {nointro_yaml}")
+        created_yaml = True
+
+    if created_yaml:
+        write_nointro_first_run_changes_yaml(
+            changes_yaml=changes_yaml,
+            love_pack_name=love_pack_name,
+            entries=combined_entries,
+        )
+        logger.log(f"Created review gate: {changes_yaml}")
+
+        print()
+        print("Next step:")
+        print("  Review config/sources/nointro.yaml")
+        print("  Move wanted platforms from skip to download")
+        print("  Delete config/sources/nointro_changes.yaml")
+        print("  Run dat-curator again")
+        return
 
     print_nointro_inventory(combined_entries, logger)
 
@@ -750,17 +948,3 @@ def run_nointro(logger, sources_dir, state_dir, project_root):
         state_dir=state_dir,
         logger=logger,
     )
-
-    created_yaml = False
-
-    if not nointro_yaml.exists():
-        write_first_run_nointro_yaml(nointro_yaml, combined_entries)
-        logger.log(f"Created: {nointro_yaml}")
-        created_yaml = True
-        
-    if created_yaml:
-        print()
-        print("Next step:")
-        print("  Edit config/sources/nointro.yaml")
-        print("  Move wanted platforms from skip to download")
-        print("  Run dat-curator again")    
