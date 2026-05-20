@@ -3,6 +3,19 @@
 # This file controls how DAT files and related content are deployed
 # for use with RomVault.
 
+# Safety warning:
+# When allow_datroot_cleanup is true, dat-curator may delete files and folders
+# inside configured romset folders such as:
+#   DatRoot/Redump
+#   DatRoot/No-Intro
+#
+# dat-curator will never intentionally delete DatRoot itself.
+# Only enable this if you understand that dat-curator will fully manage
+# the romset folders it deploys into.
+
+safety:
+  allow_datroot_cleanup: false
+
 archive:
   # Number of archived versions to keep per platform
   #

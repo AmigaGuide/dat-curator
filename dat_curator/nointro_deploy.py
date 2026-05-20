@@ -7,8 +7,27 @@ from io import BytesIO
 from urllib.parse import quote
 
 
+allow_datroot_cleanup = False
+
+
 class NointroDeploymentError(Exception):
     pass
+
+
+def clear_folder_contents(folder, logger):
+    if not folder.exists():
+        folder.mkdir(parents=True, exist_ok=True)
+        return
+
+    logger.log(f"Cleaning existing deployment folder: {folder}")
+
+    for item in folder.iterdir():
+        if item.is_dir():
+            shutil.rmtree(item)
+            logger.log(f"  Removed folder: {item}")
+        else:
+            item.unlink()
+            logger.log(f"  Removed file: {item}")
 
 
 def load_nointro_config(path):
@@ -52,6 +71,9 @@ def load_nointro_config(path):
             elif path_key == ("sources", "nointro", "romset_folder"):
                 nointro_folder = value
 
+            elif path_key == ("safety", "allow_datroot_cleanup"):
+                allow_datroot_cleanup = value.casefold() == "true"
+
     if not datroot_parent:
         raise NointroDeploymentError(
             "Unable to determine romvault.DatRoot_parent from config.yaml"
@@ -60,6 +82,7 @@ def load_nointro_config(path):
     return {
         "datroot_parent": datroot_parent,
         "nointro_folder": nointro_folder,
+        "allow_datroot_cleanup": allow_datroot_cleanup,
     }
 
 
@@ -447,6 +470,13 @@ def deploy_selected_nointro_platforms(project_root, sources_dir, state_dir, logg
     nointro_folder = config["nointro_folder"]
 
     nointro_root = datroot_parent / nointro_folder
+    
+    if config["allow_datroot_cleanup"]:
+        logger.log("Safety cleanup enabled for No-Intro deployment.")
+        clear_folder_contents(nointro_root, logger)
+    else:
+        logger.log("Safety cleanup disabled for No-Intro deployment.")
+        logger.log("Existing files in the No-Intro DatRoot folder will not be removed.")    
     
     logger.log("")
     logger.log("Deploying No-Intro DATs to RomVault...")

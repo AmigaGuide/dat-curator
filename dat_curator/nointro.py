@@ -8,7 +8,7 @@ from pathlib import Path
 
 from .nointro_deploy import deploy_selected_nointro_platforms
 
-
+NOINTRO_DAILY_URL = "https://datomatic.no-intro.org/index.php?page=download&s=64&op=daily"
 NOINTRO_DOWNLOAD_URL = "https://datomatic.no-intro.org/index.php?page=download&s=64"
 SPECIAL_DATABASE_SECTION = "DATs not part of the database"
 LOVE_PACK_PATTERN = "No-Intro Love Pack*.zip"
@@ -674,12 +674,27 @@ def run_nointro(logger, sources_dir, state_dir, project_root):
 
     if latest_love_pack:
         logger.log(f"Using No-Intro Love Pack: {latest_love_pack}")
-        love_pack_entries = parse_love_pack_zip(latest_love_pack)
+        love_pack_entries = parse_love_pack_zip(latest_love_pack)        
     else:
-        logger.log(f"No No-Intro Love Pack found in: {incoming_dir}")
-        logger.log("Place a No-Intro Love Pack ZIP in this folder and run again.")
-        love_pack_entries = []
-
+        logger.log("Error: No-Intro Love Pack ZIP archive not found.")
+        logger.log("")
+        logger.log("Expected location:")
+        logger.log(f"  {incoming_dir}")
+        logger.log("")
+        logger.log("Download a current Love Pack archive from:")
+        logger.log(f"  {NOINTRO_DAILY_URL}")
+        logger.log("")
+        logger.log("On the DAT-o-MATIC Daily page:")
+        logger.log("- select the categories you want included")
+        logger.log("- click Request")
+        logger.log("- wait for the ZIP archive to be generated")
+        logger.log("- click Download")
+        logger.log("- place the downloaded ZIP file into the expected location above")
+        logger.log("")
+        logger.log("Then run:")
+        logger.log("  python -m dat_curator nointro")
+        return                        
+        
     logger.log("Fetching No-Intro DAT-o-MATIC download page...")
     html = fetch_nointro_download_page()
 
