@@ -763,7 +763,7 @@ def write_first_run_nointro_yaml(nointro_yaml, entries):
         "# Edit these values if you prefer different RomVault folder names.",
         "",
     ])
-    
+
     write_destinations_yaml(lines, destination_template)
 
     lines.extend([

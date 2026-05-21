@@ -25,6 +25,96 @@ class DeploymentError(Exception):
     """Raised when deployment cannot continue safely."""
 
 
+def load_redump_config(path):
+    datroot_parent = None
+    redump_folder = None
+    allow_datroot_cleanup = None
+
+    current_section = []
+
+    with path.open("r", encoding="utf-8") as file:
+        for raw_line in file:
+            line = raw_line.rstrip("\n")
+
+            if not line.strip() or line.lstrip().startswith("#"):
+                continue
+
+            indent = len(line) - len(line.lstrip(" "))
+            stripped = line.strip()
+
+            if stripped.endswith(":"):
+                key = stripped[:-1]
+                level = indent // 2
+                current_section = current_section[:level]
+                current_section.append(key)
+                continue
+
+            if ":" not in stripped:
+                continue
+
+            key, value = stripped.split(":", 1)
+            key = key.strip()
+            value = unquote_yaml_value(value.strip())
+
+            path_key = tuple(current_section + [key])
+
+            if path_key == ("romvault", "datroot_parent"):
+                datroot_parent = value
+
+            elif path_key == ("sources", "redump", "romset_folder"):
+                redump_folder = value
+
+            elif path_key == ("safety", "allow_datroot_cleanup"):
+                allow_datroot_cleanup = value.casefold() == "true"
+
+    if datroot_parent is None:
+        raise DeploymentError(
+            "Unable to determine romvault.datroot_parent from config.yaml"
+        )
+
+    if redump_folder is None:
+        raise DeploymentError(
+            "Unable to determine sources.redump.romset_folder from config.yaml"
+        )
+
+    if allow_datroot_cleanup is None:
+        raise DeploymentError(
+            "Unable to determine safety.allow_datroot_cleanup from config.yaml"
+        )
+
+    return {
+        "datroot_parent": datroot_parent,
+        "redump_folder": redump_folder,
+        "allow_datroot_cleanup": allow_datroot_cleanup,
+    }
+
+
+def unquote_yaml_value(value):
+    value = value.strip()
+
+    if len(value) >= 2 and value[0] == '"' and value[-1] == '"':
+        value = value[1:-1]
+        value = value.replace('\\"', '"').replace("\\\\", "\\")
+
+    return value
+
+
+def clear_folder_contents(folder, logger):
+    if not folder.exists():
+        folder.mkdir(parents=True, exist_ok=True)
+        return
+
+    logger.log(f"Cleaning existing deployment folder: {folder}")
+
+    for item in folder.iterdir():
+        if item.is_dir():
+            shutil.rmtree(item)
+            logger.log(f"  Removed folder: {item}")
+        else:
+            item.unlink()
+            logger.log(f"  Removed file: {item}")
+
+
 def parse_simple_config(config_file):
     """
     Minimal YAML-like parser for dat-curator's simple config.yaml structure.
@@ -338,8 +428,21 @@ def latest_version_folder(platform_archive_folder):
 def deploy_selected_redump_platforms(project_root, selected_platforms, changed_platforms, logger):
     archive_root = project_root / "data" / "archive" / "redump"
 
+    config_path = project_root / "config" / "config.yaml"
+    config = load_redump_config(config_path)
+
+    redump_root = Path(config["datroot_parent"]) / config["redump_folder"]
+
     logger.log("")
     logger.log("Deploying Redump DATs to RomVault...")
+    logger.log(f"Destination root: {redump_root}")
+
+    if config["allow_datroot_cleanup"]:
+        logger.log("Safety cleanup enabled for Redump deployment.")
+        clear_folder_contents(redump_root, logger)
+    else:
+        logger.log("Safety cleanup disabled for Redump deployment.")
+        logger.log("Existing files in the Redump DatRoot folder will not be removed.")
 
     for platform in selected_platforms:
         platform_archive_folder = archive_root / redump_archive_folder_name(platform, "datfile")
@@ -361,7 +464,7 @@ def deploy_selected_redump_platforms(project_root, selected_platforms, changed_p
             deploy_redump_version_folder(
                 project_root=project_root,
                 version_folder=version_folder,
-                copy_artefacts=platform in changed_platforms,
+                copy_artefacts=True,
                 logger=logger,
             )
         else:

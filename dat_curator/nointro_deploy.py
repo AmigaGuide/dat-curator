@@ -31,12 +31,13 @@ def clear_folder_contents(folder, logger):
 
 
 def load_nointro_config(path):
-    keep_versions = None
-    datroot_parent = None
-    nointro_folder = "No-Intro"
 
+    datroot_parent = None
+    nointro_folder = None
+    allow_datroot_cleanup = None
+    keep_versions = None
     current_section = []
-    
+
     with path.open("r", encoding="utf-8") as file:
         for raw_line in file:
             line = raw_line.rstrip("\n")
@@ -86,6 +87,16 @@ def load_nointro_config(path):
     if keep_versions is None:
         raise NointroDeploymentError(
             "Unable to determine archive.keep_versions from config.yaml"
+        )
+
+    if allow_datroot_cleanup is None:
+        raise NointroDeploymentError(
+            "Unable to determine safety.allow_datroot_cleanup from config.yaml"
+        )
+
+    if nointro_folder is None:
+        raise NointroDeploymentError(
+            "Unable to determine sources.nointro.romset_folder from config.yaml"
         )
 
     return {
@@ -480,14 +491,14 @@ def deploy_selected_nointro_platforms(project_root, sources_dir, state_dir, logg
     nointro_folder = config["nointro_folder"]
 
     nointro_root = datroot_parent / nointro_folder
-    
+
     if config["allow_datroot_cleanup"]:
         logger.log("Safety cleanup enabled for No-Intro deployment.")
         clear_folder_contents(nointro_root, logger)
     else:
         logger.log("Safety cleanup disabled for No-Intro deployment.")
-        logger.log("Existing files in the No-Intro DatRoot folder will not be removed.")    
-    
+        logger.log("Existing files in the No-Intro DatRoot folder will not be removed.")
+
     logger.log("")
     logger.log("Deploying No-Intro DATs to RomVault...")
     logger.log(f"Selected No-Intro DATs: {len(selected_entries)}")
