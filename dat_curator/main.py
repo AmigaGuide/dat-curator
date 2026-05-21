@@ -6,6 +6,7 @@ import urllib.error
 from .logger import Logger
 from .redump import initialise_redump_first_run
 from .nointro import run_nointro
+from .utils import source_is_enabled
 
 
 PROJECT_ROOT = Path.cwd()
@@ -19,6 +20,11 @@ LOGS_DIR = PROJECT_ROOT / "logs"
 
 CONFIG_FILE = CONFIG_DIR / "config.yaml"
 CONFIG_EXAMPLE_FILE = CONFIG_DIR / "config.example.yaml"
+
+
+def source_disabled_message(logger, source_label, source_name):
+    logger.log(f"{source_label} is disabled in config/config.yaml.")
+    logger.log(f"Set sources.{source_name}.enabled to true to use this source.")
 
 
 def ensure_folders():
@@ -110,10 +116,19 @@ def main():
         return
 
     try:
-        if args.command == "redump":
-            run_redump(logger)
+        if args.command == "redump":                        
+            if not source_is_enabled(CONFIG_FILE, "redump"):
+                source_disabled_message(logger, "Redump", "redump")
+                return
+
+            run_redump(logger)                                    
 
         elif args.command == "nointro":
+            
+            if not source_is_enabled(CONFIG_FILE, "nointro"):
+                source_disabled_message(logger, "No-Intro", "nointro")
+                return            
+                        
             run_nointro(
                 logger=logger,
                 sources_dir=SOURCES_DIR,
@@ -125,20 +140,40 @@ def main():
             logger.log("Local-only deployment is not implemented yet.")
 
         elif args.command == "all":
-            logger.log("Running all supported sources.")
-            
-            logger.log("")
-            logger.log("========== Redump ==========")
-            run_redump(logger)
-            
-            logger.log("")
-            logger.log("========== No-Intro ==========")
-            run_nointro(
-                logger=logger,
-                sources_dir=SOURCES_DIR,
-                state_dir=STATE_DIR,
-                project_root=PROJECT_ROOT,
+            logger.log("Running all enabled sources.")
+            logger.log(
+                "This command is intended for already-configured sources."
             )
+            logger.log(
+                "For first-time setup, run each source individually."
+            )
+
+            if source_is_enabled(CONFIG_FILE, "redump"):
+                logger.log("")
+                logger.log("========== Redump ==========")
+
+                run_redump(logger)
+
+            else:
+                logger.log("")
+                logger.log("========== Redump ==========")
+                logger.log("Redump is disabled. Skipping.")
+
+            if source_is_enabled(CONFIG_FILE, "nointro"):
+                logger.log("")
+                logger.log("========== No-Intro ==========")
+
+                run_nointro(
+                    logger=logger,
+                    sources_dir=SOURCES_DIR,
+                    state_dir=STATE_DIR,
+                    project_root=PROJECT_ROOT,
+                )
+
+            else:
+                logger.log("")
+                logger.log("========== No-Intro ==========")
+                logger.log("No-Intro is disabled. Skipping.")
 
     except KeyboardInterrupt:
         print()

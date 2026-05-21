@@ -833,7 +833,6 @@ def print_nointro_inventory(entries, logger):
             logger.log(f"  {subcategory}")
             current_subcategory = subcategory
 
-        #system_id = entry.get("system_id") or "no-id"
         timestamp = entry.get("timestamp") or "no timestamp"
         version = entry.get("version") or "no version"
 
@@ -995,8 +994,6 @@ def run_nointro(logger, sources_dir, state_dir, project_root):
         print("  Delete config/sources/nointro_changes.yaml")
         print("  Run dat-curator again")
         return
-
-    #print_nointro_inventory(combined_entries, logger)
 
     deploy_selected_nointro_platforms(
         project_root=project_root,

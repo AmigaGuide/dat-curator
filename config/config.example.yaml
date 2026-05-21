@@ -36,7 +36,7 @@ romvault:
 
 sources:
   redump:
-    enabled: true
+    enabled: false
 
     # Folder created under DatRoot for this ROM set
     romset_folder: "Redump"
@@ -45,7 +45,7 @@ sources:
     bios_folder: "BIOS"
 
   nointro:
-    enabled: true
+    enabled: false
     
     # Folder created under DatRoot for this ROM set    
     romset_folder: "No-Intro"
