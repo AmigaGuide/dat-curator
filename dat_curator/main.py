@@ -58,7 +58,7 @@ def build_parser():
 
     subparsers.add_parser(
         "nointro",
-        help="Check/download No-Intro content. Not implemented yet.",
+        help="Check/import No-Intro content and deploy it to RomVault.",
     )
 
     subparsers.add_parser(
@@ -68,7 +68,7 @@ def build_parser():
 
     subparsers.add_parser(
         "all",
-        help="Run all enabled sources. Currently runs Redump only.",
+        help="Run all supported sources.",
     )
 
     return parser
@@ -125,8 +125,20 @@ def main():
             logger.log("Local-only deployment is not implemented yet.")
 
         elif args.command == "all":
-            logger.log("Running all enabled sources.")
+            logger.log("Running all supported sources.")
+            
+            logger.log("")
+            logger.log("========== Redump ==========")
             run_redump(logger)
+            
+            logger.log("")
+            logger.log("========== No-Intro ==========")
+            run_nointro(
+                logger=logger,
+                sources_dir=SOURCES_DIR,
+                state_dir=STATE_DIR,
+                project_root=PROJECT_ROOT,
+            )
 
     except KeyboardInterrupt:
         print()
