@@ -31,6 +31,7 @@ def clear_folder_contents(folder, logger):
 
 
 def load_nointro_config(path):
+    keep_versions = None
     datroot_parent = None
     nointro_folder = "No-Intro"
 
@@ -74,15 +75,24 @@ def load_nointro_config(path):
             elif path_key == ("safety", "allow_datroot_cleanup"):
                 allow_datroot_cleanup = value.casefold() == "true"
 
+            elif path_key == ("archive", "keep_versions"):
+                keep_versions = int(value)
+
     if not datroot_parent:
         raise NointroDeploymentError(
             "Unable to determine romvault.DatRoot_parent from config.yaml"
+        )
+
+    if keep_versions is None:
+        raise NointroDeploymentError(
+            "Unable to determine archive.keep_versions from config.yaml"
         )
 
     return {
         "datroot_parent": datroot_parent,
         "nointro_folder": nointro_folder,
         "allow_datroot_cleanup": allow_datroot_cleanup,
+        "keep_versions": keep_versions,
     }
 
 

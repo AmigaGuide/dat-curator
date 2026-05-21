@@ -6,7 +6,8 @@ from urllib.parse import parse_qs, urljoin, urlparse
 import zipfile
 from pathlib import Path
 
-from .nointro_deploy import deploy_selected_nointro_platforms
+from .nointro_deploy import deploy_selected_nointro_platforms, load_nointro_config
+
 
 NOINTRO_DAILY_URL = "https://datomatic.no-intro.org/index.php?page=download&s=64&op=daily"
 NOINTRO_DOWNLOAD_URL = "https://datomatic.no-intro.org/index.php?page=download&s=64"
@@ -158,6 +159,54 @@ class NointroDownloadParser(HTMLParser):
 
             if self.in_bold:
                 self.bold_text.append(data)
+
+
+def extract_love_pack_date(path):
+    match = re.search(r"\((\d{4}-\d{2}-\d{2})\)\.zip$", path.name)
+
+    if match:
+        return match.group(1)
+
+    return None
+
+
+def love_pack_sort_key(path):
+    love_pack_date = extract_love_pack_date(path)
+
+    if love_pack_date:
+        return love_pack_date
+
+    return path.stat().st_mtime
+
+
+def prune_love_pack_archives(incoming_dir, keep_versions, logger):
+    love_packs = sorted(
+        incoming_dir.glob(LOVE_PACK_PATTERN),
+        key=love_pack_sort_key,
+        reverse=True,
+    )
+
+    if keep_versions < 0:
+        logger.log("No-Intro Love Pack pruning: disabled")
+        return
+
+    if keep_versions == 0:
+        logger.log("No-Intro Love Pack pruning: keep_versions is 0")
+        logger.log("All Love Pack ZIP archives will be removed after this run.")
+    else:
+        logger.log(
+            f"No-Intro Love Pack pruning: keeping newest {keep_versions} archive(s)."
+        )
+
+    to_remove = love_packs[keep_versions:]
+
+    if not to_remove:
+        logger.log("No-Intro Love Pack pruning: no old archives to remove")
+        return
+
+    for path in to_remove:
+        path.unlink()
+        logger.log(f"No-Intro Love Pack pruning: removed {path}")
 
 
 def write_nointro_first_run_changes_yaml(changes_yaml, love_pack_name, entries):
@@ -806,6 +855,7 @@ def print_nointro_inventory(entries, logger):
 def run_nointro(logger, sources_dir, state_dir, project_root):
     changes_yaml = sources_dir / "nointro_changes.yaml"
     nointro_yaml = sources_dir / "nointro.yaml"
+    pending_inventory_json = state_dir / "nointro_pending_inventory.json"
     inventory_json = state_dir / "nointro_inventory.json"
     incoming_dir = project_root / "data" / "incoming" / "nointro"
     incoming_dir.mkdir(parents=True, exist_ok=True)
@@ -814,6 +864,10 @@ def run_nointro(logger, sources_dir, state_dir, project_root):
         logger.log("No-Intro changes gate detected.")
         logger.log(f"Review and delete this file before running again: {changes_yaml}")
         return
+
+    if pending_inventory_json.exists():
+        pending_inventory_json.replace(inventory_json)
+        logger.log(f"Accepted pending No-Intro inventory: {inventory_json}")
 
     latest_love_pack = find_latest_love_pack(incoming_dir)
 
@@ -872,11 +926,13 @@ def run_nointro(logger, sources_dir, state_dir, project_root):
             )
 
             write_nointro_inventory_json(
-                inventory_json=inventory_json,
+                inventory_json=pending_inventory_json,
                 entries=combined_entries,
                 love_pack_name=love_pack_name,
             )
-            logger.log(f"Created/updated: {inventory_json}")
+            logger.log(
+                f"Created pending inventory: {pending_inventory_json}"
+            )
 
             logger.log("No-Intro inventory changes detected.")
             logger.log(f"Added platforms: {added_count}")
@@ -946,5 +1002,14 @@ def run_nointro(logger, sources_dir, state_dir, project_root):
         project_root=project_root,
         sources_dir=sources_dir,
         state_dir=state_dir,
+        logger=logger,
+    )
+
+    config_path = project_root / "config" / "config.yaml"
+    config = load_nointro_config(config_path)
+
+    prune_love_pack_archives(
+        incoming_dir=incoming_dir,
+        keep_versions=config["keep_versions"],
         logger=logger,
     )
