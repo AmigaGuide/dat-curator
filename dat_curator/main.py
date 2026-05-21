@@ -7,6 +7,7 @@ from .logger import Logger
 from .redump import initialise_redump_first_run
 from .nointro import run_nointro
 from .utils import source_is_enabled
+from .mame import run_mame
 
 
 PROJECT_ROOT = Path.cwd()
@@ -65,6 +66,11 @@ def build_parser():
     subparsers.add_parser(
         "nointro",
         help="Check/import No-Intro content and deploy it to RomVault.",
+    )
+
+    subparsers.add_parser(
+        "mame",
+        help="Check/import MAME DAT content. Deployment is not implemented yet.",
     )
 
     subparsers.add_parser(
@@ -136,6 +142,17 @@ def main():
                 project_root=PROJECT_ROOT,
             )
 
+        elif args.command == "mame":
+            if not source_is_enabled(CONFIG_FILE, "mame"):
+                source_disabled_message(logger, "MAME", "mame")
+                return
+
+            run_mame(
+                logger=logger,
+                sources_dir=SOURCES_DIR,
+                state_dir=STATE_DIR,
+            )
+
         elif args.command == "deploy":
             logger.log("Local-only deployment is not implemented yet.")
 
@@ -174,6 +191,20 @@ def main():
                 logger.log("")
                 logger.log("========== No-Intro ==========")
                 logger.log("No-Intro is disabled. Skipping.")
+
+            if source_is_enabled(CONFIG_FILE, "mame"):
+                logger.log("")
+                logger.log("========== MAME ==========")
+
+                run_mame(
+                    logger=logger,
+                    sources_dir=SOURCES_DIR,
+                    state_dir=STATE_DIR,
+                )
+            else:
+                logger.log("")
+                logger.log("========== MAME ==========")
+                logger.log("MAME is disabled. Skipping.")
 
     except KeyboardInterrupt:
         print()

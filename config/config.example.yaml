@@ -46,6 +46,12 @@ sources:
 
   nointro:
     enabled: false
-    
-    # Folder created under DatRoot for this ROM set    
+
+    # Folder created under DatRoot for this ROM set
     romset_folder: "No-Intro"
+
+  mame:
+    enabled: false
+
+    # Folder created under DatRoot for this ROM set
+    romset_folder: "MAME"
