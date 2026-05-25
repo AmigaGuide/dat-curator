@@ -4,6 +4,8 @@ import urllib.request
 from html.parser import HTMLParser
 from urllib.parse import urljoin
 
+from .mame_deploy import deploy_selected_mame_entries
+
 
 MAME_INDEX_URL = "https://pleasuredome.github.io/pleasuredome/mame/index.html"
 
@@ -13,6 +15,9 @@ MAME_STATE_JSON = "mame_inventory.json"
 
 START_CATEGORY = "MAME Update sets:"
 STOP_CATEGORY = "MAME Reference sets:"
+MAME_SETUP_COMPLETE_MARKER = "inventory_generated"
+
+DEFAULT_STRIP_VERSIONS_FROM_NON_UPDATE_FOLDERS = True
 
 SUPPORTED_CATEGORIES = {
     "MAME Update sets:",
@@ -91,6 +96,141 @@ class MameIndexParser(HTMLParser):
             self.current_tag = None
             self.current_text = []
             self.current_links = []
+
+
+def read_mame_strip_versions_setting(path):
+    if not path.exists():
+        return DEFAULT_STRIP_VERSIONS_FROM_NON_UPDATE_FOLDERS
+
+    for raw_line in path.read_text(encoding="utf-8").splitlines():
+        stripped = raw_line.strip()
+
+        if stripped.startswith("strip_versions_from_non_update_folders:"):
+            _, value = stripped.split(":", 1)
+            return value.strip().casefold() == "true"
+
+    return DEFAULT_STRIP_VERSIONS_FROM_NON_UPDATE_FOLDERS
+
+
+def mame_setup_complete(mame_yaml_path):
+    if not mame_yaml_path.exists():
+        return False
+
+    text = mame_yaml_path.read_text(encoding="utf-8")
+
+    return MAME_SETUP_COMPLETE_MARKER in text
+
+
+def write_initial_mame_yaml(path):
+    lines = [
+        "# dat-curator MAME configuration",
+        "#",
+        "# First-time MAME setup",
+        "#",
+        "# Before dat-curator generates MAME destination folders,",
+        "# choose whether non-update MAME sets should keep version",
+        "# numbers in their deployment folder names.",
+        "#",
+        "# true example:",
+        "#   DatRoot/MAME/MAME ROMs (merged)/",
+        "#",
+        "# false example:",
+        "#   DatRoot/MAME/MAME 0.287 ROMs (merged)/",
+        "#",
+        "# MAME Update sets always keep version numbers.",
+        "",
+        "setup:",
+        f'  status: "initial"',
+        "",
+        "settings:",
+        (
+            "  strip_versions_from_non_update_folders: "
+            f"{str(DEFAULT_STRIP_VERSIONS_FROM_NON_UPDATE_FOLDERS).lower()}"
+        ),
+        "",
+        "# Next steps:",
+        "# 1. Decide whether you want version numbers in non-update paths.",
+        "# 2. Edit strip_versions_from_non_update_folders if required.",
+        "# 3. Delete mame_changes.yaml",
+        "# 4. Run dat-curator mame again",
+        "",
+    ]
+
+    path.write_text("\n".join(lines), encoding="utf-8")
+
+
+def write_initial_mame_changes_yaml(path):
+    lines = [
+        "# dat-curator MAME setup gate",
+        "#",
+        "# Review config/sources/mame.yaml before deleting this file.",
+        "#",
+        "# This first setup stage determines how destination",
+        "# folder names will be generated for non-update MAME sets.",
+        "#",
+        "# No MAME inventory has been generated yet.",
+        "",
+    ]
+
+    path.write_text("\n".join(lines), encoding="utf-8")
+
+
+def grouped_destination_mapping(entries, strip_versions):
+    grouped = {}
+
+    for entry in entries:
+        category = entry["category"]
+        subsection = entry["subsection"]
+        name = entry["name"]
+        destination = destination_folder_for_entry(entry, strip_versions)
+
+        grouped.setdefault(category, {}).setdefault(subsection, {})[name] = destination
+
+    return dict(sorted(grouped.items(), key=lambda item: item[0].casefold()))
+
+
+def write_grouped_yaml_mapping(lines, heading, grouped):
+    lines.append(f"{heading}:")
+
+    if not grouped:
+        lines.append("  []")
+        return
+
+    for category, subsections in grouped.items():
+        lines.append(f"  {yaml_quote(category)}:")
+
+        for subsection, items in subsections.items():
+            if subsection is None:
+                for name, destination in items.items():
+                    lines.append(
+                        f"    {yaml_quote(name)}: {yaml_quote(destination)}"
+                    )
+                continue
+
+            lines.append(f"    {yaml_quote(subsection)}:")
+
+            for name, destination in items.items():
+                lines.append(
+                    f"      {yaml_quote(name)}: {yaml_quote(destination)}"
+                )
+
+
+def is_update_category(category):
+    return category == "MAME Update sets"
+
+
+def versionless_mame_folder_name(name, category):
+    if is_update_category(category):
+        return name
+
+    return re.sub(r"\b0\.\d+\s+", "", name).strip()
+
+
+def destination_folder_for_entry(entry, strip_versions):
+    if strip_versions:
+        return versionless_mame_folder_name(entry["name"], entry["category"])
+
+    return entry["name"]
 
 
 def clean_text(value):
@@ -404,21 +544,23 @@ def empty_grouped_template(grouped):
     return template
 
 
-def write_first_run_mame_yaml(path, inventory):
+def write_first_run_mame_yaml(path, inventory, strip_versions):
+    skip_template = grouped_destination_mapping(inventory["entries"], strip_versions)
     supported_grouped = grouped_entry_names(inventory["entries"])
-    unsupported_grouped = grouped_unsupported_names(inventory["unsupported_links"])
-    download_template = empty_grouped_template(supported_grouped)
 
     lines = [
         "# dat-curator MAME configuration",
-        "#",
+        "#",        
+        "setup:",
+        f'  status: "{MAME_SETUP_COMPLETE_MARKER}"',
+        "",                        
         "# This file was generated from the Pleasuredome MAME Sets & Datfiles page.",
         "#",
         "# First-run instructions:",
         '# - All supported DAT entries have been placed in "skip" by default.',
         '# - Move any DAT entries you want from "skip" to "download".',
         "#",
-        "# Magnet links and non-DAT links are recorded as unsupported for now.",
+        "# Magnet links and non-DAT links are recorded in the inventory JSON only.",
         "",
         "source:",
         '  name: "MAME Sets & Datfiles"',
@@ -427,21 +569,35 @@ def write_first_run_mame_yaml(path, inventory):
         "# MAME DAT entries listed here will be downloaded/deployed later.",
     ]
 
-    write_grouped_yaml_list(lines, "download", download_template)
+    lines.extend([
+        "",
+        "settings:",
+        "  # Controls generated destination folder names for non-update MAME sets.",
+        "  #",
+        "  # true:",
+        "  #   MAME 0.287 ROMs (merged)",
+        "  #   deploys under:",
+        "  #   DatRoot/MAME/MAME ROMs (merged)/",
+        "  #",
+        "  # false:",
+        "  #   MAME 0.287 ROMs (merged)",
+        "  #   deploys under:",
+        "  #   DatRoot/MAME/MAME 0.287 ROMs (merged)/",
+        "  #",
+        "  # MAME Update sets always keep their version range in the folder name.",                                   
+        f"  strip_versions_from_non_update_folders: {str(strip_versions).lower()}",
+        "",
+    ])
+
+    write_grouped_yaml_mapping(lines, "download", {})
 
     lines.extend([
         "",
         "# MAME DAT entries listed here are available but will not be downloaded.",
         '# Move entries from here to "download" if you want them.',
     ])
-    write_grouped_yaml_list(lines, "skip", supported_grouped)
 
-    lines.extend([
-        "",
-        "# Entries listed here were found but are not supported by dat-curator yet.",
-        "# This currently includes magnet links and non-DAT references.",
-    ])
-    write_grouped_yaml_list(lines, "unsupported", unsupported_grouped)
+    write_grouped_yaml_mapping(lines, "skip", skip_template)
 
     lines.append("")
     path.write_text("\n".join(lines), encoding="utf-8")
@@ -455,6 +611,12 @@ def write_first_run_mame_changes_yaml(path, inventory):
         "# Review config/sources/mame.yaml, move wanted DAT entries",
         "# from skip to download, then delete this file and run dat-curator again.",
         "",
+        "important:",
+        "  - Review strip_versions_from_non_update_folders before deleting this file.",
+        "  - This setting controls generated destination folder names.",
+        "  - Changing it later may change where MAME DATs are deployed.",
+        "  - MAME Update sets always keep their version range in the folder name.",
+        "",                
         "source:",
         f"  {yaml_quote(MAME_INDEX_URL)}",
         "",
@@ -476,14 +638,82 @@ def write_mame_inventory_json(path, inventory):
     )
 
 
-def run_mame(logger, sources_dir, state_dir):
+def run_mame(logger, sources_dir, state_dir, project_root):
     mame_yaml = sources_dir / MAME_YAML
     changes_yaml = sources_dir / MAME_CHANGES_YAML
     inventory_json = state_dir / MAME_STATE_JSON
 
+    #
+    # Stage 1:
+    # Initial configuration gate
+    #
+
+    if not mame_yaml.exists():
+        write_initial_mame_yaml(mame_yaml)
+        write_initial_mame_changes_yaml(changes_yaml)
+
+        logger.log("Created initial MAME setup configuration.")
+        logger.log(f"Created: {mame_yaml}")
+        logger.log(f"Created setup gate: {changes_yaml}")
+
+        print()
+        print("Next step:")
+        print("  Review config/sources/mame.yaml")
+        print("  Choose your preferred folder naming policy")
+        print("  Delete config/sources/mame_changes.yaml")
+        print("  Run dat-curator mame again")
+
+        return
+
+    #
+    # Gate still exists
+    #
+
     if changes_yaml.exists():
         logger.log("MAME changes gate detected.")
         logger.log(f"Review and delete this file before running again: {changes_yaml}")
+        return
+
+    #
+    # Stage 2:
+    # Generate full inventory YAML
+    #
+
+    if not mame_setup_complete(mame_yaml):
+        logger.log("Generating MAME inventory using configured folder policy...")
+
+        html = fetch_mame_index_page()
+
+        inventory = parse_mame_inventory(html)
+
+        logger.log(f"MAME supported DAT entries: {len(inventory['entries'])}")
+        logger.log(f"MAME unsupported links: {len(inventory['unsupported_links'])}")
+
+        write_mame_inventory_json(inventory_json, inventory)
+        logger.log(f"Created/updated: {inventory_json}")
+
+
+        strip_versions = read_mame_strip_versions_setting(mame_yaml)
+
+        write_first_run_mame_yaml(
+            path=mame_yaml,
+            inventory=inventory,
+            strip_versions=strip_versions,
+        )
+
+        write_first_run_mame_changes_yaml(changes_yaml, inventory)
+
+        logger.log(f"Updated: {mame_yaml}")
+        logger.log(f"Created review gate: {changes_yaml}")
+
+        print()
+        print("Next step:")
+        print("  Review config/sources/mame.yaml")
+        print("  Move wanted DATs from skip to download")
+        print("  Optionally edit destination folders")
+        print("  Delete config/sources/mame_changes.yaml")
+        print("  Run dat-curator mame again")
+
         return
 
     logger.log("Fetching Pleasuredome MAME index page...")
@@ -508,19 +738,9 @@ def run_mame(logger, sources_dir, state_dir):
     write_mame_inventory_json(inventory_json, inventory)
     logger.log(f"Created/updated: {inventory_json}")
 
-    if not mame_yaml.exists():
-        write_first_run_mame_yaml(mame_yaml, inventory)
-        write_first_run_mame_changes_yaml(changes_yaml, inventory)
-
-        logger.log(f"Created: {mame_yaml}")
-        logger.log(f"Created review gate: {changes_yaml}")
-
-        print()
-        print("Next step:")
-        print("  Review config/sources/mame.yaml")
-        print("  Move wanted DAT entries from skip to download")
-        print("  Delete config/sources/mame_changes.yaml")
-        print("  Run dat-curator again")
-        return
-
-    logger.log("MAME deployment is not implemented yet.")
+    deploy_selected_mame_entries(
+        project_root=project_root,
+        sources_dir=sources_dir,
+        state_dir=state_dir,
+        logger=logger,
+    )
