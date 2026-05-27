@@ -1,23 +1,45 @@
 # dat-curator
 
-**dat-curator** is a Python tool for automatically discovering, validating, and maintaining DAT files for ROM managers such as clrmamepro and RomVault.
+**dat-curator** is a Python tool for automatically discovering, validating, downloading, archiving, and deploying DAT files for ROM managers such as RomVault and clrmamepro.
 
-It focuses on **curated, version-aware DAT updates**, avoiding unnecessary downloads while keeping collections up to date.
+The project focuses on:
+
+- curated DAT acquisition
+- version-aware archive management
+- automated deployment workflows
+- minimal unnecessary downloads
+- human-readable configuration
 
 ---
 
-## Current Features
+## Current Supported Sources
 
-* Redump integration (primary + mirror support)
-* First-run setup with auto-generated configuration
-* YAML-based platform selection (`redump.yaml`)
-* Cached downloads page parsing
-* Version-aware DAT detection using HTTP headers
-* Conditional downloading (only when DATs change)
-* Automatic download of related artefacts (cuesheets, GDI, BIOS DATs)
-* Archive structure organised by platform and DAT version
-* Validation system to prevent configuration errors
-* Gated workflow requiring user review (`redump_changes.yaml`)
+### Redump
+
+- DAT downloads
+- BIOS DAT support
+- cuesheets and GDI artefacts
+- mirror support
+- version-aware updates
+- RomVault deployment
+
+### No-Intro
+
+- Love Pack integration
+- "DATs not part of the database" support
+- version-aware updates
+- YAML-driven platform selection
+- RomVault deployment
+
+### MAME
+
+- Pleasuredome DAT integration
+- automatic inventory parsing
+- Software List support
+- selective MAME EXTRAs handling
+- version-aware archive retention
+- ZIP archive extraction and deployment
+- RomVault deployment
 
 ---
 
@@ -28,81 +50,60 @@ Clone the repository:
 ```bash
 git clone https://github.com/AmigaGuide/dat-curator.git
 cd dat-curator
+````
+
+Requires:
+
+```text
+Python 3.10+
 ```
 
-Requires Python 3.10+ (no external dependencies currently).
+No external Python dependencies are currently required.
 
 ---
 
 ## Usage
 
-Run:
+Run all enabled modules:
 
 ```bash
-python -m dat_curator
+python -m dat_curator all
+```
+
+Run individual modules:
+
+```bash
+python -m dat_curator redump
+python -m dat_curator nointro
+python -m dat_curator mame
 ```
 
 ---
 
-## First Run
+## First Run Workflow
+
+Each source module uses a gated first-run workflow to prevent accidental downloads or deployment.
 
 On first execution:
 
-* The Redump downloads page is parsed
-* `config/config.yaml` is created
-* `config/sources/redump.yaml` is generated
-* `config/sources/redump_changes.yaml` is created (review gate)
+* source configuration YAML files are generated
+* inventory data is parsed
+* review gates are created
+* no deployment occurs until the user explicitly approves the configuration
 
-### Next steps:
+Typical workflow:
 
-1. Open:
-
-```text
-config/sources/redump.yaml
-```
-
-2. Move desired platforms from `skip` → `download`
-
-3. Delete:
-
-```text
-config/sources/redump_changes.yaml
-```
-
-4. Run again:
-
-```bash
-python -m dat_curator
-```
-
----
-
-## Behaviour
-
-For each selected platform:
-
-* The DAT endpoint is checked using HTTP HEAD
-* The DAT version is extracted from the filename
-* If unchanged → skip
-* If new → download DAT + related artefacts
-
-Downloads are stored in:
-
-```text
-data/archive/redump/<Platform>/<DAT version>/
-```
-
-Example:
-
-```text
-data/archive/redump/Sega Dreamcast/2026-04-28_18-09-02/
-```
+1. Run module
+2. Review generated YAML
+3. Move desired entries from `skip` → `download`
+4. Delete corresponding `*_changes.yaml`
+5. Run module again
 
 ---
 
 ## Configuration
 
-All runtime configuration is generated automatically:
+Runtime configuration is generated automatically beneath:
 
 ```text
 config/
@@ -110,25 +111,110 @@ data/
 logs/
 ```
 
-These folders are **not tracked in Git**.
+These folders are intentionally excluded from Git.
+
+Example configuration areas:
+
+```text
+config/config.yaml
+config/sources/redump.yaml
+config/sources/nointro.yaml
+config/sources/mame.yaml
+```
+
+---
+
+## Archive Management
+
+Downloaded content is archived locally using version-aware folder structures.
+
+Example:
+
+```text
+data/archive/mame/0.287/MAME 0.287 ROMs (merged)/
+```
+
+Archive retention is controlled using:
+
+```yaml
+archive:
+  keep_versions:
+```
+
+Older archive versions are automatically pruned after successful deployment.
+
+---
+
+## RomVault Deployment
+
+dat-curator can automatically deploy DATs into RomVault DatRoot folders.
+
+Example:
+
+```text
+C:\RomVault\DatRoot\
+```
+
+Deployment features include:
+
+* automatic extraction of ZIP archives
+* managed cleanup of previous DAT deployments
+* version-aware deployment folders
+* selective deployment support for MAME EXTRAs
+
+---
+
+## MAME EXTRAs Handling
+
+MAME EXTRAs are treated as a special deployment case.
+
+Rather than forcing deployment of all included DATs, dat-curator dynamically inspects the EXTRAs ZIP archive and exposes individual DATs for selection in `mame.yaml`.
+
+Example:
+
+```yaml
+"MAME EXTRAs full sets":
+  "MAME EXTRAs":
+    "artwork.dat": "MAME EXTRAs"
+    "samples.dat": "MAME EXTRAs"
+    "all_non-zipped_content.dat": "MAME EXTRAs"
+```
+
+This allows users to selectively deploy only the EXTRAs DATs they actually use.
 
 ---
 
 ## Design Philosophy
 
-* Avoid unnecessary downloads
-* Keep everything human-readable
-* Prefer simple, auditable logic over complexity
-* Fail fast when configuration or sources are inconsistent
+dat-curator intentionally favours:
+
+* simple and auditable logic
+* human-readable configuration
+* explicit user approval gates
+* version-aware workflows
+* minimal hidden automation
+* safe deployment behaviour
+
+The project avoids silently modifying user configuration wherever possible.
 
 ---
 
 ## Planned Features
 
-* Detection of upstream Redump changes (new/removed platforms)
-* Additional DAT sources (No-Intro, MAME)
-* Optional integration with RomVault directories
-* Improved logging and reporting
+Potential future work includes:
+
+* additional DAT sources
+* improved reporting and summaries
+* enhanced archive inspection
+* optional metadata validation
+* optional GUI tooling
+* advanced deployment filtering
+
+---
+
+## Development Notes
+
+Portions of this project were developed with assistance from Generative AI tools (ChatGPT by OpenAI). All generated code was reviewed, tested, and adapted for the project requirements by the project author.
 
 ---
 
@@ -140,6 +226,12 @@ See `LICENSE`.
 
 ## Notes
 
-This project is independent and not affiliated with Redump.org or RomVault.
+This project is independent and is not affiliated with:
 
----
+* Redump.org
+* No-Intro
+* Pleasuredome
+* RomVault
+
+All trademarks and project names remain the property of their respective owners.
+
