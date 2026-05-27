@@ -2,6 +2,7 @@ import json
 import shutil
 import urllib.request
 import zipfile
+import re
 from pathlib import Path
 from urllib.parse import quote, urlparse, unquote
 
@@ -10,6 +11,54 @@ from .utils import safe_folder_name, unquote_yaml_value
 
 class MameDeploymentError(Exception):
     pass
+
+
+def load_keep_versions(config_path):
+    with config_path.open("r", encoding="utf-8") as file:
+        for raw_line in file:
+            stripped = raw_line.strip()
+
+            if stripped.startswith("keep_versions:"):
+                _, value = stripped.split(":", 1)
+                return int(value.strip())
+
+    return 1
+
+
+def prune_mame_archives(archive_root, keep_versions, logger):
+    version_folders = [
+        folder for folder in archive_root.iterdir()
+        if folder.is_dir() and re.fullmatch(r"0\.\d+", folder.name)
+    ]
+
+    version_folders.sort(
+        key=lambda folder: tuple(int(part) for part in folder.name.split(".")),
+        reverse=True,
+    )
+
+    removed_any = False
+
+    for folder in version_folders[keep_versions:]:
+        shutil.rmtree(folder)
+        logger.log(f"MAME archive pruning: removed {folder}")
+        removed_any = True
+
+    if not removed_any:
+        logger.log("MAME archive pruning: nothing to remove")
+
+
+def extract_mame_version(name):
+    update_match = re.search(r"\bv0\.\d+\s+to\s+v(0\.\d+)\b", name)
+
+    if update_match:
+        return update_match.group(1)
+
+    match = re.search(r"\b0\.\d+\b", name)
+
+    if match:
+        return match.group(0)
+
+    return "unknown"
 
 
 def encode_url_path(url):
@@ -169,7 +218,7 @@ def inventory_entries_by_name(inventory):
     # This is a temporary hardcoded bridge.
     # Better later: store the expanded EXTRAs entries in mame_inventory.json too, so deployment doesn’t need
     # to know the filenames.
-    
+
     entries = {}
 
     for entry in inventory.get("entries", []):
@@ -248,7 +297,14 @@ def obtain_selected_mame_archives(selected, entries_by_name, archive_root, logge
         if not url:
             raise MameDeploymentError(f"Selected MAME entry has no download URL: {name}")
 
-        archive_folder = archive_folder_for_entry(archive_root, name, entry)
+        archive_identity = entry.get("parent_name") or name
+        logger.log(f"  Archive identity: {archive_identity}")
+
+        version = extract_mame_version(archive_identity)
+        logger.log(f"  Archive version: {version}")
+
+        archive_folder = archive_root / version / safe_folder_name(archive_identity)
+
         archive_folder.mkdir(parents=True, exist_ok=True)
 
         filename = Path(unquote(urlparse(url).path)).name
@@ -346,3 +402,14 @@ def deploy_selected_mame_entries(project_root, sources_dir, state_dir, logger):
         )
 
         logger.log(f"  Extracted files: {extracted_count}")
+
+    keep_versions = load_keep_versions(config_path)
+
+    logger.log("")
+    logger.log(f"Applying MAME archive retention policy (keep_versions={keep_versions})")
+
+    prune_mame_archives(
+        archive_root=archive_root,
+        keep_versions=keep_versions,
+        logger=logger,
+    )
