@@ -317,7 +317,14 @@ def obtain_selected_mame_archives(selected, entries_by_name, archive_root, logge
             logger.log(f"  Status: skipped - already archived: {destination.name}")
         else:
             logger.log(f"  Status: downloading: {url}")
-            download_zip(url, destination)
+            try:
+                download_zip(url, destination)
+            except OSError as error:
+                logger.log(f"  Status: failed - {error}")
+                raise MameDeploymentError(
+                    "MAME ZIP download failed. Deployment skipped to avoid a partial update."
+                ) from error
+
             logger.log(f"  Saved to: {destination}")
 
         archive_paths[name] = destination

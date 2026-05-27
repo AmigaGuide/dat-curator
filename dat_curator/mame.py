@@ -630,22 +630,22 @@ def empty_grouped_template(grouped):
     return template
 
 
-def write_first_run_mame_yaml(path, inventory, strip_versions, project_root, logger):    
+def write_first_run_mame_yaml(path, inventory, strip_versions, project_root, logger):
     yaml_entries = expand_mame_extras_entries(
         inventory["entries"],
         project_root,
         logger,
     )
 
-    skip_template = grouped_destination_mapping(yaml_entries, strip_versions)            
+    skip_template = grouped_destination_mapping(yaml_entries, strip_versions)
     supported_grouped = grouped_entry_names(inventory["entries"])
 
     lines = [
         "# dat-curator MAME configuration",
-        "#",        
+        "#",
         "setup:",
         f'  status: "{MAME_SETUP_COMPLETE_MARKER}"',
-        "",                        
+        "",
         "# This file was generated from the Pleasuredome MAME Sets & Datfiles page.",
         "#",
         "# First-run instructions:",
@@ -676,7 +676,7 @@ def write_first_run_mame_yaml(path, inventory, strip_versions, project_root, log
         "  #   deploys under:",
         "  #   DatRoot/MAME/MAME 0.287 ROMs (merged)/",
         "  #",
-        "  # MAME Update sets always keep their version range in the folder name.",                                   
+        "  # MAME Update sets always keep their version range in the folder name.",
         f"  strip_versions_from_non_update_folders: {str(strip_versions).lower()}",
         "",
     ])
@@ -708,7 +708,7 @@ def write_first_run_mame_changes_yaml(path, inventory):
         "  - This setting controls generated destination folder names.",
         "  - Changing it later may change where MAME DATs are deployed.",
         "  - MAME Update sets always keep their version range in the folder name.",
-        "",                
+        "",
         "source:",
         f"  {yaml_quote(MAME_INDEX_URL)}",
         "",
@@ -773,8 +773,13 @@ def run_mame(logger, sources_dir, state_dir, project_root):
 
     if not mame_setup_complete(mame_yaml):
         logger.log("Generating MAME inventory using configured folder policy...")
-
-        html = fetch_mame_index_page()
+        try:
+            html = fetch_mame_index_page()
+        except OSError as error:
+            logger.log("Unable to fetch Pleasuredome MAME Sets & Datfiles page.")
+            logger.log("The site may be temporarily unavailable. Try again later.")
+            logger.log(f"Error: {error}")
+            return
 
         inventory = parse_mame_inventory(html)
 
@@ -812,7 +817,13 @@ def run_mame(logger, sources_dir, state_dir, project_root):
         return
 
     logger.log("Fetching Pleasuredome MAME index page...")
-    html = fetch_mame_index_page()
+    try:
+        html = fetch_mame_index_page()
+    except OSError as error:
+        logger.log("Unable to fetch Pleasuredome MAME Sets & Datfiles page.")
+        logger.log("The site may be temporarily unavailable. Try again later.")
+        logger.log(f"Error: {error}")
+        return
 
     logger.log("Parsing MAME inventory...")
     inventory = parse_mame_inventory(html)
