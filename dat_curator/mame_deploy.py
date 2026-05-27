@@ -207,8 +207,9 @@ def download_zip(url, destination):
         destination.write_bytes(response.read())
 
 
-def archive_folder_for_entry(archive_root, entry_name):
-    return archive_root / safe_folder_name(entry_name)
+def archive_folder_for_entry(archive_root, entry_name, entry):
+    folder_name = entry.get("parent_name") or entry_name
+    return archive_root / safe_folder_name(folder_name)
 
 
 def latest_archive_zip(folder):
@@ -247,7 +248,7 @@ def obtain_selected_mame_archives(selected, entries_by_name, archive_root, logge
         if not url:
             raise MameDeploymentError(f"Selected MAME entry has no download URL: {name}")
 
-        archive_folder = archive_folder_for_entry(archive_root, name)
+        archive_folder = archive_folder_for_entry(archive_root, name, entry)
         archive_folder.mkdir(parents=True, exist_ok=True)
 
         filename = Path(unquote(urlparse(url).path)).name
