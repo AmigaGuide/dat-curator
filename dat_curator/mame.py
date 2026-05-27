@@ -3,6 +3,8 @@ import re
 import urllib.request
 from html.parser import HTMLParser
 from urllib.parse import urljoin
+import zipfile
+from pathlib import Path
 
 from .mame_deploy import deploy_selected_mame_entries
 
@@ -96,6 +98,87 @@ class MameIndexParser(HTMLParser):
             self.current_tag = None
             self.current_text = []
             self.current_links = []
+
+
+def is_mame_extras_entry(entry):
+    return (
+        entry["category"] == "MAME EXTRAs full sets"
+        and entry["name"].endswith("EXTRAs")
+    )
+
+
+def mame_archive_folder_name(name):
+    return re.sub(r'[<>:"/\\|?*]', "_", name).strip()
+
+
+def download_mame_zip_for_inspection(entry, project_root, logger):
+    archive_root = project_root / "data" / "archive" / "mame"
+    archive_folder = archive_root / mame_archive_folder_name(entry["name"])
+    archive_folder.mkdir(parents=True, exist_ok=True)
+
+    filename = Path(entry["url"]).name
+
+    if not filename.lower().endswith(".zip"):
+        filename = f"{mame_archive_folder_name(entry['name'])}.zip"
+
+    destination = archive_folder / filename
+
+    if destination.exists():
+        logger.log(f"MAME EXTRAs ZIP already archived: {destination}")
+        return destination
+
+    logger.log(f"Downloading MAME EXTRAs ZIP for inspection: {entry['url']}")
+
+    request = urllib.request.Request(
+        entry["url"].replace(" ", "%20"),
+        headers={"User-Agent": "dat-curator/0.1"},
+    )
+
+    with urllib.request.urlopen(request, timeout=300) as response:
+        destination.write_bytes(response.read())
+
+    logger.log(f"Saved MAME EXTRAs ZIP: {destination}")
+    return destination
+
+
+def inspect_mame_extras_zip(zip_path):
+    inner_entries = []
+
+    with zipfile.ZipFile(zip_path, "r") as archive:
+        for member in archive.infolist():
+            if member.is_dir():
+                continue
+
+            filename = Path(member.filename).name
+
+            if filename.lower().endswith((".dat", ".xml")):
+                inner_entries.append(filename)
+
+    return sorted(set(inner_entries), key=str.casefold)
+
+
+def expand_mame_extras_entries(entries, project_root, logger):
+    expanded = []
+
+    for entry in entries:
+        if not is_mame_extras_entry(entry):
+            expanded.append(entry)
+            continue
+
+        zip_path = download_mame_zip_for_inspection(entry, project_root, logger)
+        inner_files = inspect_mame_extras_zip(zip_path)
+
+        logger.log(f"MAME EXTRAs inner DAT/XML files found: {len(inner_files)}")
+
+        for inner_file in inner_files:
+            expanded_entry = dict(entry)
+            expanded_entry["parent_name"] = entry["name"]
+            expanded_entry["name"] = inner_file
+            expanded_entry["inner_file"] = inner_file
+            expanded_entry["destination_name"] = "MAME EXTRAs"
+            expanded.append(expanded_entry)
+
+    return expanded
 
 
 def read_mame_strip_versions_setting(path):
@@ -227,6 +310,9 @@ def versionless_mame_folder_name(name, category):
 
 
 def destination_folder_for_entry(entry, strip_versions):
+    if entry.get("destination_name"):
+        return entry["destination_name"]
+
     if strip_versions:
         return versionless_mame_folder_name(entry["name"], entry["category"])
 
@@ -544,8 +630,14 @@ def empty_grouped_template(grouped):
     return template
 
 
-def write_first_run_mame_yaml(path, inventory, strip_versions):
-    skip_template = grouped_destination_mapping(inventory["entries"], strip_versions)
+def write_first_run_mame_yaml(path, inventory, strip_versions, project_root, logger):    
+    yaml_entries = expand_mame_extras_entries(
+        inventory["entries"],
+        project_root,
+        logger,
+    )
+
+    skip_template = grouped_destination_mapping(yaml_entries, strip_versions)            
     supported_grouped = grouped_entry_names(inventory["entries"])
 
     lines = [
@@ -695,10 +787,13 @@ def run_mame(logger, sources_dir, state_dir, project_root):
 
         strip_versions = read_mame_strip_versions_setting(mame_yaml)
 
+
         write_first_run_mame_yaml(
             path=mame_yaml,
             inventory=inventory,
             strip_versions=strip_versions,
+            project_root=project_root,
+            logger=logger,
         )
 
         write_first_run_mame_changes_yaml(changes_yaml, inventory)

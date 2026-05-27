@@ -166,10 +166,29 @@ def load_mame_inventory(inventory_json):
 
 
 def inventory_entries_by_name(inventory):
-    return {
-        entry["name"]: entry
-        for entry in inventory.get("entries", [])
-    }
+    # This is a temporary hardcoded bridge.
+    # Better later: store the expanded EXTRAs entries in mame_inventory.json too, so deployment doesn’t need
+    # to know the filenames.
+    
+    entries = {}
+
+    for entry in inventory.get("entries", []):
+        entries[entry["name"]] = entry
+
+        if (
+            entry["category"] == "MAME EXTRAs full sets"
+            and entry["name"].endswith("EXTRAs")
+        ):
+            # These are derived from the already-inspected EXTRAs ZIP in mame.yaml.
+            # They all use the parent EXTRAs ZIP URL, but extract only one inner file.
+            for inner_file in ("artwork.dat", "samples.dat", "all_non-zipped_content.dat"):
+                inner_entry = dict(entry)
+                inner_entry["name"] = inner_file
+                inner_entry["parent_name"] = entry["name"]
+                inner_entry["inner_file"] = inner_file
+                entries[inner_file] = inner_entry
+
+    return entries
 
 
 def filename_from_url(url):
@@ -249,7 +268,7 @@ def obtain_selected_mame_archives(selected, entries_by_name, archive_root, logge
     return archive_paths
 
 
-def extract_zip_to_destination(zip_path, destination_folder):
+def extract_zip_to_destination(zip_path, destination_folder, inner_file=None):
     destination_folder.mkdir(parents=True, exist_ok=True)
 
     extracted_count = 0
@@ -257,6 +276,11 @@ def extract_zip_to_destination(zip_path, destination_folder):
     with zipfile.ZipFile(zip_path, "r") as archive:
         for member in archive.infolist():
             if member.is_dir():
+                continue
+
+            member_name = Path(member.filename).name
+
+            if inner_file and member_name != inner_file:
                 continue
 
             archive.extract(member, destination_folder)
@@ -312,9 +336,12 @@ def deploy_selected_mame_entries(project_root, sources_dir, state_dir, logger):
         logger.log(f"Deploying MAME DAT entry: {name}")
         logger.log(f"  Destination folder: {destination_folder}")
 
+        entry = entries_by_name[name]
+
         extracted_count = extract_zip_to_destination(
             zip_path=zip_path,
             destination_folder=destination_folder,
+            inner_file=entry.get("inner_file"),
         )
 
         logger.log(f"  Extracted files: {extracted_count}")
