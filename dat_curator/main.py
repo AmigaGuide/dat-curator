@@ -8,6 +8,7 @@ from .redump import initialise_redump_first_run
 from .nointro import run_nointro
 from .utils import source_is_enabled
 from .mame import run_mame
+from .mameref import run_mameref
 
 
 PROJECT_ROOT = Path.cwd()
@@ -71,6 +72,11 @@ def build_parser():
     subparsers.add_parser(
         "mame",
         help="Check/import MAME DAT content. Deployment is not implemented yet.",
+    )
+
+    subparsers.add_parser(
+        "mameref",
+        help="Check/download MAME Reference Sets and deploy them to RomVault.",
     )
 
     subparsers.add_parser(
@@ -154,6 +160,18 @@ def main():
                 project_root=PROJECT_ROOT,
             )
 
+        elif args.command == "mameref":
+            if not source_is_enabled(CONFIG_FILE, "mameref"):
+                source_disabled_message(logger, "MAME Reference Sets", "mameref")
+                return
+
+            run_mameref(
+                logger=logger,
+                sources_dir=SOURCES_DIR,
+                state_dir=STATE_DIR,
+                project_root=PROJECT_ROOT,
+            )
+
         elif args.command == "deploy":
             logger.log("Local-only deployment is not implemented yet.")
 
@@ -207,6 +225,21 @@ def main():
                 logger.log("")
                 logger.log("========== MAME ==========")
                 logger.log("MAME is disabled. Skipping.")
+
+            if source_is_enabled(CONFIG_FILE, "mameref"):
+                logger.log("")
+                logger.log("========== MAME Reference Sets ==========")
+
+                run_mameref(
+                    logger=logger,
+                    sources_dir=SOURCES_DIR,
+                    state_dir=STATE_DIR,
+                    project_root=PROJECT_ROOT,
+                )
+            else:
+                logger.log("")
+                logger.log("========== MAME Reference Sets ==========")
+                logger.log("MAME Reference Sets is disabled. Skipping.")
 
     except KeyboardInterrupt:
         print()
