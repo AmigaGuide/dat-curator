@@ -61,3 +61,9 @@ sources:
 
     # RomVault folder beneath datroot_parent
     romset_folder: "MAME Reference Sets"
+
+  hbmame:
+    enabled: false
+
+    # RomVault folder beneath datroot_parent
+    romset_folder: "HBMAME"
