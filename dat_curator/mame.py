@@ -100,6 +100,12 @@ class MameIndexParser(HTMLParser):
             self.current_links = []
 
 
+def clean_heading_name(text):
+    text = text.rstrip(":").strip()
+    text = re.sub(r"\s+unchanged$", "", text, flags=re.IGNORECASE)
+    return text
+
+
 def is_mame_extras_entry(entry):
     return (
         entry["category"] == "MAME EXTRAs full sets"
@@ -422,7 +428,7 @@ def parse_mame_blocks(blocks):
             continue
 
         if is_category(text):
-            current_category = text.rstrip(":")
+            current_category = clean_heading_name(text)
             current_subsection = None
             current_set_name = None
             continue
@@ -439,7 +445,7 @@ def parse_mame_blocks(blocks):
                 continue
 
             if is_category(text_line):
-                current_category = text_line.rstrip(":")
+                current_category = clean_heading_name(text_line)
                 current_subsection = None
                 current_set_name = None
                 continue
