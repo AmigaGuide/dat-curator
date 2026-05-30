@@ -11,6 +11,7 @@ from .mame import run_mame
 from .mameref import run_mameref
 from .hbmame import run_hbmame
 from .nonmame import run_nonmame
+from .teknoparrot import run_teknoparrot
 
 
 PROJECT_ROOT = Path.cwd()
@@ -89,6 +90,11 @@ def build_parser():
     subparsers.add_parser(
         "nonmame",
         help="Check/download NonMAME content and deploy it to RomVault.",
+    )
+
+    subparsers.add_parser(
+        "teknoparrot",
+        help="Check/download TeknoParrot content and deploy it to RomVault.",
     )
 
     subparsers.add_parser(
@@ -204,6 +210,18 @@ def main():
                 project_root=PROJECT_ROOT,
             )
 
+        elif args.command == "teknoparrot":
+            if not source_is_enabled(CONFIG_FILE, "teknoparrot"):
+                source_disabled_message(logger, "TeknoParrot", "teknoparrot")
+                return
+
+            run_teknoparrot(
+                logger=logger,
+                sources_dir=SOURCES_DIR,
+                state_dir=STATE_DIR,
+                project_root=PROJECT_ROOT,
+            )
+
         elif args.command == "deploy":
             logger.log("Local-only deployment is not implemented yet.")
 
@@ -287,6 +305,36 @@ def main():
                 logger.log("")
                 logger.log("========== HBMAME ==========")
                 logger.log("HBMAME is disabled. Skipping.")
+
+            if source_is_enabled(CONFIG_FILE, "nonmame"):
+                logger.log("")
+                logger.log("========== NonMAME ==========")
+
+                run_nonmame(
+                    logger=logger,
+                    sources_dir=SOURCES_DIR,
+                    state_dir=STATE_DIR,
+                    project_root=PROJECT_ROOT,
+                )
+            else:
+                logger.log("")
+                logger.log("========== NonMAME ==========")
+                logger.log("NonMAME is disabled. Skipping.")
+
+            if source_is_enabled(CONFIG_FILE, "teknoparrot"):
+                logger.log("")
+                logger.log("========== TeknoParrot ==========")
+
+                run_teknoparrot(
+                    logger=logger,
+                    sources_dir=SOURCES_DIR,
+                    state_dir=STATE_DIR,
+                    project_root=PROJECT_ROOT,
+                )
+            else:
+                logger.log("")
+                logger.log("========== TeknoParrot ==========")
+                logger.log("TeknoParrot is disabled. Skipping.")
 
     except KeyboardInterrupt:
         print()

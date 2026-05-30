@@ -73,3 +73,9 @@ sources:
 
     # RomVault folder beneath datroot_parent
     romset_folder: "NonMAME"
+
+  teknoparrot:
+    enabled: false
+
+    # RomVault folder beneath datroot_parent
+    romset_folder: "TeknoParrot"
