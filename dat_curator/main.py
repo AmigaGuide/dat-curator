@@ -10,6 +10,7 @@ from .utils import source_is_enabled
 from .mame import run_mame
 from .mameref import run_mameref
 from .hbmame import run_hbmame
+from .nonmame import run_nonmame
 
 
 PROJECT_ROOT = Path.cwd()
@@ -83,6 +84,11 @@ def build_parser():
     subparsers.add_parser(
         "hbmame",
         help="Check/download HBMAME content and deploy it to RomVault.",
+    )
+
+    subparsers.add_parser(
+        "nonmame",
+        help="Check/download NonMAME content and deploy it to RomVault.",
     )
 
     subparsers.add_parser(
@@ -184,6 +190,14 @@ def main():
                 return
 
             run_hbmame(
+                logger=logger,
+                sources_dir=SOURCES_DIR,
+                state_dir=STATE_DIR,
+                project_root=PROJECT_ROOT,
+            )
+
+        elif args.command == "nonmame":
+            run_nonmame(
                 logger=logger,
                 sources_dir=SOURCES_DIR,
                 state_dir=STATE_DIR,

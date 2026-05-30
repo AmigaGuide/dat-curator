@@ -67,3 +67,9 @@ sources:
 
     # RomVault folder beneath datroot_parent
     romset_folder: "HBMAME"
+
+  nonmame:
+    enabled: false
+
+    # RomVault folder beneath datroot_parent
+    romset_folder: "NonMAME"
