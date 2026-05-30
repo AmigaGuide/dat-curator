@@ -41,6 +41,33 @@ The project focuses on:
 - ZIP archive extraction and deployment
 - RomVault deployment
 
+### HBMAME
+
+- Pleasuredome HBMAME integration
+- automatic inventory parsing
+- update-set support
+- version-aware archive retention
+- ZIP archive extraction and deployment
+- RomVault deployment
+
+### NonMAME
+
+- Pleasuredome NonMAME integration
+- GitHub Pages inventory parsing
+- emulator/platform DAT categorisation
+- version-aware archive retention
+- ZIP archive extraction and deployment
+- RomVault deployment
+
+### TeknoParrot
+
+- GitHub release integration
+- streamed large ZIP downloads
+- automatic DAT extraction
+- ToSort artefact handling
+- version-aware archive retention
+- RomVault deployment
+
 ---
 
 ## Installation
@@ -76,6 +103,9 @@ Run individual modules:
 python -m dat_curator redump
 python -m dat_curator nointro
 python -m dat_curator mame
+python -m dat_curator hbmame
+python -m dat_curator nonmame
+python -m dat_curator teknoparrot
 ```
 
 ---
@@ -120,6 +150,9 @@ config/config.yaml
 config/sources/redump.yaml
 config/sources/nointro.yaml
 config/sources/mame.yaml
+config/sources/hbmame.yaml
+config/sources/nonmame.yaml
+config/sources/teknoparrot.yaml
 ```
 
 ---
@@ -131,7 +164,7 @@ Downloaded content is archived locally using version-aware folder structures.
 Example:
 
 ```text
-data/archive/mame/0.287/MAME 0.287 ROMs (merged)/
+data/archive/mame/0.288/MAME ROMs (merged)/
 ```
 
 Archive retention is controlled using:
@@ -194,8 +227,20 @@ dat-curator intentionally favours:
 * version-aware workflows
 * minimal hidden automation
 * safe deployment behaviour
+* self-cleaning archive retention
 
 The project avoids silently modifying user configuration wherever possible.
+
+---
+
+## Review Gates
+
+dat-curator uses review gates (`*_changes.yaml`) to prevent silent upstream changes from automatically altering deployment behaviour.
+
+This is especially important for:
+- MAME update-set transitions
+- first-run source approval
+- upstream inventory drift
 
 ---
 
