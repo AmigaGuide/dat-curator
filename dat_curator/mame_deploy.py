@@ -13,6 +13,91 @@ class MameDeploymentError(Exception):
     pass
 
 
+def current_mame_release_version(inventory):
+    for entry in inventory.get("entries", []):
+        if entry["name"].startswith("MAME ") and " ROMs (merged)" in entry["name"]:
+            version = extract_mame_version(entry["name"])
+
+            if version != "unknown":
+                return version
+
+    return "unknown"
+
+
+def stable_mame_archive_identity(entry):
+    name = entry.get("parent_name") or entry.get("name")
+
+    if entry.get("destination_name"):
+        return entry["destination_name"]
+
+    return versionless_mame_name(
+        name,
+        entry["category"],
+    )
+
+
+def grouped_change_mapping(entries):
+    grouped = {}
+
+    for entry in entries:
+        category = entry["category"]
+        name = entry["name"]
+        destination = entry.get("destination_name") or name
+
+        grouped.setdefault(category, {})[name] = destination
+
+    return grouped
+
+
+def grouped_unresolved_mapping(unresolved):
+    grouped = {}
+
+    for item in unresolved:
+        category = item["category"]
+        name = item["name"]
+        destination = item["destination"]
+
+        grouped.setdefault(category, {})[name] = destination
+
+    return grouped
+
+
+def find_added_update_entries(inventory, selected):
+    selected_names = set(selected)
+
+    added = []
+
+    for entry in inventory.get("entries", []):
+        if entry["category"] != "MAME Update sets":
+            continue
+
+        if entry["name"] not in selected_names:
+            added.append(entry)
+
+    return added
+
+
+def write_grouped_yaml_mapping(lines, heading, grouped):
+    lines.append(f"{heading}:")
+
+    if not grouped:
+        lines.append("  []")
+        return
+
+    for category, items in grouped.items():
+        lines.append(f"  {yaml_quote(category)}:")
+
+        for name, destination in items.items():
+            lines.append(
+                f"    {yaml_quote(name)}: {yaml_quote(destination)}"
+            )
+
+
+def yaml_quote(value):
+    escaped = value.replace("\\", "\\\\").replace('"', '\\"')
+    return f'"{escaped}"'
+
+
 def load_keep_versions(config_path):
     with config_path.open("r", encoding="utf-8") as file:
         for raw_line in file:
@@ -277,7 +362,94 @@ def latest_archive_zip(folder):
     return zip_files[0]
 
 
-def obtain_selected_mame_archives(selected, entries_by_name, archive_root, logger):
+def versionless_mame_name(name, category):
+    if category == "MAME Update sets":
+        return name
+
+    return re.sub(r"\b0\.\d+\s+", "", name).strip()
+
+
+def find_entry_by_destination(inventory, destination):
+    for entry in inventory.get("entries", []):
+        candidate_destination = entry.get("destination_name")
+
+        if candidate_destination is None:
+            candidate_destination = versionless_mame_name(
+                entry["name"],
+                entry["category"],
+            )
+
+        if candidate_destination == destination:
+            return entry
+
+    return None
+
+
+def is_mame_update_entry_name(name):
+    return name.startswith("MAME - Update ")
+
+
+def resolve_selected_mame_entries(selected, inventory, entries_by_name):
+    resolved = {}
+    unresolved = []
+
+    for name, selection in selected.items():
+        entry = entries_by_name.get(name)
+
+        if entry is None and not is_mame_update_entry_name(name):
+            entry = find_entry_by_destination(
+                inventory=inventory,
+                destination=selection["destination"],
+            )
+
+        if entry is None:
+            unresolved.append(
+                {
+                    "name": name,
+                    "category": selection["category"],
+                    "destination": selection["destination"],
+                }
+            )
+            continue
+
+        resolved[name] = entry
+
+    return resolved, unresolved
+
+
+def write_mame_deployment_changes_yaml(path, unresolved, added):
+    lines = [
+        "# dat-curator MAME deployment review gate",
+        "#",
+        "# Some selected MAME entries no longer exist in the current inventory.",
+        "# This usually means update sets have changed, or an upstream DAT was removed.",
+        "#",
+        "# Review config/sources/mame.yaml, update your selections,",
+        "# then delete this file and run dat-curator again.",
+        "",
+    ]
+
+    removed_grouped = grouped_unresolved_mapping(unresolved)
+    added_grouped = grouped_change_mapping(added)
+
+    write_grouped_yaml_mapping(lines, "removed", removed_grouped)
+
+    lines.append("")
+
+    write_grouped_yaml_mapping(lines, "added", added_grouped)
+
+    lines.append("")
+
+    path.write_text("\n".join(lines), encoding="utf-8")
+
+
+def obtain_selected_mame_archives(
+    selected,
+    resolved_entries,
+    archive_root,
+    current_version,
+    logger,
+):
     archive_paths = {}
     archive_root.mkdir(parents=True, exist_ok=True)
 
@@ -285,25 +457,32 @@ def obtain_selected_mame_archives(selected, entries_by_name, archive_root, logge
     logger.log("Obtaining selected MAME DAT ZIP archives...")
 
     for name in selected:
-        entry = entries_by_name.get(name)
+        entry = resolved_entries.get(name)
 
         logger.log("")
         logger.log(f"Checking MAME DAT entry: {name}")
 
         if entry is None:
-            raise MameDeploymentError(f"Selected MAME entry not found in inventory: {name}")
+            raise MameDeploymentError(
+                "Selected MAME entry not found in current inventory: "
+                f"{name}\n"
+                "This may indicate that MAME update sets have changed. "
+                "Review config/sources/mame.yaml and regenerate selections if needed."
+            )
 
         url = entry.get("url")
         if not url:
             raise MameDeploymentError(f"Selected MAME entry has no download URL: {name}")
 
-        archive_identity = entry.get("parent_name") or name
+        archive_identity = stable_mame_archive_identity(entry)
         logger.log(f"  Archive identity: {archive_identity}")
+        logger.log(f"  Archive version: {current_version}")
 
-        version = extract_mame_version(archive_identity)
-        logger.log(f"  Archive version: {version}")
-
-        archive_folder = archive_root / version / safe_folder_name(archive_identity)
+        archive_folder = (
+            archive_root
+            / current_version
+            / safe_folder_name(archive_identity)
+        )
 
         archive_folder.mkdir(parents=True, exist_ok=True)
 
@@ -373,14 +552,42 @@ def deploy_selected_mame_entries(project_root, sources_dir, state_dir, logger):
 
     inventory = load_mame_inventory(inventory_json)
     entries_by_name = inventory_entries_by_name(inventory)
+        
+    changes_yaml = sources_dir / "mame_changes.yaml"
+
+    resolved_entries, unresolved = resolve_selected_mame_entries(
+        selected=selected,
+        inventory=inventory,
+        entries_by_name=entries_by_name,
+    )
+
+    if unresolved:
+        logger.log("MAME inventory changes detected before deployment.")
+        logger.log(f"Unresolved selected entries: {len(unresolved)}")
+        
+        added = find_added_update_entries(inventory, selected)
+
+        write_mame_deployment_changes_yaml(
+            path=changes_yaml,
+            unresolved=unresolved,
+            added=added,
+        )        
+                
+        logger.log(f"Created review gate: {changes_yaml}")
+        logger.log("Deployment skipped until changes are reviewed.")
+        return            
+
+    current_version = current_mame_release_version(inventory)
+    logger.log(f"Current MAME archive version: {current_version}")
 
     archive_paths = obtain_selected_mame_archives(
         selected=selected,
-        entries_by_name=entries_by_name,
+        resolved_entries=resolved_entries,
         archive_root=archive_root,
+        current_version=current_version,
         logger=logger,
     )
-
+    
     logger.log("")
     logger.log("Deploying MAME DATs to RomVault...")
     logger.log(f"Destination root: {mame_root}")
@@ -397,10 +604,13 @@ def deploy_selected_mame_entries(project_root, sources_dir, state_dir, logger):
         destination_folder = mame_root / selection["destination"]
 
         logger.log("")
-        logger.log(f"Deploying MAME DAT entry: {name}")
+        entry = resolved_entries[name]
+        display_name = entry.get("name") or name
+
+        logger.log(f"Deploying MAME DAT entry: {display_name}")
         logger.log(f"  Destination folder: {destination_folder}")
 
-        entry = entries_by_name[name]
+        entry = resolved_entries[name]
 
         extracted_count = extract_zip_to_destination(
             zip_path=zip_path,
