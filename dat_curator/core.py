@@ -1,4 +1,5 @@
 import shutil
+import urllib.error
 
 from .hbmame import run_hbmame
 from .mame import run_mame
@@ -98,14 +99,39 @@ def run_all_sources(logger):
         "For first-time setup, run each source individually."
     )
 
+    results = []
+
     for source_name, source_label in SOURCE_LABELS.items():
         logger.log("")
         logger.log(f"========== {source_label} ==========")
 
-        if source_is_enabled(CONFIG_FILE, source_name):
-            run_source_command(source_name, logger)
-        else:
+        if not source_is_enabled(CONFIG_FILE, source_name):
             logger.log(f"{source_label} is disabled. Skipping.")
+            results.append((source_label, "skipped"))
+            continue
+
+        try:
+            run_source_command(source_name, logger)
+            results.append((source_label, "completed"))
+
+        except KeyboardInterrupt:
+            raise
+
+        except urllib.error.URLError as error:
+            logger.log(f"{source_label} failed due to a network error.")
+            logger.log(str(error))
+            results.append((source_label, "failed"))
+
+        except RuntimeError as error:
+            logger.log(f"{source_label} failed.")
+            logger.log(str(error))
+            results.append((source_label, "failed"))
+
+    logger.log("")
+    logger.log("========== Run summary ==========")
+
+    for source_label, status in results:
+        logger.log(f"{source_label}: {status}")
 
 
 def run_command(command, logger):
