@@ -7,9 +7,6 @@ from io import BytesIO
 from urllib.parse import quote
 
 
-allow_datroot_cleanup = False
-
-
 class NointroDeploymentError(Exception):
     pass
 

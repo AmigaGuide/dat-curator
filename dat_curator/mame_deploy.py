@@ -301,8 +301,8 @@ def load_mame_inventory(inventory_json):
 
 def inventory_entries_by_name(inventory):
     # This is a temporary hardcoded bridge.
-    # Better later: store the expanded EXTRAs entries in mame_inventory.json too, so deployment doesn’t need
-    # to know the filenames.
+    # Better later: store the expanded EXTRAs entries in mame_inventory.json too,
+    # so deployment doesn’t need to know the filenames.
 
     entries = {}
 
@@ -552,7 +552,7 @@ def deploy_selected_mame_entries(project_root, sources_dir, state_dir, logger):
 
     inventory = load_mame_inventory(inventory_json)
     entries_by_name = inventory_entries_by_name(inventory)
-        
+
     changes_yaml = sources_dir / "mame_changes.yaml"
 
     resolved_entries, unresolved = resolve_selected_mame_entries(
@@ -564,18 +564,18 @@ def deploy_selected_mame_entries(project_root, sources_dir, state_dir, logger):
     if unresolved:
         logger.log("MAME inventory changes detected before deployment.")
         logger.log(f"Unresolved selected entries: {len(unresolved)}")
-        
+
         added = find_added_update_entries(inventory, selected)
 
         write_mame_deployment_changes_yaml(
             path=changes_yaml,
             unresolved=unresolved,
             added=added,
-        )        
-                
+        )
+
         logger.log(f"Created review gate: {changes_yaml}")
         logger.log("Deployment skipped until changes are reviewed.")
-        return            
+        return
 
     current_version = current_mame_release_version(inventory)
     logger.log(f"Current MAME archive version: {current_version}")
@@ -587,7 +587,7 @@ def deploy_selected_mame_entries(project_root, sources_dir, state_dir, logger):
         current_version=current_version,
         logger=logger,
     )
-    
+
     logger.log("")
     logger.log("Deploying MAME DATs to RomVault...")
     logger.log(f"Destination root: {mame_root}")

@@ -113,8 +113,8 @@ def write_first_run_teknoparrot_yaml(path, inventory):
             lines.append(
                 f"  {yaml_quote(asset['name'])}: "
                 f'{yaml_quote(".")}'
-            )            
-            
+            )
+
     lines.extend([
         "",
         "skip:",

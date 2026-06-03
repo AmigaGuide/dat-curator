@@ -780,7 +780,6 @@ def process_selected_redump_platforms(redump_yaml, inventory, project_root, logg
         deploy_selected_redump_platforms(
             project_root=project_root,
             selected_platforms=selected_platforms,
-            changed_platforms=changed_platforms,
             logger=logger,
         )
     except DeploymentError as error:

@@ -229,7 +229,7 @@ def write_initial_mame_yaml(path):
         "# MAME Update sets always keep version numbers.",
         "",
         "setup:",
-        f'  status: "initial"',
+        '  status: "initial"',
         "",
         "settings:",
         (
@@ -644,7 +644,6 @@ def write_first_run_mame_yaml(path, inventory, strip_versions, project_root, log
     )
 
     skip_template = grouped_destination_mapping(yaml_entries, strip_versions)
-    supported_grouped = grouped_entry_names(inventory["entries"])
 
     lines = [
         "# dat-curator MAME configuration",

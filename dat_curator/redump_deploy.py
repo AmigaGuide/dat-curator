@@ -425,7 +425,7 @@ def latest_version_folder(platform_archive_folder):
     return version_folders[0]
 
 
-def deploy_selected_redump_platforms(project_root, selected_platforms, changed_platforms, logger):
+def deploy_selected_redump_platforms(project_root, selected_platforms, logger):
     archive_root = project_root / "data" / "archive" / "redump"
 
     config_path = project_root / "config" / "config.yaml"

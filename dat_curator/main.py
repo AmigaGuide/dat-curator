@@ -146,19 +146,19 @@ def main():
         return
 
     try:
-        if args.command == "redump":                        
+        if args.command == "redump":
             if not source_is_enabled(CONFIG_FILE, "redump"):
                 source_disabled_message(logger, "Redump", "redump")
                 return
 
-            run_redump(logger)                                    
+            run_redump(logger)
 
         elif args.command == "nointro":
-            
+
             if not source_is_enabled(CONFIG_FILE, "nointro"):
                 source_disabled_message(logger, "No-Intro", "nointro")
-                return            
-                        
+                return
+
             run_nointro(
                 logger=logger,
                 sources_dir=SOURCES_DIR,

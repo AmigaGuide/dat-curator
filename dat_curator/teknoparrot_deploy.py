@@ -6,7 +6,7 @@ import zipfile
 from pathlib import Path
 from urllib.parse import quote, unquote, urlparse
 
-from .utils import safe_folder_name, unquote_yaml_value
+from .utils import unquote_yaml_value
 
 
 class TeknoParrotDeploymentError(Exception):
@@ -182,6 +182,8 @@ def format_size(size_bytes):
             return f"{size:.1f} {unit}"
 
         size /= 1024
+
+    return f"{size:.1f} GB"
 
 
 def download_zip(url, destination, logger=None):
@@ -413,12 +415,12 @@ def deploy_selected_teknoparrot_entries(project_root, sources_dir, state_dir, lo
         )
 
     for name, destination in selected.items():
-        zip_path = archive_paths[name]        
-        
+        zip_path = archive_paths[name]
+
         if destination in ("", "."):
             destination_folder = datroot_folder
         else:
-            destination_folder = datroot_folder / destination                        
+            destination_folder = datroot_folder / destination
 
         logger.log("")
         logger.log(f"Deploying TeknoParrot asset: {name}")
