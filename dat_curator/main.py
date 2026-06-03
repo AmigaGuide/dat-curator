@@ -352,3 +352,7 @@ def main():
         print()
         logger.log("dat-curator stopped.")
         logger.log(str(error))
+
+
+if __name__ == "__main__":
+    main()
