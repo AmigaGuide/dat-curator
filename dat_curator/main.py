@@ -203,6 +203,9 @@ def main():
             )
 
         elif args.command == "nonmame":
+            if not source_is_enabled(CONFIG_FILE, "nonmame"):
+                source_disabled_message(logger, "NonMAME", "nonmame")
+                return
             run_nonmame(
                 logger=logger,
                 sources_dir=SOURCES_DIR,
