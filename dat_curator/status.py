@@ -26,6 +26,7 @@ class SourceStatus:
     enabled: bool
     status: str
     detail: str
+    next_action: str
 
 
 def source_config_path(source_name):
@@ -54,6 +55,7 @@ def get_source_status(source_name):
             enabled=False,
             status="Config required",
             detail="config/config.yaml does not exist.",
+            next_action="Run dat-curator once to create config/config.yaml, then edit it.",
         )
 
     enabled = source_is_enabled(CONFIG_FILE, source_name)
@@ -65,6 +67,7 @@ def get_source_status(source_name):
             enabled=False,
             status="Disabled",
             detail="Source is disabled in config/config.yaml.",
+            next_action="Enable this source in config/config.yaml if you want to use it.",
         )
 
     changes_path = source_changes_path(source_name)
@@ -75,6 +78,7 @@ def get_source_status(source_name):
             enabled=True,
             status="Review required",
             detail=f"{changes_path} exists.",
+            next_action="Review the changes YAML, update the source YAML if needed, then remove the changes file.",
         )
 
     config_path = source_config_path(source_name)
@@ -85,6 +89,7 @@ def get_source_status(source_name):
             enabled=True,
             status="First run required",
             detail=f"{config_path} does not exist.",
+            next_action="Run this source once to generate its initial source configuration.",
         )
 
     inventory_path = source_inventory_path(source_name)
@@ -95,6 +100,7 @@ def get_source_status(source_name):
             enabled=True,
             status="Inventory required",
             detail=f"{inventory_path} does not exist.",
+            next_action="Run this source to generate or refresh its inventory data.",
         )
 
     return SourceStatus(
@@ -103,6 +109,7 @@ def get_source_status(source_name):
         enabled=True,
         status="Ready",
         detail="Source appears ready to run.",
+        next_action="Run this source when you want to check for updates.",
     )
 
 
@@ -134,3 +141,9 @@ def log_status_report(logger):
 
     for item in statuses:
         logger.log(f"- {item.label}: {item.detail}")
+
+    logger.log("")
+    logger.log("Next actions:")
+
+    for item in statuses:
+        logger.log(f"- {item.label}: {item.next_action}")
