@@ -27,6 +27,8 @@ class SourceStatus:
     status: str
     detail: str
     next_action: str
+    action_type: str
+    action_target: str | None = None
 
 
 def source_config_path(source_name):
@@ -55,7 +57,12 @@ def get_source_status(source_name):
             enabled=False,
             status="Config required",
             detail="config/config.yaml does not exist.",
-            next_action="Run dat-curator once to create config/config.yaml, then edit it.",
+            next_action=(
+                "Run dat-curator once to create config/config.yaml, "
+                "then edit it."
+            ),
+            action_type="edit_config",
+            action_target=str(CONFIG_FILE),
         )
 
     enabled = source_is_enabled(CONFIG_FILE, source_name)
@@ -67,7 +74,12 @@ def get_source_status(source_name):
             enabled=False,
             status="Disabled",
             detail="Source is disabled in config/config.yaml.",
-            next_action="Enable this source in config/config.yaml if you want to use it.",
+            next_action=(
+                "Enable this source in config/config.yaml if you want "
+                "to use it."
+            ),
+            action_type="edit_config",
+            action_target=str(CONFIG_FILE),
         )
 
     changes_path = source_changes_path(source_name)
@@ -78,7 +90,12 @@ def get_source_status(source_name):
             enabled=True,
             status="Review required",
             detail=f"{changes_path} exists.",
-            next_action="Review the changes YAML, update the source YAML if needed, then remove the changes file.",
+            next_action=(
+                "Review the changes YAML, update the source YAML if "
+                "needed, then remove the changes file."
+            ),
+            action_type="open_file",
+            action_target=str(changes_path),
         )
 
     config_path = source_config_path(source_name)
@@ -89,7 +106,12 @@ def get_source_status(source_name):
             enabled=True,
             status="First run required",
             detail=f"{config_path} does not exist.",
-            next_action="Run this source once to generate its initial source configuration.",
+            next_action=(
+                "Run this source once to generate its initial source "
+                "configuration."
+            ),
+            action_type="run_source",
+            action_target=source_name,
         )
 
     inventory_path = source_inventory_path(source_name)
@@ -101,6 +123,8 @@ def get_source_status(source_name):
             status="Inventory required",
             detail=f"{inventory_path} does not exist.",
             next_action="Run this source to generate or refresh its inventory data.",
+            action_type="run_source",
+            action_target=source_name,
         )
 
     return SourceStatus(
@@ -110,6 +134,8 @@ def get_source_status(source_name):
         status="Ready",
         detail="Source appears ready to run.",
         next_action="Run this source when you want to check for updates.",
+        action_type="run_source",
+        action_target=source_name,
     )
 
 
@@ -147,3 +173,10 @@ def log_status_report(logger):
 
     for item in statuses:
         logger.log(f"- {item.label}: {item.next_action}")
+
+    logger.log("")
+    logger.log("Action metadata:")
+
+    for item in statuses:
+        target = item.action_target or "-"
+        logger.log(f"- {item.label}: {item.action_type} -> {target}")
