@@ -679,7 +679,7 @@ def process_redump_dat_type(
     except (urllib.error.URLError, TimeoutError) as error:
         logger.log(f"    Status: failed - {error}")
         return None, False, RESULT_NETWORK_FAILURE
-        
+
     logger.log(f"    Saved to: {destination}")
 
     return version_folder, True, None
@@ -697,7 +697,7 @@ def process_selected_redump_platforms(redump_yaml, inventory, project_root, logg
             outcome=RESULT_COMPLETED,
             message="No Redump platforms selected for download.",
         )
-        
+
     archive_root = project_root / "data" / "archive" / "redump"
     archive_root.mkdir(parents=True, exist_ok=True)
 
@@ -716,7 +716,7 @@ def process_selected_redump_platforms(redump_yaml, inventory, project_root, logg
             logger.log("  Status: skipped - platform not found in Redump inventory")
             error_outcomes.append(RESULT_METADATA_FAILURE)
             continue
-            
+
         main_version_folder, main_dat_changed, main_dat_error = process_redump_dat_type(
             platform=platform,
             platform_info=platform_info,
@@ -729,7 +729,7 @@ def process_selected_redump_platforms(redump_yaml, inventory, project_root, logg
         if main_dat_error or main_version_folder is None:
             error_outcomes.append(main_dat_error or RESULT_METADATA_FAILURE)
             continue
-            
+
         if main_dat_changed:
             changed_platforms.add(platform)
 
@@ -745,7 +745,7 @@ def process_selected_redump_platforms(redump_yaml, inventory, project_root, logg
         if bios_dat_error:
             error_outcomes.append(bios_dat_error)
             continue
-            
+
         if bios_dat_changed:
             changed_platforms.add(platform)
 
@@ -774,14 +774,14 @@ def process_selected_redump_platforms(redump_yaml, inventory, project_root, logg
                 logger.log(f"    Status: failed - {error}")
                 error_outcomes.append(RESULT_NETWORK_FAILURE)
                 continue
-                
+
             artefact_filename = artefact_head["filename"]
 
             if not artefact_filename:
                 logger.log("    Status: failed - unable to determine filename")
                 error_outcomes.append(RESULT_METADATA_FAILURE)
                 continue
-                
+
             artefact_destination = version_folder / artefact_filename
 
             if artefact_destination.exists():
@@ -796,7 +796,7 @@ def process_selected_redump_platforms(redump_yaml, inventory, project_root, logg
                 logger.log(f"    Status: failed - {error}")
                 error_outcomes.append(RESULT_NETWORK_FAILURE)
                 continue
-                
+
             logger.log(f"    Saved to: {artefact_destination}")
 
     if error_outcomes:
@@ -823,7 +823,7 @@ def process_selected_redump_platforms(redump_yaml, inventory, project_root, logg
                 "Deployment was skipped to avoid updating RomVault from a partial source run."
             ],
         )
-        
+
     try:
         deploy_selected_redump_platforms(
             project_root=project_root,
@@ -1017,7 +1017,7 @@ def initialise_redump_first_run(sources_dir, cache_dir, state_dir, logger):
             message="Redump review gate is present.",
             details=[str(redump_changes)],
         )
-        
+
     if not redump_yaml.exists():
         html, html_source, base_url = get_cached_or_fetch_html(cache_dir, logger)
         logger.log(f"Redump source used: {html_source}")

@@ -33,6 +33,7 @@ from .result import (
     RESULT_UNEXPECTED_FAILURE,
     SourceResult,
     log_run_summary,
+    log_source_result,
 )
 
 
@@ -202,7 +203,8 @@ def run_all_sources(logger):
 
 def run_command(command, logger):
     if command in SOURCE_LABELS:
-        run_source_command(command, logger)
+        result = run_source_command(command, logger)
+        log_source_result(logger, result)
         return
 
     if command == "deploy":
