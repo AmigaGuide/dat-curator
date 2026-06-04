@@ -17,6 +17,7 @@ from .paths import (
 from .redump import initialise_redump_first_run
 from .teknoparrot import run_teknoparrot
 from .utils import source_is_enabled
+from .status import log_status_report
 
 
 SOURCE_LABELS = {
@@ -141,6 +142,10 @@ def run_command(command, logger):
 
     if command == "deploy":
         logger.log("Local-only deployment is not implemented yet.")
+        return
+
+    if command == "status":
+        log_status_report(logger)
         return
 
     if command == "all":

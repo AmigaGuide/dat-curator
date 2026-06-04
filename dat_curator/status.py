@@ -1,0 +1,136 @@
+"""Read-only workflow status reporting for dat-curator."""
+
+from dataclasses import dataclass
+
+from .paths import CONFIG_FILE, SOURCES_DIR, STATE_DIR
+from .utils import source_is_enabled
+
+
+SOURCE_LABELS = {
+    "redump": "Redump",
+    "nointro": "No-Intro",
+    "mame": "MAME",
+    "mameref": "MAME Reference Sets",
+    "hbmame": "HBMAME",
+    "nonmame": "NonMAME",
+    "teknoparrot": "TeknoParrot",
+}
+
+
+@dataclass
+class SourceStatus:
+    """Derived read-only status for one source."""
+
+    name: str
+    label: str
+    enabled: bool
+    status: str
+    detail: str
+
+
+def source_config_path(source_name):
+    """Return the expected source YAML path."""
+    return SOURCES_DIR / f"{source_name}.yaml"
+
+
+def source_changes_path(source_name):
+    """Return the expected review-gate YAML path."""
+    return SOURCES_DIR / f"{source_name}_changes.yaml"
+
+
+def source_inventory_path(source_name):
+    """Return the expected inventory JSON path."""
+    return STATE_DIR / f"{source_name}_inventory.json"
+
+
+def get_source_status(source_name):
+    """Return the derived workflow status for a single source."""
+    label = SOURCE_LABELS[source_name]
+
+    if not CONFIG_FILE.exists():
+        return SourceStatus(
+            name=source_name,
+            label=label,
+            enabled=False,
+            status="Config required",
+            detail="config/config.yaml does not exist.",
+        )
+
+    enabled = source_is_enabled(CONFIG_FILE, source_name)
+
+    if not enabled:
+        return SourceStatus(
+            name=source_name,
+            label=label,
+            enabled=False,
+            status="Disabled",
+            detail="Source is disabled in config/config.yaml.",
+        )
+
+    changes_path = source_changes_path(source_name)
+    if changes_path.exists():
+        return SourceStatus(
+            name=source_name,
+            label=label,
+            enabled=True,
+            status="Review required",
+            detail=f"{changes_path} exists.",
+        )
+
+    config_path = source_config_path(source_name)
+    if not config_path.exists():
+        return SourceStatus(
+            name=source_name,
+            label=label,
+            enabled=True,
+            status="First run required",
+            detail=f"{config_path} does not exist.",
+        )
+
+    inventory_path = source_inventory_path(source_name)
+    if not inventory_path.exists():
+        return SourceStatus(
+            name=source_name,
+            label=label,
+            enabled=True,
+            status="Inventory required",
+            detail=f"{inventory_path} does not exist.",
+        )
+
+    return SourceStatus(
+        name=source_name,
+        label=label,
+        enabled=True,
+        status="Ready",
+        detail="Source appears ready to run.",
+    )
+
+
+def get_all_source_statuses():
+    """Return derived workflow statuses for all supported sources."""
+    return [
+        get_source_status(source_name)
+        for source_name in SOURCE_LABELS
+    ]
+
+
+def log_status_report(logger):
+    """Write a status report to the configured logger."""
+    statuses = get_all_source_statuses()
+
+    logger.log("dat-curator source status")
+    logger.log("")
+
+    header = f"{'Source':<22} {'Enabled':<8} {'Status'}"
+    logger.log(header)
+    logger.log("-" * len(header))
+
+    for item in statuses:
+        enabled = "Yes" if item.enabled else "No"
+        logger.log(f"{item.label:<22} {enabled:<8} {item.status}")
+
+    logger.log("")
+    logger.log("Details:")
+
+    for item in statuses:
+        logger.log(f"- {item.label}: {item.detail}")

@@ -53,6 +53,11 @@ def build_parser():
     )
 
     subparsers.add_parser(
+        "status",
+        help="Show derived workflow status for all supported sources.",
+    )
+
+    subparsers.add_parser(
         "all",
         help="Run all supported sources.",
     )
