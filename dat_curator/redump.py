@@ -8,8 +8,18 @@ from email.message import Message
 from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import urljoin, urlparse, unquote
+
 from .redump_deploy import DeploymentError, deploy_selected_redump_platforms
 from .utils import redump_archive_folder_name
+from .result import (
+    RESULT_COMPLETED,
+    RESULT_CONFIG_FAILURE,
+    RESULT_DEPLOYMENT_FAILURE,
+    RESULT_METADATA_FAILURE,
+    RESULT_NETWORK_FAILURE,
+    RESULT_REVIEW_REQUIRED,
+    SourceResult,
+)
 
 
 PRIMARY_URL = "http://redump.org/downloads/"
@@ -627,7 +637,7 @@ def process_redump_dat_type(
         logger.log(
             f"    Status: skipped - metadata check failed: {head['error']}"
         )
-        return None, False, True
+        return None, False, RESULT_METADATA_FAILURE
 
     online_filename = head["filename"]
     online_version = extract_version_from_filename(online_filename)
@@ -651,28 +661,28 @@ def process_redump_dat_type(
 
     if not online_filename or not online_version:
         logger.log("    Status: failed - unable to determine filename/version")
-        return None, False, True
+        return None, False, RESULT_METADATA_FAILURE
 
     version_folder = platform_folder / version_folder_name(online_version)
     destination = version_folder / online_filename
 
     if destination.exists():
         logger.log("    Status: skipped - already obtained")
-        return version_folder, False, False
+        return version_folder, False, None
 
     version_folder.mkdir(parents=True, exist_ok=True)
 
     logger.log("    Status: downloading")
 
     try:
-        download_file(url, destination)
+        head = head_download_endpoint(url)
     except (urllib.error.URLError, TimeoutError) as error:
         logger.log(f"    Status: failed - {error}")
-        return None, False, True
-
+        return None, False, RESULT_NETWORK_FAILURE
+        
     logger.log(f"    Saved to: {destination}")
 
-    return version_folder, True, False
+    return version_folder, True, None
 
 
 def process_selected_redump_platforms(redump_yaml, inventory, project_root, logger):
@@ -681,13 +691,18 @@ def process_selected_redump_platforms(redump_yaml, inventory, project_root, logg
     if not selected_platforms:
         logger.log("No Redump platforms selected for download.")
         print("Edit config/sources/redump.yaml and move platforms into the download section.")
-        return
-
+        return SourceResult(
+            source_name="redump",
+            source_label="Redump",
+            outcome=RESULT_COMPLETED,
+            message="No Redump platforms selected for download.",
+        )
+        
     archive_root = project_root / "data" / "archive" / "redump"
     archive_root.mkdir(parents=True, exist_ok=True)
 
     changed_platforms = set()
-    redump_errors = False
+    error_outcomes = []
 
     logger.log("Loaded Redump configuration.")
     logger.log(f"Selected platforms: {len(selected_platforms)}")
@@ -699,9 +714,9 @@ def process_selected_redump_platforms(redump_yaml, inventory, project_root, logg
         platform_info = inventory["platforms"].get(platform)
         if not platform_info:
             logger.log("  Status: skipped - platform not found in Redump inventory")
-            redump_errors = True
+            error_outcomes.append(RESULT_METADATA_FAILURE)
             continue
-
+            
         main_version_folder, main_dat_changed, main_dat_error = process_redump_dat_type(
             platform=platform,
             platform_info=platform_info,
@@ -712,9 +727,9 @@ def process_selected_redump_platforms(redump_yaml, inventory, project_root, logg
         )
 
         if main_dat_error or main_version_folder is None:
-            redump_errors = True
+            error_outcomes.append(main_dat_error or RESULT_METADATA_FAILURE)
             continue
-
+            
         if main_dat_changed:
             changed_platforms.add(platform)
 
@@ -728,9 +743,9 @@ def process_selected_redump_platforms(redump_yaml, inventory, project_root, logg
         )
 
         if bios_dat_error:
-            redump_errors = True
+            error_outcomes.append(bios_dat_error)
             continue
-
+            
         if bios_dat_changed:
             changed_platforms.add(platform)
 
@@ -757,16 +772,16 @@ def process_selected_redump_platforms(redump_yaml, inventory, project_root, logg
                 artefact_head = head_download_endpoint(artefact["url"])
             except (urllib.error.URLError, TimeoutError) as error:
                 logger.log(f"    Status: failed - {error}")
-                redump_errors = True
+                error_outcomes.append(RESULT_NETWORK_FAILURE)
                 continue
-
+                
             artefact_filename = artefact_head["filename"]
 
             if not artefact_filename:
                 logger.log("    Status: failed - unable to determine filename")
-                redump_errors = True
+                error_outcomes.append(RESULT_METADATA_FAILURE)
                 continue
-
+                
             artefact_destination = version_folder / artefact_filename
 
             if artefact_destination.exists():
@@ -779,17 +794,36 @@ def process_selected_redump_platforms(redump_yaml, inventory, project_root, logg
                 download_file(artefact["url"], artefact_destination)
             except (urllib.error.URLError, TimeoutError) as error:
                 logger.log(f"    Status: failed - {error}")
-                redump_errors = True
+                error_outcomes.append(RESULT_NETWORK_FAILURE)
                 continue
-
+                
             logger.log(f"    Saved to: {artefact_destination}")
 
-    if redump_errors:
+    if error_outcomes:
         print()
         logger.log("Redump processing completed with errors.")
         logger.log("Deployment skipped to avoid updating RomVault from a partial source run.")
-        return
 
+        if RESULT_METADATA_FAILURE in error_outcomes:
+            outcome = RESULT_METADATA_FAILURE
+            message = "Redump metadata could not be trusted for one or more selected platforms."
+        elif RESULT_NETWORK_FAILURE in error_outcomes:
+            outcome = RESULT_NETWORK_FAILURE
+            message = "Redump failed because one or more online resources were unavailable."
+        else:
+            outcome = RESULT_METADATA_FAILURE
+            message = "Redump failed due to one or more source processing errors."
+
+        return SourceResult(
+            source_name="redump",
+            source_label="Redump",
+            outcome=outcome,
+            message=message,
+            details=[
+                "Deployment was skipped to avoid updating RomVault from a partial source run."
+            ],
+        )
+        
     try:
         deploy_selected_redump_platforms(
             project_root=project_root,
@@ -799,7 +833,20 @@ def process_selected_redump_platforms(redump_yaml, inventory, project_root, logg
     except DeploymentError as error:
         print()
         logger.log(f"Deployment failed: {error}")
-        return
+        return SourceResult(
+            source_name="redump",
+            source_label="Redump",
+            outcome=RESULT_DEPLOYMENT_FAILURE,
+            message="Redump deployment failed.",
+            details=[str(error)],
+        )
+
+    return SourceResult(
+        source_name="redump",
+        source_label="Redump",
+        outcome=RESULT_COMPLETED,
+        message="Redump completed successfully.",
+    )
 
 
 def find_duplicate_platform_entries(redump_yaml):
@@ -963,8 +1010,14 @@ def initialise_redump_first_run(sources_dir, cache_dir, state_dir, logger):
     if redump_changes.exists():
         logger.log("Redump changes gate detected.")
         logger.log(f"Review and delete this file before running again: {redump_changes}")
-        return
-
+        return SourceResult(
+            source_name="redump",
+            source_label="Redump",
+            outcome=RESULT_REVIEW_REQUIRED,
+            message="Redump review gate is present.",
+            details=[str(redump_changes)],
+        )
+        
     if not redump_yaml.exists():
         html, html_source, base_url = get_cached_or_fetch_html(cache_dir, logger)
         logger.log(f"Redump source used: {html_source}")
@@ -993,7 +1046,17 @@ def initialise_redump_first_run(sources_dir, cache_dir, state_dir, logger):
         print("  Move wanted platforms from skip to download")
         print("  Delete config/sources/redump_changes.yaml")
         print("  Run dat-curator again")
-        return
+        return SourceResult(
+            source_name="redump",
+            source_label="Redump",
+            outcome=RESULT_REVIEW_REQUIRED,
+            message="Redump first-run setup was created and requires review.",
+            details=[
+                str(redump_yaml),
+                str(redump_changes),
+                str(redump_state),
+            ],
+        )
 
     duplicates = find_duplicate_platform_entries(redump_yaml)
 
@@ -1005,7 +1068,13 @@ def initialise_redump_first_run(sources_dir, cache_dir, state_dir, logger):
         print(f"Details written to: {redump_changes}")
         print()
         print("Fix redump.yaml, delete redump_changes.yaml, then run dat-curator again.")
-        return
+        return SourceResult(
+            source_name="redump",
+            source_label="Redump",
+            outcome=RESULT_CONFIG_FAILURE,
+            message="Redump YAML validation failed.",
+            details=[str(redump_changes)],
+        )
 
     if not redump_state.exists():
         logger.log("Redump state missing. Rebuilding from downloads page...")
@@ -1030,12 +1099,18 @@ def initialise_redump_first_run(sources_dir, cache_dir, state_dir, logger):
             print()
             print("Review redump_changes.yaml, update redump.yaml if needed,")
             print("delete redump_changes.yaml, then run dat-curator again.")
-            return
+            return SourceResult(
+                source_name="redump",
+                source_label="Redump",
+                outcome=RESULT_REVIEW_REQUIRED,
+                message="Redump inventory changes require review.",
+                details=[str(redump_changes)],
+            )
 
         inventory = new_inventory
         write_inventory_state(redump_state, inventory, html_source)
 
-    process_selected_redump_platforms(
+    return process_selected_redump_platforms(
         redump_yaml=redump_yaml,
         inventory=inventory,
         project_root=project_root,

@@ -1,5 +1,8 @@
 import shutil
 import urllib.error
+import json
+import zipfile
+import yaml
 
 from .hbmame import run_hbmame
 from .mame import run_mame
@@ -18,6 +21,19 @@ from .redump import initialise_redump_first_run
 from .teknoparrot import run_teknoparrot
 from .utils import source_is_enabled
 from .status import log_status_report
+from .result import (
+    RESULT_ARCHIVE_FAILURE,
+    RESULT_COMPLETED,
+    RESULT_CONFIG_FAILURE,
+    RESULT_DEPLOYMENT_FAILURE,
+    RESULT_METADATA_FAILURE,
+    RESULT_NETWORK_FAILURE,
+    RESULT_REVIEW_REQUIRED,
+    RESULT_SKIPPED_DISABLED,
+    RESULT_UNEXPECTED_FAILURE,
+    SourceResult,
+    log_run_summary,
+)
 
 
 SOURCE_LABELS = {
@@ -57,7 +73,7 @@ def run_redump(logger):
         logger.log("dat-curator: Redump first run detected.")
         logger.log("Initialising Redump source...")
 
-    initialise_redump_first_run(
+    return initialise_redump_first_run(
         sources_dir=SOURCES_DIR,
         cache_dir=CACHE_DIR,
         state_dir=STATE_DIR,
@@ -66,29 +82,101 @@ def run_redump(logger):
 
 
 def run_source_command(command, logger):
+    source_label = SOURCE_LABELS[command]
+
     if not source_is_enabled(CONFIG_FILE, command):
-        source_disabled_message(logger, SOURCE_LABELS[command], command)
-        return
+        source_disabled_message(logger, source_label, command)
+        return SourceResult(
+            source_name=command,
+            source_label=source_label,
+            outcome=RESULT_SKIPPED_DISABLED,
+            message="Source is disabled in config/config.yaml.",
+        )
 
-    if command == "redump":
-        run_redump(logger)
-        return
+    try:
+        if command == "redump":
+            result = run_redump(logger)
+            if isinstance(result, SourceResult):
+                return result
+        else:
+            source_functions = {
+                "nointro": run_nointro,
+                "mame": run_mame,
+                "mameref": run_mameref,
+                "hbmame": run_hbmame,
+                "nonmame": run_nonmame,
+                "teknoparrot": run_teknoparrot,
+            }
 
-    source_functions = {
-        "nointro": run_nointro,
-        "mame": run_mame,
-        "mameref": run_mameref,
-        "hbmame": run_hbmame,
-        "nonmame": run_nonmame,
-        "teknoparrot": run_teknoparrot,
-    }
+            source_functions[command](
+                logger=logger,
+                sources_dir=SOURCES_DIR,
+                state_dir=STATE_DIR,
+                project_root=PROJECT_ROOT,
+            )
 
-    source_functions[command](
-        logger=logger,
-        sources_dir=SOURCES_DIR,
-        state_dir=STATE_DIR,
-        project_root=PROJECT_ROOT,
-    )
+        return SourceResult(
+            source_name=command,
+            source_label=source_label,
+            outcome=RESULT_COMPLETED,
+            message="Source completed successfully.",
+        )
+
+    except KeyboardInterrupt:
+        raise
+
+    except urllib.error.URLError as error:
+        return SourceResult(
+            source_name=command,
+            source_label=source_label,
+            outcome=RESULT_NETWORK_FAILURE,
+            message="Source failed due to a network error.",
+            details=[str(error)],
+        )
+
+    except (yaml.YAMLError, json.JSONDecodeError, KeyError, TypeError) as error:
+        return SourceResult(
+            source_name=command,
+            source_label=source_label,
+            outcome=RESULT_CONFIG_FAILURE,
+            message="Source failed while reading configuration or state data.",
+            details=[str(error)],
+        )
+
+    except zipfile.BadZipFile as error:
+        return SourceResult(
+            source_name=command,
+            source_label=source_label,
+            outcome=RESULT_ARCHIVE_FAILURE,
+            message="Source failed while reading or extracting an archive.",
+            details=[str(error)],
+        )
+
+    except FileNotFoundError as error:
+        return SourceResult(
+            source_name=command,
+            source_label=source_label,
+            outcome=RESULT_DEPLOYMENT_FAILURE,
+            message="Source failed because an expected file or path was missing.",
+            details=[str(error)],
+        )
+
+    except RuntimeError as error:
+        message = str(error)
+
+        if "review" in message.lower() or "_changes.yaml" in message:
+            outcome = RESULT_REVIEW_REQUIRED
+        elif "metadata" in message.lower() or "version" in message.lower():
+            outcome = RESULT_METADATA_FAILURE
+        else:
+            outcome = RESULT_UNEXPECTED_FAILURE
+
+        return SourceResult(
+            source_name=command,
+            source_label=source_label,
+            outcome=outcome,
+            message=message,
+        )
 
 
 def run_all_sources(logger):
@@ -106,33 +194,10 @@ def run_all_sources(logger):
         logger.log("")
         logger.log(f"========== {source_label} ==========")
 
-        if not source_is_enabled(CONFIG_FILE, source_name):
-            logger.log(f"{source_label} is disabled. Skipping.")
-            results.append((source_label, "skipped"))
-            continue
+        result = run_source_command(source_name, logger)
+        results.append(result)
 
-        try:
-            run_source_command(source_name, logger)
-            results.append((source_label, "completed"))
-
-        except KeyboardInterrupt:
-            raise
-
-        except urllib.error.URLError as error:
-            logger.log(f"{source_label} failed due to a network error.")
-            logger.log(str(error))
-            results.append((source_label, "failed"))
-
-        except RuntimeError as error:
-            logger.log(f"{source_label} failed.")
-            logger.log(str(error))
-            results.append((source_label, "failed"))
-
-    logger.log("")
-    logger.log("========== Run summary ==========")
-
-    for source_label, status in results:
-        logger.log(f"{source_label}: {status}")
+    log_run_summary(logger, results)
 
 
 def run_command(command, logger):
