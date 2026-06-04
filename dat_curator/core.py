@@ -35,6 +35,7 @@ from .result import (
     log_run_summary,
     log_source_result,
 )
+from .gui import run_gui
 
 
 SOURCE_LABELS = {
@@ -202,6 +203,10 @@ def run_all_sources(logger):
 
 
 def run_command(command, logger):
+    if command == "gui":
+        run_gui(logger)
+        return
+
     if command in SOURCE_LABELS:
         result = run_source_command(command, logger)
         log_source_result(logger, result)

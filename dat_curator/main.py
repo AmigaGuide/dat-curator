@@ -4,6 +4,7 @@ from .cli import build_parser
 from .core import create_main_config_if_missing, run_command
 from .logger import Logger
 from .paths import LOGS_DIR, ensure_folders
+from .gui import run_gui
 
 
 def main():

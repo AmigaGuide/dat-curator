@@ -62,4 +62,9 @@ def build_parser():
         help="Run all supported sources.",
     )
 
+    subparsers.add_parser(
+        "gui",
+        help="Launch the experimental Tkinter GUI.",
+    )
+
     return parser
