@@ -490,20 +490,32 @@ def head_download_endpoint(url, timeout=120):
         headers={"User-Agent": "dat-curator/0.1"},
     )
 
-    with urllib.request.urlopen(request, timeout=timeout) as response:
-        filename = get_content_disposition_filename(response.headers)
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            final_url = response.geturl()
+            filename = Path(unquote(urlparse(final_url).path)).name
 
-        if not filename:
-            filename = filename_from_url(response.geturl())
+            return {
+                "filename": filename,
+                "size": response.headers.get("Content-Length"),
+                "last_modified": response.headers.get("Last-Modified"),
+                "etag": response.headers.get("ETag"),
+                "error": None,
+            }
 
+    except (
+        OSError,
+        urllib.error.URLError,
+        urllib.error.HTTPError,
+        TimeoutError,
+        ConnectionResetError,
+    ) as error:
         return {
-            "url": url,
-            "status": response.status,
-            "final_url": response.geturl(),
-            "content_type": response.headers.get("Content-Type"),
-            "content_length": response.headers.get("Content-Length"),
-            "content_disposition": response.headers.get("Content-Disposition"),
-            "filename": filename,
+            "filename": None,
+            "size": None,
+            "last_modified": None,
+            "etag": None,
+            "error": str(error),
         }
 
 
@@ -609,10 +621,12 @@ def process_redump_dat_type(
     logger.log(f"  {label}:")
     logger.log(f"    URL: {url}")
 
-    try:
-        head = head_download_endpoint(url)
-    except (urllib.error.URLError, TimeoutError) as error:
-        logger.log(f"    Status: failed - {error}")
+    head = head_download_endpoint(url)
+
+    if head.get("error"):
+        logger.log(
+            f"    Status: skipped - metadata check failed: {head['error']}"
+        )
         return None, False, True
 
     online_filename = head["filename"]
