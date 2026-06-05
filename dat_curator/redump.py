@@ -4,6 +4,7 @@ import time
 import urllib.error
 import urllib.request
 import threading
+import yaml
 from email.message import Message
 from html.parser import HTMLParser
 from pathlib import Path
@@ -355,52 +356,65 @@ def split_platforms(inventory):
     return sorted(supported), sorted(unavailable)
 
 
-def yaml_list(items, indent=2):
+def yaml_list(items, indent=4):
+    """Return YAML list entries."""
     if not items:
-        return " []\n"
+        return " " * indent + "[]"
 
-    lines = ["\n"]
-    prefix = " " * indent
-
-    for item in items:
-        escaped = item.replace('"', '\\"')
-        lines.append(f'{prefix}- "{escaped}"\n')
-
-    return "".join(lines)
+    return "\n".join(
+        f'{" " * indent}- "{item}"'
+        for item in items
+    )
 
 
 def write_first_run_redump_yaml(path, supported_platforms, unavailable_platforms):
     content = f"""# dat-curator Redump configuration
-#
-# This file was generated from the Redump downloads page.
-#
-# First-run instructions:
-# - All available platforms have been placed in "skip" by default.
-# - Move any platforms you want from "skip" to "download".
-# - Selecting a platform means dat-curator will obtain all supported content
-#   Redump offers for that platform.
-#
-# For Redump, supported content currently means:
-# - Datfiles
-# - BIOS Datfiles
-# - Cuesheets
-# - GDI files, where offered
-#
-# Subchannels and Disc Keys are intentionally ignored.
 
 source:
   name: "Redump"
   primary_url: "{PRIMARY_URL}"
 
-# Platforms listed here will be downloaded.
-# On first run this section is empty. Move wanted platforms here from "skip".
-download:{yaml_list([])}
-# Platforms listed here are available from Redump but will not be downloaded.
-# Move platforms from here to "download" if you want them.
-skip:{yaml_list(supported_platforms)}
-# Platforms listed here are shown on Redump but currently have no supported
-# downloadable content for dat-curator to obtain.
-unavailable:{yaml_list(unavailable_platforms)}
+  guidance_notes: >
+    Redump provides optical disc preservation DAT files.
+
+    This file is created during the first Redump run. All available
+    platforms are placed in the skip section by default. Move any
+    platforms you want dat-curator to obtain into the download section.
+
+    Selecting a platform means dat-curator will obtain all supported
+    Redump content for that platform.
+
+  supported_content: >
+    dat-curator currently supports Redump Datfiles, BIOS Datfiles,
+    Cuesheets, and GDI files where Redump offers them.
+
+  ignored_content: >
+    Redump Subchannels and Disc Keys are intentionally ignored.
+
+download:
+  guidance_notes: >
+    Platforms listed here will be downloaded and deployed.
+    On first run this section is empty. Move wanted platforms here
+    from the skip section.
+
+  platforms:
+{yaml_list([], indent=4)}
+
+skip:
+  guidance_notes: >
+    Platforms listed here are available from Redump but will not be
+    downloaded. Move platforms from here to download if you want them.
+
+  platforms:
+{yaml_list(supported_platforms, indent=4)}
+
+unavailable:
+  guidance_notes: >
+    Platforms listed here are shown on Redump but currently have no
+    supported downloadable content for dat-curator to obtain.
+
+  platforms:
+{yaml_list(unavailable_platforms, indent=4)}
 """
 
     path.write_text(content, encoding="utf-8")
@@ -446,27 +460,17 @@ def load_inventory_state(path):
         return json.load(file)["inventory"]
 
 
-def parse_simple_yaml_list(path, section_name):
-    items = []
-    in_section = False
+def parse_redump_platform_list(path, section_name):
+    """Return platform list from a Redump YAML section."""
+    if not path.exists():
+        return []
 
-    for raw_line in path.read_text(encoding="utf-8").splitlines():
-        stripped = raw_line.strip()
+    with path.open("r", encoding="utf-8") as file:
+        config = yaml.safe_load(file) or {}
 
-        if not stripped or stripped.startswith("#"):
-            continue
+    section = config.get(section_name, {})
 
-        if not raw_line.startswith(" ") and stripped.endswith(":"):
-            in_section = stripped[:-1] == section_name
-            continue
-
-        if in_section and stripped.startswith("- "):
-            value = stripped[2:].strip()
-            if value.startswith('"') and value.endswith('"'):
-                value = value[1:-1].replace('\\"', '"')
-            items.append(value)
-
-    return items
+    return section.get("platforms", [])
 
 
 def get_content_disposition_filename(headers):
@@ -686,7 +690,7 @@ def process_redump_dat_type(
 
 
 def process_selected_redump_platforms(redump_yaml, inventory, project_root, logger):
-    selected_platforms = parse_simple_yaml_list(redump_yaml, "download")
+    selected_platforms = parse_redump_platform_list(redump_yaml, "download")
 
     if not selected_platforms:
         logger.log("No Redump platforms selected for download.")
@@ -851,9 +855,9 @@ def process_selected_redump_platforms(redump_yaml, inventory, project_root, logg
 
 def find_duplicate_platform_entries(redump_yaml):
     sections = {
-        "download": parse_simple_yaml_list(redump_yaml, "download"),
-        "skip": parse_simple_yaml_list(redump_yaml, "skip"),
-        "unavailable": parse_simple_yaml_list(redump_yaml, "unavailable"),
+        "download": parse_redump_platform_list(redump_yaml, "download"),
+        "skip": parse_redump_platform_list(redump_yaml, "skip"),
+        "unavailable": parse_redump_platform_list(redump_yaml, "unavailable"),
     }
 
     platform_sections = {}

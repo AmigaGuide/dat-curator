@@ -1,81 +1,95 @@
 # dat-curator configuration
 #
 # This file controls how DAT files and related content are deployed
-# for use with RomVault.
+# for use with RomVault or other ROM managers.
 
-# Safety warning:
-# When allow_datroot_cleanup is true, dat-curator may delete files and folders
-# inside configured romset folders such as:
-#   DatRoot/Redump
-#   DatRoot/No-Intro
-#
-# dat-curator will never intentionally delete DatRoot itself.
-# Only enable this if you understand that dat-curator will fully manage
-# the romset folders it deploys into.
+metadata:
+  guidance_notes: >
+    dat-curator may rewrite this file when using the GUI.
+    Important user guidance is stored as YAML fields so it survives
+    automated updates.
 
 safety:
+  guidance_notes: >
+    Controls whether dat-curator may clean managed RomVault folders.
+
+  warning: >
+    When allow_datroot_cleanup is true, dat-curator may delete files and
+    folders inside configured romset folders such as DatRoot/Redump and
+    DatRoot/No-Intro. dat-curator will never intentionally delete DatRoot
+    itself. Only enable this if you understand that dat-curator will fully
+    manage the romset folders it deploys into.
+
   allow_datroot_cleanup: false
 
 archive:
-  # Number of archived versions to keep per platform
-  #
-  # -1 = keep all versions (no pruning)
-  #  1 = keep only the latest version
-  #  N = keep the latest N versions (e.g. 2, 3, 4, ...)
-  #
-  # 0 is not allowed
+  guidance_notes: >
+    Controls how many archived DAT versions are retained per platform.
+    Use -1 to keep all versions, 1 to keep only the latest version, or N
+    to keep the latest N versions. 0 is not allowed.
+
   keep_versions: 5
 
 romvault:
-  # Root folder used by RomVault to store DAT files
-  datroot_parent: "C:/Path/To/RomVault/DatRoot"
+  guidance_notes: >
+    Configure the RomVault folders used for DAT deployment and ToSort
+    content. Forward slashes are recommended for Windows paths.
 
-  # Folder used by RomVault to scan for new content (CUE/GDI etc.)
-  # WARNING: RomVault may delete files from this folder during processing
-  tosort: "C:/Path/To/RomVault/ToSort"
+  datroot_parent: C:/Path/To/RomVault/DatRoot
+  tosort: C:/Path/To/RomVault/ToSort
 
 sources:
+  guidance_notes: >
+    Enable only the DAT sources you want dat-curator to manage.
+    Each enabled source may create its own source YAML on first run.
+
   redump:
     enabled: false
-
-    # RomVault folder beneath datroot_parent
-    romset_folder: "Redump"
-
-    # Subfolder used for BIOS DAT files
-    bios_folder: "BIOS"
+    romset_folder: Redump
+    bios_folder: BIOS
+    guidance_notes: >
+      Redump provides optical disc preservation DAT files and optional
+      related artefacts such as cuesheets or GDI files where available.
 
   nointro:
     enabled: false
-
-    # RomVault folder beneath datroot_parent
-    romset_folder: "No-Intro"
+    romset_folder: No-Intro
+    guidance_notes: >
+      No-Intro currently relies on a manually obtained Love Pack archive.
+      dat-curator uses the selected source configuration to deploy matching
+      DAT files.
 
   mame:
     enabled: false
-
-    # RomVault folder beneath datroot_parent
-    romset_folder: "MAME"
+    romset_folder: MAME
+    guidance_notes: >
+      MAME uses inventory and review-gated workflows for ROM, CHD,
+      Software List, rollback/update and selected extra DAT sets.
 
   mameref:
     enabled: false
-
-    # RomVault folder beneath datroot_parent
-    romset_folder: "MAME Reference Sets"
+    romset_folder: MAME Reference Sets
+    guidance_notes: >
+      MAME Reference Sets provide reference ROM and CHD DATs from
+      Pleasuredome.
 
   hbmame:
     enabled: false
-
-    # RomVault folder beneath datroot_parent
-    romset_folder: "HBMAME"
+    romset_folder: HBMAME
+    guidance_notes: >
+      HBMAME uses Pleasuredome-sourced DATs and supports rollback/update
+      style workflows.
 
   nonmame:
     enabled: false
-
-    # RomVault folder beneath datroot_parent
-    romset_folder: "NonMAME"
+    romset_folder: NonMAME
+    guidance_notes: >
+      NonMAME covers selected emulator DAT sources such as Demul,
+      FinalBurn Neo, PinMAME, Raine, Future Pinball and Visual Pinball.
 
   teknoparrot:
     enabled: false
-
-    # RomVault folder beneath datroot_parent
-    romset_folder: "TeknoParrot"
+    romset_folder: TeknoParrot
+    guidance_notes: >
+      TeknoParrot uses GitHub release assets and deploys DAT and ToSort
+      artefacts where available.
