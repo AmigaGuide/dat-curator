@@ -3,10 +3,11 @@
 import tkinter as tk
 from tkinter import ttk
 
+from . import __version__
 from .status import get_all_source_statuses
 
 
-WINDOW_TITLE = "dat-curator"
+WINDOW_TITLE = f"dat-curator v{__version__}"
 
 
 class DatCuratorGUI:
@@ -19,6 +20,7 @@ class DatCuratorGUI:
         self.root.geometry("900x400")
 
         self.create_widgets()
+        self.set_status("Loading source statuses...")
         self.refresh_statuses()
 
     def create_widgets(self):
@@ -50,10 +52,26 @@ class DatCuratorGUI:
         self.tree.column("next_action", width=500)
 
         self.tree.pack(fill="both", expand=True, padx=10, pady=(0, 10))
+        
+        self.status_var = tk.StringVar(value="Ready")
+
+        status_bar = ttk.Label(
+            self.root,
+            textvariable=self.status_var,
+            relief="sunken",
+            anchor="w",
+            padding=(5, 2),
+        )
+        status_bar.pack(fill="x", side="bottom")        
+
+    def set_status(self, message):
+        """Update the GUI status bar message."""
+        self.status_var.set(message)
 
     def refresh_statuses(self):
         """Refresh displayed source statuses."""
         self.logger.log("Refreshing source statuses from GUI.")
+        self.set_status("Refreshing source statuses...")
 
         for item in self.tree.get_children():
             self.tree.delete(item)
@@ -74,11 +92,18 @@ class DatCuratorGUI:
                 ),
             )
 
+        self.set_status(f"Loaded {len(statuses)} source statuses.")
+
+
 def run_gui(logger):
     """Launch the dat-curator GUI."""
 
     logger.log("Launching dat-curator GUI.")
     root = tk.Tk()
+    root.attributes("-topmost", True)
+    root.lift()
+    root.focus_force()
+    root.after(500, lambda: root.attributes("-topmost", False))
     DatCuratorGUI(root, logger)
     root.mainloop()
     logger.log("Closing dat-curator GUI.")

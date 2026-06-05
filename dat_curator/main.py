@@ -1,5 +1,6 @@
 import urllib.error
 
+from . import __version__
 from .cli import build_parser
 from .core import create_main_config_if_missing, run_command
 from .logger import Logger
@@ -11,7 +12,7 @@ def main():
     ensure_folders()
 
     logger = Logger(LOGS_DIR)
-    logger.log("dat-curator started.")
+    logger.log(f"dat-curator v{__version__} started.")
 
     try:
         create_main_config_if_missing(logger)
