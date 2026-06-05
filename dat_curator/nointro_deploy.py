@@ -2,9 +2,18 @@ import json
 import shutil
 import urllib.request
 import zipfile
+import yaml
 from pathlib import Path
 from io import BytesIO
 from urllib.parse import quote
+
+
+METADATA_KEYS = {
+    "guidance_notes",
+    "warning",
+    "notes",
+    "metadata",
+}
 
 
 class NointroDeploymentError(Exception):
@@ -149,70 +158,33 @@ def normalise_name(value):
     return " ".join(value.casefold().split())
 
 
+def remove_metadata_keys(value):
+    """Return YAML data with metadata-only keys removed."""
+    if isinstance(value, dict):
+        cleaned = {}
+
+        for key, item in value.items():
+            if key in METADATA_KEYS:
+                continue
+
+            cleaned[key] = remove_metadata_keys(item)
+
+        return cleaned
+
+    return value
+
+
 def parse_simple_nested_yaml(path, heading):
-    result = {}
-    current_section = None
-    current_subcategory = None
-    in_heading = False
-
+    """Parse a nested No-Intro YAML section."""
     with path.open("r", encoding="utf-8") as file:
-        for raw_line in file:
-            line = raw_line.rstrip("\n")
+        config = yaml.safe_load(file) or {}
 
-            if not line.strip() or line.lstrip().startswith("#"):
-                continue
+    section = config.get(heading, {})
 
-            if not line.startswith(" ") and line.rstrip(":") == heading:
-                in_heading = True
-                continue
+    if not isinstance(section, dict):
+        return {}
 
-            if in_heading and not line.startswith(" "):
-                break
-
-            if not in_heading:
-                continue
-
-            stripped = line.strip()
-
-            if stripped == "[]":
-                continue
-
-            if line.startswith("  ") and not line.startswith("    ") and stripped.endswith(":"):
-                current_section = unquote_yaml_key(stripped[:-1])
-                current_subcategory = None
-
-                if current_section not in result:
-                    result[current_section] = []
-
-                continue
-
-            if line.startswith("    ") and not line.startswith("      ") and stripped.endswith(":"):
-                current_subcategory = unquote_yaml_key(stripped[:-1])
-
-                if current_section:
-                    if not isinstance(result.get(current_section), dict):
-                        result[current_section] = {}
-
-                    result[current_section].setdefault(current_subcategory, [])
-
-                continue
-
-            if stripped.startswith("- "):
-                value = unquote_yaml_key(stripped[2:])
-
-                if current_section and current_subcategory:
-                    if not isinstance(result.get(current_section), dict):
-                        result[current_section] = {}
-
-                    result[current_section].setdefault(current_subcategory, []).append(value)
-
-                elif current_section:
-                    if not isinstance(result.get(current_section), list):
-                        result[current_section] = []
-
-                    result[current_section].append(value)
-
-    return result
+    return remove_metadata_keys(section)
 
 
 def parse_destinations_yaml(path):
@@ -244,7 +216,13 @@ def parse_destinations_yaml(path):
                     continue
 
                 key, value = stripped.split(":", 1)
-                current_section = unquote_yaml_key(key.strip())
+                section_key = unquote_yaml_key(key.strip())
+
+                if section_key in METADATA_KEYS:
+                    current_section = None
+                    continue
+
+                current_section = section_key
 
                 value = value.strip()
                 if value:
@@ -259,7 +237,12 @@ def parse_destinations_yaml(path):
                     continue
 
                 key, value = stripped.split(":", 1)
+
                 subcategory = unquote_yaml_key(key.strip())
+
+                if subcategory in METADATA_KEYS:
+                    continue
+
                 destination = unquote_yaml_key(value.strip())
                 result.setdefault(current_section, {})[subcategory] = destination
 

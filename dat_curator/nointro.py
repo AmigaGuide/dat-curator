@@ -347,8 +347,6 @@ def write_nointro_changes_yaml(changes_yaml, previous_summary, current_summary):
 
 
 def write_destinations_yaml(lines, destinations):
-    lines.append("destinations:")
-
     if not destinations:
         lines.append("  []")
         return
@@ -686,11 +684,11 @@ def empty_grouped_template(grouped):
     return template
 
 
-def write_grouped_yaml_list(lines, heading, grouped):
-    lines.append(f"{heading}:")
+def write_grouped_yaml_list(lines, heading, grouped, write_heading=True):
+    if write_heading:
+        lines.append(f"{heading}:")
 
     if not grouped:
-        lines.append("  []")
         return
 
     for section, value in grouped.items():
@@ -703,13 +701,13 @@ def write_grouped_yaml_list(lines, heading, grouped):
                     for name in names:
                         lines.append(f"      - {yaml_quote(name)}")
                 else:
-                    lines.append("      []")
+                    lines[-1] += " []"
         else:
             if value:
                 for name in value:
                     lines.append(f"    - {yaml_quote(name)}")
             else:
-                lines.append("    []")
+                lines[-1] += " []"
 
 
 def write_first_run_nointro_yaml(nointro_yaml, entries):
@@ -725,42 +723,43 @@ def write_first_run_nointro_yaml(nointro_yaml, entries):
 
     lines = [
         "# dat-curator No-Intro configuration",
-        "#",
-        "# This file was generated from the No-Intro Love Pack ZIP",
-        "# and the No-Intro DAT-o-MATIC downloads page.",
-        "#",
-        "# First-run instructions:",
-        '# - All available platforms have been placed in "skip" by default.',
-        '# - Move any platforms you want from "skip" to "download".',
-        "# - Categories and subcategories are preserved to match DAT-o-MATIC.",
-        "#",
-        "# For No-Intro, supported content currently means:",
-        "# - Standard DAT downloads only",
-        "#",
-        "# The following No-Intro DAT variants are intentionally ignored:",
-        "# - Parent/Clone DATs",
-        "# - Numbered DATs",
-        "# - Database exports",
-        "#",
-        "# Platforms under 'DATs not part of the database' may use",
-        "# non-standard version naming compared to normal DAT-o-MATIC entries.",
         "",
         "source:",
         '  name: "No-Intro"',
         f"  download_url: {yaml_quote(NOINTRO_DOWNLOAD_URL)}",
+        "  guidance_notes: >",
+        "    This file was generated from the No-Intro Love Pack ZIP",
+        "    and the No-Intro DAT-o-MATIC downloads page.",
+        "",
+        "    All available platforms are placed in skip by default.",
+        "    Move any platforms you want from skip to download.",
+        "",
+        "    Categories and subcategories are preserved to match",
+        "    DAT-o-MATIC and Love Pack organisation.",
+        "",
+        "  supported_content: >",
+        "    dat-curator currently supports standard DAT downloads only.",
+        "",
+        "  ignored_content: >",
+        "    Parent/Clone DATs, Numbered DATs and database exports are",
+        "    intentionally ignored.",
+        "",
+        "  warning: >",
+        "    Platforms under 'DATs not part of the database' may use",
+        "    non-standard version naming compared to normal DAT-o-MATIC",
+        "    entries.",
         "",
     ]
 
     lines.extend([
+        "destinations:",
+        "  guidance_notes: >",
+        "    These values control where dat-curator deploys No-Intro DAT files.",
+        "    Folder names are relative to the parent No-Intro RomVault folder.",
         "",
-        "# Destination folders under DatRoot/No-Intro/",
-        "#",
-        "# These values control where dat-curator deploys No-Intro DAT files.",
-        '# Folder names are relative to the parent "No-Intro" folder.',
-        "#",
-        "# The default structure mirrors the Love Pack ZIP folders.",
-        "# For DAT-o-MATIC-only entries, subcategory names are used directly.",
-        "# Edit these values if you prefer different RomVault folder names.",
+        "    The default structure mirrors the Love Pack ZIP folders.",
+        "    For DAT-o-MATIC-only entries, subcategory names are used directly.",
+        "    Edit these values if you prefer different RomVault folder names.",
         "",
     ])
 
@@ -768,31 +767,43 @@ def write_first_run_nointro_yaml(nointro_yaml, entries):
 
     lines.extend([
         "",
-        "# Platforms listed here will be downloaded.",
-        '# On first run this section is empty. Move wanted platforms here from "skip".',
-        "#",
-        "# Categories mirror the Love Pack ZIP structure where possible.",
-        "# DAT-o-MATIC-only entries appear under their original subcategory names.",
+        "download:",
+        "  guidance_notes: >",
+        "    Platforms listed here will be downloaded and deployed.",
+        "    On first run this section is empty. Move wanted platforms",
+        "    here from skip.",
+        "",
+        "    Categories mirror the Love Pack ZIP structure where possible.",
+        "    DAT-o-MATIC-only entries appear under their original",
+        "    subcategory names.",
         "",
     ])
 
-    write_grouped_yaml_list(lines, "download", download_template)
+    write_grouped_yaml_list(lines, "download", download_template, write_heading=False)
+
     lines.append("")
     lines.extend([
         "",
-        "# Platforms listed here are available from No-Intro",
-        "# but will not be downloaded.",
-        '# Move platforms from here to "download" if you want them.',
+        "skip:",
+        "  guidance_notes: >",
+        "    Platforms listed here are available from No-Intro but will",
+        "    not be downloaded. Move platforms from here to download if",
+        "    you want them.",
+        "",
     ])
-    write_grouped_yaml_list(lines, "skip", available)
+    write_grouped_yaml_list(lines, "skip", available, write_heading=False)
+
     lines.append("")
     lines.extend([
         "",
-        "# Platforms listed here are shown on DAT-o-MATIC",
-        "# but currently have no downloadable DAT available",
-        "# for dat-curator to obtain.",
+        "unavailable:",
+        "  guidance_notes: >",
+        "    Platforms listed here are shown on DAT-o-MATIC but currently",
+        "    have no downloadable DAT available for dat-curator to obtain.",
+        "",
     ])
-    write_grouped_yaml_list(lines, "unavailable", unavailable)
+    write_grouped_yaml_list(lines, "unavailable", unavailable, write_heading=False)
+
     lines.append("")
 
     nointro_yaml.write_text("\n".join(lines), encoding="utf-8")
