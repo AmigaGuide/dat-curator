@@ -9,6 +9,7 @@ from email.message import Message
 from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import urljoin, urlparse, unquote
+from dat_curator import __version__
 
 from .redump_deploy import DeploymentError, deploy_selected_redump_platforms
 from .utils import redump_archive_folder_name
@@ -501,13 +502,17 @@ def head_download_endpoint(url, timeout=120):
     request = urllib.request.Request(
         url,
         method="HEAD",
-        headers={"User-Agent": "dat-curator/0.1"},
+        headers={"User-Agent": f"dat-curator/{__version__}"},
     )
 
     try:
         with urllib.request.urlopen(request, timeout=timeout) as response:
             final_url = response.geturl()
-            filename = Path(unquote(urlparse(final_url).path)).name
+
+            filename = get_content_disposition_filename(response.headers)
+
+            if not filename:
+                filename = Path(unquote(urlparse(final_url).path)).name
 
             return {
                 "filename": filename,
