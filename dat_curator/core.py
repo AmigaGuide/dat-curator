@@ -19,6 +19,7 @@ from .paths import (
 )
 from .redump import initialise_redump_first_run
 from .teknoparrot import run_teknoparrot
+from .teknoparrot_deploy import TeknoParrotDeploymentError
 from .utils import source_is_enabled
 from .status import log_status_report
 from .result import (
@@ -161,6 +162,21 @@ def run_source_command(command, logger):
             outcome=RESULT_DEPLOYMENT_FAILURE,
             message="Source failed because an expected file or path was missing.",
             details=[str(error)],
+        )
+
+    except TeknoParrotDeploymentError as error:
+        message = str(error)
+
+        if "not found in inventory" in message:
+            outcome = RESULT_REVIEW_REQUIRED
+        else:
+            outcome = RESULT_DEPLOYMENT_FAILURE
+
+        return SourceResult(
+            source_name=command,
+            source_label=source_label,
+            outcome=outcome,
+            message=message,
         )
 
     except RuntimeError as error:

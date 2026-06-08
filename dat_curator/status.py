@@ -16,6 +16,10 @@ SOURCE_LABELS = {
     "teknoparrot": "TeknoParrot",
 }
 
+SOURCES_WITHOUT_SOURCE_YAML = {
+    "teknoparrot",
+}
+
 
 @dataclass
 class SourceStatus:
@@ -96,6 +100,18 @@ def get_source_status(source_name):
             ),
             action_type="open_file",
             action_target=str(changes_path),
+        )
+
+    if source_name in SOURCES_WITHOUT_SOURCE_YAML:
+        return SourceStatus(
+            name=source_name,
+            label=label,
+            enabled=True,
+            status="Ready",
+            detail="Source appears ready to run.",
+            next_action="Run this source when you want to check for updates.",
+            action_type="run_source",
+            action_target=source_name,
         )
 
     config_path = source_config_path(source_name)

@@ -7,6 +7,7 @@ from pathlib import Path
 from urllib.parse import quote, unquote, urlparse
 
 from .utils import unquote_yaml_value
+from . import __version__
 
 
 class TeknoParrotDeploymentError(Exception):
@@ -127,35 +128,6 @@ def clear_folder_contents(folder, logger):
             logger.log(f"  Removed file: {item}")
 
 
-def parse_teknoparrot_download_mappings(teknoparrot_yaml):
-    result = {}
-    in_download = False
-
-    with teknoparrot_yaml.open("r", encoding="utf-8") as file:
-        for raw_line in file:
-            line = raw_line.rstrip("\n")
-
-            if not line.strip() or line.lstrip().startswith("#"):
-                continue
-
-            stripped = line.strip()
-
-            if not line.startswith(" ") and stripped.endswith(":"):
-                in_download = stripped[:-1] == "download"
-                continue
-
-            if not in_download:
-                continue
-
-            if ":" in stripped:
-                name, destination = stripped.split(":", 1)
-                name = unquote_yaml_value(name)
-                destination = unquote_yaml_value(destination)
-                result[name] = destination
-
-    return result
-
-
 def load_teknoparrot_inventory(inventory_json):
     with inventory_json.open("r", encoding="utf-8") as file:
         return json.load(file)
@@ -191,7 +163,7 @@ def download_zip(url, destination, logger=None):
 
     request = urllib.request.Request(
         encoded_url,
-        headers={"User-Agent": "dat-curator/0.1"},
+        headers={"User-Agent": f"dat-curator/{__version__}"},
     )
 
     temp_destination = destination.with_suffix(destination.suffix + ".part")
@@ -368,7 +340,6 @@ def prune_teknoparrot_archives(archive_root, keep_versions, logger):
 
 def deploy_selected_teknoparrot_entries(project_root, sources_dir, state_dir, logger):
     config_path = project_root / "config" / "config.yaml"
-    teknoparrot_yaml = sources_dir / "teknoparrot.yaml"
     inventory_json = state_dir / "teknoparrot_inventory.json"
     archive_root = project_root / "data" / "archive" / "teknoparrot"
 
@@ -381,7 +352,13 @@ def deploy_selected_teknoparrot_entries(project_root, sources_dir, state_dir, lo
 
     tosort_folder = Path(config["tosort_folder"]) / config["teknoparrot_folder"]
 
-    selected = parse_teknoparrot_download_mappings(teknoparrot_yaml)
+    inventory = load_teknoparrot_inventory(inventory_json)
+    assets = assets_by_name(inventory)
+
+    selected = {
+        asset_name: "."
+        for asset_name in assets
+    }
 
     if not selected:
         logger.log("No TeknoParrot assets selected for download.")
@@ -389,9 +366,6 @@ def deploy_selected_teknoparrot_entries(project_root, sources_dir, state_dir, lo
             "Edit config/sources/teknoparrot.yaml and move entries into download."
         )
         return
-
-    inventory = load_teknoparrot_inventory(inventory_json)
-    assets = assets_by_name(inventory)
 
     archive_paths = obtain_selected_teknoparrot_archives(
         selected=selected,
