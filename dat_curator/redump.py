@@ -538,17 +538,16 @@ def head_download_endpoint(url, timeout=120):
         }
 
 
-def latest_local_dat_file(platform_folder, artefact_type):
+def latest_local_dat_file(platform_folder, artefact_type, logger=None):
     if not platform_folder.exists():
+        if logger:
+            logger.log("    Archive lookup: folder does not exist")
         return None, None
 
     version_folders = [
         folder for folder in platform_folder.iterdir()
         if folder.is_dir()
     ]
-
-    if not version_folders:
-        return None, None
 
     version_folders.sort(key=lambda folder: folder.name, reverse=True)
 
@@ -656,6 +655,7 @@ def process_redump_dat_type(
     local_filename, local_version = latest_local_dat_file(
         platform_folder,
         artefact_type,
+        logger=logger,
     )
 
     if local_filename:
@@ -684,7 +684,7 @@ def process_redump_dat_type(
     logger.log("    Status: downloading")
 
     try:
-        head = head_download_endpoint(url)
+        download_file(url, destination)
     except (urllib.error.URLError, TimeoutError) as error:
         logger.log(f"    Status: failed - {error}")
         return None, False, RESULT_NETWORK_FAILURE
