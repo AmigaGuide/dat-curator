@@ -308,6 +308,21 @@ def write_first_run_mameref_yaml(path, inventory):
     skip_template = grouped_destination_mapping(inventory["entries"])
 
     lines = [
+        "# dat-curator MAME Reference Sets configuration",
+        "",
+        "source:",
+        '  name: "MAME Reference Sets"',
+        f"  index_url: {yaml_quote(MAMEREF_INDEX_URL)}",
+        "  guidance_notes: >",
+        "    This file was generated from the Pleasuredome MAME Reference",
+        "    Sets page.",
+        "",
+        "    All supported DAT entries have been placed in skip by default.",
+        "    Move any DAT entries you want from skip to download.",
+        "",
+        "    Listinfo, Listxml, magnet links, guides and merging notes",
+        "    are ignored.",
+        "",
         "download:",
         "  guidance_notes: >",
         "    MAME Reference Set DAT entries listed here will be downloaded",

@@ -3,13 +3,23 @@ import yaml
 
 
 def set_source_enabled(config_path, source_name, enabled):
-    """Set a source enabled flag in config.yaml."""
+    """Set a source enabled flag in config.yaml while preserving other fields."""
     with config_path.open("r", encoding="utf-8") as file:
         config = yaml.safe_load(file) or {}
 
-    config.setdefault("sources", {})
-    config["sources"].setdefault(source_name, {})
-    config["sources"][source_name]["enabled"] = bool(enabled)
+    sources = config.get("sources")
+
+    if not isinstance(sources, dict):
+        raise ValueError("config.yaml does not contain a valid sources section.")
+
+    source_config = sources.get(source_name)
+
+    if not isinstance(source_config, dict):
+        raise ValueError(
+            f"config.yaml does not contain a valid sources.{source_name} section."
+        )
+
+    source_config["enabled"] = bool(enabled)
 
     with config_path.open("w", encoding="utf-8") as file:
         yaml.safe_dump(
