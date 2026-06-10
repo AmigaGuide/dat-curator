@@ -3,6 +3,7 @@ import urllib.request
 from html.parser import HTMLParser
 from urllib.parse import urljoin
 
+from . import __version__
 from .nonmame_deploy import deploy_selected_nonmame_entries
 
 
@@ -121,7 +122,7 @@ def yaml_quote(value):
 def fetch_url(url):
     request = urllib.request.Request(
         url,
-        headers={"User-Agent": "dat-curator/0.1"},
+        headers={"User-Agent": f"dat-curator/{__version__}"},
     )
 
     with urllib.request.urlopen(request, timeout=120) as response:
@@ -298,11 +299,13 @@ def grouped_destination_mapping(entries):
     return grouped
 
 
-def write_grouped_yaml_mapping(lines, heading, grouped):
-    lines.append(f"{heading}:")
+def write_grouped_yaml_mapping(lines, heading, grouped, write_heading=True):
+    if write_heading:
+        lines.append(f"{heading}:")
 
     if not grouped:
-        lines.append("  []")
+        if write_heading:
+            lines.append("  []")
         return
 
     for category, items in grouped.items():
@@ -319,32 +322,47 @@ def write_first_run_nonmame_yaml(path, inventory):
 
     lines = [
         "# dat-curator NonMAME configuration",
-        "#",
-        "# This file was generated from the Pleasuredome NonMAME pages.",
-        "#",
-        "# First-run instructions:",
-        '# - All supported DAT entries have been placed in "skip" by default.',
-        '# - Move any DAT entries you want from "skip" to "download".',
-        "#",
-        "# Magnet links and non-DAT links are recorded in the inventory JSON only.",
-        "# HBMAME is intentionally excluded because it has its own module.",
         "",
         "source:",
         '  name: "NonMAME"',
         f"  index_url: {yaml_quote(NONMAME_INDEX_URL)}",
+        "  guidance_notes: >",
+        "    This file was generated from the Pleasuredome NonMAME pages.",
         "",
-        "# NonMAME DAT entries listed here will be downloaded/deployed later.",
+        "    All supported DAT entries have been placed in skip by default.",
+        "    Move any DAT entries you want from skip to download.",
+        "",
+        "    Magnet links and non-DAT links are recorded in the inventory",
+        "    JSON only.",
+        "",
+        "    HBMAME is intentionally excluded because it has its own",
+        "    dedicated dat-curator module.",
+        "",
+        "download:",
+        "  guidance_notes: >",
+        "    NonMAME DAT entries listed here will be downloaded and deployed.",
+        "    On first run this section is empty. Move wanted DAT entries",
+        "    here from skip.",
+        "",
     ]
 
-    write_grouped_yaml_mapping(lines, "download", {})
+    write_grouped_yaml_mapping(lines, "download", {}, write_heading=False)
 
     lines.extend([
         "",
-        "# NonMAME DAT entries listed here are available but will not be downloaded.",
-        '# Move entries from here to "download" if you want them.',
+        "skip:",
+        "  guidance_notes: >",
+        "    NonMAME DAT entries listed here are available but will not be",
+        "    downloaded. Move entries from here to download if you want them.",
+        "",
     ])
 
-    write_grouped_yaml_mapping(lines, "skip", skip_template)
+    write_grouped_yaml_mapping(
+        lines,
+        "skip",
+        skip_template,
+        write_heading=False,
+    )
 
     lines.append("")
     path.write_text("\n".join(lines), encoding="utf-8")
