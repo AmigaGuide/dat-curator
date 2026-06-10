@@ -6,6 +6,7 @@ from urllib.parse import urljoin
 import zipfile
 from pathlib import Path
 
+from . import __version__
 from .mame_deploy import deploy_selected_mame_entries
 
 
@@ -137,7 +138,7 @@ def download_mame_zip_for_inspection(entry, project_root, logger):
 
     request = urllib.request.Request(
         entry["url"].replace(" ", "%20"),
-        headers={"User-Agent": "dat-curator/0.1"},
+        headers={"User-Agent": f"dat-curator/{__version__}"},
     )
 
     with urllib.request.urlopen(request, timeout=300) as response:
@@ -213,35 +214,36 @@ def mame_setup_complete(mame_yaml_path):
 def write_initial_mame_yaml(path):
     lines = [
         "# dat-curator MAME configuration",
-        "#",
-        "# First-time MAME setup",
-        "#",
-        "# Before dat-curator generates MAME destination folders,",
-        "# choose whether non-update MAME sets should keep version",
-        "# numbers in their deployment folder names.",
-        "#",
-        "# true example:",
-        "#   DatRoot/MAME/MAME ROMs (merged)/",
-        "#",
-        "# false example:",
-        "#   DatRoot/MAME/MAME 0.287 ROMs (merged)/",
-        "#",
-        "# MAME Update sets always keep version numbers.",
         "",
         "setup:",
         '  status: "initial"',
+        "  guidance_notes: >",
+        "    This is the initial MAME setup stage.",
+        "",
+        "    Before dat-curator generates the full MAME source YAML,",
+        "    choose whether non-update MAME sets should keep version",
+        "    numbers in their deployment folder names.",
+        "",
+        "    Delete mame_changes.yaml after reviewing this file, then",
+        "    run dat-curator mame again.",
         "",
         "settings:",
+        "  guidance_notes: >",
+        "    Controls generated destination folder names for non-update",
+        "    MAME sets.",
+        "",
+        "    When true, a source name such as MAME 0.287 ROMs (merged)",
+        "    deploys under DatRoot/MAME/MAME ROMs (merged).",
+        "",
+        "    When false, the same source deploys under",
+        "    DatRoot/MAME/MAME 0.287 ROMs (merged).",
+        "",
+        "    MAME Update sets always keep their version range in the",
+        "    destination folder name.",
         (
             "  strip_versions_from_non_update_folders: "
             f"{str(DEFAULT_STRIP_VERSIONS_FROM_NON_UPDATE_FOLDERS).lower()}"
         ),
-        "",
-        "# Next steps:",
-        "# 1. Decide whether you want version numbers in non-update paths.",
-        "# 2. Edit strip_versions_from_non_update_folders if required.",
-        "# 3. Delete mame_changes.yaml",
-        "# 4. Run dat-curator mame again",
         "",
     ]
 
@@ -278,11 +280,13 @@ def grouped_destination_mapping(entries, strip_versions):
     return dict(sorted(grouped.items(), key=lambda item: item[0].casefold()))
 
 
-def write_grouped_yaml_mapping(lines, heading, grouped):
-    lines.append(f"{heading}:")
+def write_grouped_yaml_mapping(lines, heading, grouped, write_heading=True):
+    if write_heading:
+        lines.append(f"{heading}:")
 
     if not grouped:
-        lines.append("  []")
+        if write_heading:
+            lines.append("  []")
         return
 
     for category, subsections in grouped.items():
@@ -347,7 +351,7 @@ def yaml_quote(value):
 def fetch_mame_index_page():
     request = urllib.request.Request(
         MAME_INDEX_URL,
-        headers={"User-Agent": "dat-curator/0.1"},
+        headers={"User-Agent": f"dat-curator/{__version__}"},
     )
 
     with urllib.request.urlopen(request, timeout=120) as response:
@@ -647,54 +651,58 @@ def write_first_run_mame_yaml(path, inventory, strip_versions, project_root, log
 
     lines = [
         "# dat-curator MAME configuration",
-        "#",
+        "",
         "setup:",
         f'  status: "{MAME_SETUP_COMPLETE_MARKER}"',
+        "  guidance_notes: >",
+        "    This file was generated from the Pleasuredome MAME Sets",
+        "    and Datfiles page.",
         "",
-        "# This file was generated from the Pleasuredome MAME Sets & Datfiles page.",
-        "#",
-        "# First-run instructions:",
-        '# - All supported DAT entries have been placed in "skip" by default.',
-        '# - Move any DAT entries you want from "skip" to "download".',
-        "#",
-        "# Magnet links and non-DAT links are recorded in the inventory JSON only.",
+        "    All supported DAT entries have been placed in skip by",
+        "    default. Move any DAT entries you want from skip to download.",
+        "",
+        "    Magnet links and non-DAT links are recorded in the inventory",
+        "    JSON only.",
         "",
         "source:",
         '  name: "MAME Sets & Datfiles"',
         f"  index_url: {yaml_quote(MAME_INDEX_URL)}",
         "",
-        "# MAME DAT entries listed here will be downloaded/deployed later.",
-    ]
-
-    lines.extend([
-        "",
         "settings:",
-        "  # Controls generated destination folder names for non-update MAME sets.",
-        "  #",
-        "  # true:",
-        "  #   MAME 0.287 ROMs (merged)",
-        "  #   deploys under:",
-        "  #   DatRoot/MAME/MAME ROMs (merged)/",
-        "  #",
-        "  # false:",
-        "  #   MAME 0.287 ROMs (merged)",
-        "  #   deploys under:",
-        "  #   DatRoot/MAME/MAME 0.287 ROMs (merged)/",
-        "  #",
-        "  # MAME Update sets always keep their version range in the folder name.",
+        "  guidance_notes: >",
+        "    Controls generated destination folder names for non-update",
+        "    MAME sets.",
+        "",
+        "    When true, version numbers are stripped from non-update",
+        "    deployment folder names.",
+        "",
+        "    When false, version numbers are kept in non-update",
+        "    deployment folder names.",
+        "",
+        "    MAME Update sets always keep their version range in the",
+        "    destination folder name.",
         f"  strip_versions_from_non_update_folders: {str(strip_versions).lower()}",
         "",
-    ])
+        "download:",
+        "  guidance_notes: >",
+        "    MAME DAT entries listed here will be downloaded and deployed.",
+        "    On first run this section is empty. Move wanted DAT entries",
+        "    here from skip.",
+        "",
+    ]
 
-    write_grouped_yaml_mapping(lines, "download", {})
+    write_grouped_yaml_mapping(lines, "download", {}, write_heading=False)
 
     lines.extend([
         "",
-        "# MAME DAT entries listed here are available but will not be downloaded.",
-        '# Move entries from here to "download" if you want them.',
+        "skip:",
+        "  guidance_notes: >",
+        "    MAME DAT entries listed here are available but will not be",
+        "    downloaded. Move entries from here to download if you want them.",
+        "",
     ])
 
-    write_grouped_yaml_mapping(lines, "skip", skip_template)
+    write_grouped_yaml_mapping(lines, "skip", skip_template, write_heading=False)
 
     lines.append("")
     path.write_text("\n".join(lines), encoding="utf-8")
