@@ -4,6 +4,7 @@ import urllib.request
 from html.parser import HTMLParser
 from urllib.parse import urljoin
 
+from . import __version__
 from .hbmame_deploy import deploy_selected_hbmame_entries
 
 
@@ -122,7 +123,7 @@ def clean_heading_name(text):
 def fetch_hbmame_index_page():
     request = urllib.request.Request(
         HBMAME_INDEX_URL,
-        headers={"User-Agent": "dat-curator/0.1"},
+        headers={"User-Agent": f"dat-curator/{__version__}"},
     )
 
     with urllib.request.urlopen(request, timeout=120) as response:
@@ -402,11 +403,13 @@ def grouped_destination_mapping(entries, strip_versions):
     return dict(sorted(grouped.items(), key=lambda item: item[0].casefold()))
 
 
-def write_grouped_yaml_mapping(lines, heading, grouped):
-    lines.append(f"{heading}:")
+def write_grouped_yaml_mapping(lines, heading, grouped, write_heading=True):
+    if write_heading:
+        lines.append(f"{heading}:")
 
     if not grouped:
-        lines.append("  []")
+        if write_heading:
+            lines.append("  []")
         return
 
     for category, subsections in grouped.items():
@@ -431,35 +434,36 @@ def write_grouped_yaml_mapping(lines, heading, grouped):
 def write_initial_hbmame_yaml(path):
     lines = [
         "# dat-curator HBMAME configuration",
-        "#",
-        "# First-time HBMAME setup",
-        "#",
-        "# Before dat-curator generates HBMAME destination folders,",
-        "# choose whether non-update HBMAME sets should keep version",
-        "# numbers in their deployment folder names.",
-        "#",
-        "# true example:",
-        "#   DatRoot/HBMAME/HBMAME ROMs (merged)/",
-        "#",
-        "# false example:",
-        "#   DatRoot/HBMAME/HBMAME 0.245.32 ROMs (merged)/",
-        "#",
-        "# HBMAME Update sets always keep version numbers.",
         "",
         "setup:",
         '  status: "initial"',
+        "  guidance_notes: >",
+        "    This is the initial HBMAME setup stage.",
+        "",
+        "    Before dat-curator generates the full HBMAME source YAML,",
+        "    choose whether non-update HBMAME sets should keep version",
+        "    numbers in their deployment folder names.",
+        "",
+        "    Delete hbmame_changes.yaml after reviewing this file, then",
+        "    run dat-curator hbmame again.",
         "",
         "settings:",
+        "  guidance_notes: >",
+        "    Controls generated destination folder names for non-update",
+        "    HBMAME sets.",
+        "",
+        "    When true, a source name such as HBMAME 0.245.32 ROMs (merged)",
+        "    deploys under DatRoot/HBMAME/HBMAME ROMs (merged).",
+        "",
+        "    When false, the same source deploys under",
+        "    DatRoot/HBMAME/HBMAME 0.245.32 ROMs (merged).",
+        "",
+        "    HBMAME Update sets always keep their version range in the",
+        "    destination folder name.",
         (
             "  strip_versions_from_non_update_folders: "
             f"{str(DEFAULT_STRIP_VERSIONS_FROM_NON_UPDATE_FOLDERS).lower()}"
         ),
-        "",
-        "# Next steps:",
-        "# 1. Decide whether you want version numbers in non-update paths.",
-        "# 2. Edit strip_versions_from_non_update_folders if required.",
-        "# 3. Delete hbmame_changes.yaml",
-        "# 4. Run dat-curator hbmame again",
         "",
     ]
 
@@ -487,50 +491,58 @@ def write_first_run_hbmame_yaml(path, inventory, strip_versions):
 
     lines = [
         "# dat-curator HBMAME configuration",
-        "#",
+        "",
         "setup:",
         f'  status: "{HBMAME_SETUP_COMPLETE_MARKER}"',
+        "  guidance_notes: >",
+        "    This file was generated from the Pleasuredome HBMAME Sets",
+        "    and Datfiles page.",
         "",
-        "# This file was generated from the Pleasuredome HBMAME Sets & Datfiles page.",
-        "#",
-        "# First-run instructions:",
-        '# - All supported DAT entries have been placed in "skip" by default.',
-        '# - Move any DAT entries you want from "skip" to "download".',
-        "#",
-        "# Magnet links and non-DAT links are recorded in the inventory JSON only.",
+        "    All supported DAT entries have been placed in skip by",
+        "    default. Move any DAT entries you want from skip to download.",
+        "",
+        "    Magnet links and non-DAT links are recorded in the inventory",
+        "    JSON only.",
         "",
         "source:",
         '  name: "HBMAME Sets & Datfiles"',
         f"  index_url: {yaml_quote(HBMAME_INDEX_URL)}",
         "",
         "settings:",
-        "  # Controls generated destination folder names for non-update HBMAME sets.",
-        "  #",
-        "  # true:",
-        "  #   HBMAME 0.245.32 ROMs (merged)",
-        "  #   deploys under:",
-        "  #   DatRoot/HBMAME/HBMAME ROMs (merged)/",
-        "  #",
-        "  # false:",
-        "  #   HBMAME 0.245.32 ROMs (merged)",
-        "  #   deploys under:",
-        "  #   DatRoot/HBMAME/HBMAME 0.245.32 ROMs (merged)/",
-        "  #",
-        "  # HBMAME Update sets always keep their version range in the folder name.",
+        "  guidance_notes: >",
+        "    Controls generated destination folder names for non-update",
+        "    HBMAME sets.",
+        "",
+        "    When true, version numbers are stripped from non-update",
+        "    deployment folder names.",
+        "",
+        "    When false, version numbers are kept in non-update",
+        "    deployment folder names.",
+        "",
+        "    HBMAME Update sets always keep their version range in the",
+        "    destination folder name.",
         f"  strip_versions_from_non_update_folders: {str(strip_versions).lower()}",
         "",
-        "# HBMAME DAT entries listed here will be downloaded/deployed later.",
+        "download:",
+        "  guidance_notes: >",
+        "    HBMAME DAT entries listed here will be downloaded and deployed.",
+        "    On first run this section is empty. Move wanted DAT entries",
+        "    here from skip.",
+        "",
     ]
 
-    write_grouped_yaml_mapping(lines, "download", {})
+    write_grouped_yaml_mapping(lines, "download", {}, write_heading=False)
 
     lines.extend([
         "",
-        "# HBMAME DAT entries listed here are available but will not be downloaded.",
-        '# Move entries from here to "download" if you want them.',
+        "skip:",
+        "  guidance_notes: >",
+        "    HBMAME DAT entries listed here are available but will not be",
+        "    downloaded. Move entries from here to download if you want them.",
+        "",
     ])
 
-    write_grouped_yaml_mapping(lines, "skip", skip_template)
+    write_grouped_yaml_mapping(lines, "skip", skip_template, write_heading=False)
 
     lines.append("")
     path.write_text("\n".join(lines), encoding="utf-8")

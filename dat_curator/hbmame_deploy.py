@@ -3,14 +3,24 @@ import re
 import shutil
 import urllib.request
 import zipfile
+import yaml
 from pathlib import Path
 from urllib.parse import quote, unquote, urlparse
 
+from . import __version__
 from .utils import safe_folder_name, unquote_yaml_value
 
 
 class HBMameDeploymentError(Exception):
     pass
+
+
+METADATA_KEYS = {
+    "guidance_notes",
+    "warning",
+    "notes",
+    "metadata",
+}
 
 
 def encode_url_path(url):
@@ -125,66 +135,58 @@ def clear_folder_contents(folder, logger):
             logger.log(f"  Removed file: {item}")
 
 
+def remove_metadata_keys(value):
+    """Return YAML data with metadata-only keys removed."""
+    if isinstance(value, dict):
+        cleaned = {}
+
+        for key, item in value.items():
+            if key in METADATA_KEYS:
+                continue
+
+            cleaned[key] = remove_metadata_keys(item)
+
+        return cleaned
+
+    return value
+
+
+def normalise_hbmame_download_section(download_section):
+    """Normalise HBMAME download YAML into category/subsection mappings."""
+    normalised = {}
+
+    for category, value in download_section.items():
+        if category in METADATA_KEYS:
+            continue
+
+        if not isinstance(value, dict):
+            continue
+
+        normalised.setdefault(category, {})
+
+        for key, item in value.items():
+            if key in METADATA_KEYS:
+                continue
+
+            if isinstance(item, dict):
+                normalised[category][key] = remove_metadata_keys(item)
+            else:
+                normalised[category].setdefault(None, {})[key] = item
+
+    return normalised
+
+
 def parse_hbmame_download_mappings(hbmame_yaml):
-    result = {}
-    in_download = False
-    current_category = None
-    current_subsection = None
-
+    """Parse selected HBMAME download mappings from hbmame.yaml."""
     with hbmame_yaml.open("r", encoding="utf-8") as file:
-        for raw_line in file:
-            line = raw_line.rstrip("\n")
+        config = yaml.safe_load(file) or {}
 
-            if not line.strip() or line.lstrip().startswith("#"):
-                continue
+    download_section = config.get("download", {})
 
-            stripped = line.strip()
+    if not isinstance(download_section, dict):
+        return {}
 
-            if not line.startswith(" ") and stripped.endswith(":"):
-                in_download = stripped[:-1] == "download"
-                current_category = None
-                current_subsection = None
-                continue
-
-            if not in_download:
-                continue
-
-            if (
-                line.startswith("  ")
-                and not line.startswith("    ")
-                and stripped.endswith(":")
-            ):
-                current_category = unquote_yaml_value(stripped[:-1])
-                current_subsection = None
-                result.setdefault(current_category, {})
-                continue
-
-            if (
-                line.startswith("    ")
-                and not line.startswith("      ")
-                and stripped.endswith(":")
-            ):
-                current_subsection = unquote_yaml_value(stripped[:-1])
-                result.setdefault(current_category, {}).setdefault(
-                    current_subsection,
-                    {},
-                )
-                continue
-
-            if ":" in stripped:
-                name, destination = stripped.split(":", 1)
-                name = unquote_yaml_value(name)
-                destination = unquote_yaml_value(destination)
-
-                if current_category is None:
-                    continue
-
-                result.setdefault(current_category, {}).setdefault(
-                    current_subsection,
-                    {},
-                )[name] = destination
-
-    return result
+    return normalise_hbmame_download_section(download_section)
 
 
 def flatten_download_mappings(grouped):
@@ -219,7 +221,7 @@ def download_zip(url, destination):
 
     request = urllib.request.Request(
         encoded_url,
-        headers={"User-Agent": "dat-curator/0.1"},
+        headers={"User-Agent": f"dat-curator/{__version__}"},
     )
 
     with urllib.request.urlopen(request, timeout=300) as response:
