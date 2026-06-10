@@ -3,6 +3,7 @@ import urllib.request
 from html.parser import HTMLParser
 from urllib.parse import urljoin
 
+from . import __version__
 from .mameref_deploy import deploy_selected_mameref_entries
 
 
@@ -122,7 +123,7 @@ def yaml_quote(value):
 def fetch_mameref_index_page():
     request = urllib.request.Request(
         MAMEREF_INDEX_URL,
-        headers={"User-Agent": "dat-curator/0.1"},
+        headers={"User-Agent": f"dat-curator/{__version__}"},
     )
 
     with urllib.request.urlopen(request, timeout=120) as response:
@@ -285,11 +286,13 @@ def grouped_destination_mapping(entries):
     return grouped
 
 
-def write_grouped_yaml_mapping(lines, heading, grouped):
-    lines.append(f"{heading}:")
+def write_grouped_yaml_mapping(lines, heading, grouped, write_heading=True):
+    if write_heading:
+        lines.append(f"{heading}:")
 
     if not grouped:
-        lines.append("  []")
+        if write_heading:
+            lines.append("  []")
         return
 
     for category, items in grouped.items():
@@ -305,32 +308,27 @@ def write_first_run_mameref_yaml(path, inventory):
     skip_template = grouped_destination_mapping(inventory["entries"])
 
     lines = [
-        "# dat-curator MAME Reference Sets configuration",
-        "#",
-        "# This file was generated from the Pleasuredome MAME Reference Sets page.",
-        "#",
-        "# First-run instructions:",
-        '# - All supported DAT entries have been placed in "skip" by default.',
-        '# - Move any DAT entries you want from "skip" to "download".',
-        "#",
-        "# Listinfo, Listxml, magnet links, guides, and merging notes are ignored.",
+        "download:",
+        "  guidance_notes: >",
+        "    MAME Reference Set DAT entries listed here will be downloaded",
+        "    and deployed. On first run this section is empty. Move wanted",
+        "    DAT entries here from skip.",
         "",
-        "source:",
-        '  name: "MAME Reference Sets"',
-        f"  index_url: {yaml_quote(MAMEREF_INDEX_URL)}",
-        "",
-        "# MAME Reference Set DAT entries listed here will be downloaded/deployed.",
     ]
 
-    write_grouped_yaml_mapping(lines, "download", {})
+    write_grouped_yaml_mapping(lines, "download", {}, write_heading=False)
 
     lines.extend([
         "",
-        "# MAME Reference Set DAT entries listed here are available",
-        "# but will not be downloaded.",
+        "skip:",
+        "  guidance_notes: >",
+        "    MAME Reference Set DAT entries listed here are available but",
+        "    will not be downloaded. Move entries from here to download if",
+        "    you want them.",
+        "",
     ])
 
-    write_grouped_yaml_mapping(lines, "skip", skip_template)
+    write_grouped_yaml_mapping(lines, "skip", skip_template, write_heading=False)
 
     lines.append("")
     path.write_text("\n".join(lines), encoding="utf-8")
