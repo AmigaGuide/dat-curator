@@ -1,11 +1,112 @@
 import re
 import yaml
 
+from .paths import CONFIG_EXAMPLE_FILE
+
+
+USER_EDITABLE_PATHS = {
+    ("archive", "keep_versions"),
+
+    ("romvault", "datroot_parent"),
+    ("romvault", "tosort"),
+
+    ("safety", "allow_datroot_cleanup"),
+
+    ("sources", "redump", "enabled"),
+    ("sources", "redump", "romset_folder"),
+    ("sources", "redump", "bios_folder"),
+
+    ("sources", "nointro", "enabled"),
+    ("sources", "nointro", "romset_folder"),
+
+    ("sources", "mame", "enabled"),
+    ("sources", "mame", "romset_folder"),
+
+    ("sources", "mameref", "enabled"),
+    ("sources", "mameref", "romset_folder"),
+
+    ("sources", "hbmame", "enabled"),
+    ("sources", "hbmame", "romset_folder"),
+
+    ("sources", "nonmame", "enabled"),
+    ("sources", "nonmame", "romset_folder"),
+
+    ("sources", "teknoparrot", "enabled"),
+    ("sources", "teknoparrot", "romset_folder"),
+}
+
+
+def load_yaml(path):
+    with path.open("r", encoding="utf-8") as file:
+        return yaml.safe_load(file) or {}
+
+
+def save_yaml(path, data):
+    with path.open("w", encoding="utf-8") as file:
+        yaml.safe_dump(
+            data,
+            file,
+            sort_keys=False,
+            allow_unicode=True,
+        )
+
+
+def get_nested_value(data, path):
+    current = data
+
+    for key in path:
+        if not isinstance(current, dict):
+            return None
+
+        if key not in current:
+            return None
+
+        current = current[key]
+
+    return current
+
+
+def set_nested_value(data, path, value):
+    current = data
+
+    for key in path[:-1]:
+        current = current.setdefault(key, {})
+
+    current[path[-1]] = value
+
+
+def merge_user_values_into_template(user_config, template_config):
+    merged = template_config.copy()
+
+    for path in USER_EDITABLE_PATHS:
+        value = get_nested_value(user_config, path)
+
+        if value is not None:
+            set_nested_value(merged, path, value)
+
+    return merged
+
+
+def rewrite_config_from_template(config_path):
+    user_config = load_yaml(config_path)
+    template_config = load_yaml(CONFIG_EXAMPLE_FILE)
+
+    merged_config = merge_user_values_into_template(
+        user_config=user_config,
+        template_config=template_config,
+    )
+
+    save_yaml(config_path, merged_config)
+
 
 def set_source_enabled(config_path, source_name, enabled):
-    """Set a source enabled flag in config.yaml while preserving other fields."""
-    with config_path.open("r", encoding="utf-8") as file:
-        config = yaml.safe_load(file) or {}
+    user_config = load_yaml(config_path)
+    template_config = load_yaml(CONFIG_EXAMPLE_FILE)
+
+    config = merge_user_values_into_template(
+        user_config=user_config,
+        template_config=template_config,
+    )
 
     sources = config.get("sources")
 
@@ -21,13 +122,7 @@ def set_source_enabled(config_path, source_name, enabled):
 
     source_config["enabled"] = bool(enabled)
 
-    with config_path.open("w", encoding="utf-8") as file:
-        yaml.safe_dump(
-            config,
-            file,
-            sort_keys=False,
-            allow_unicode=True,
-        )
+    save_yaml(config_path, config)
 
 
 def safe_folder_name(name):
