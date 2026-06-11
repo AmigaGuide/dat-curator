@@ -1,7 +1,7 @@
 import re
-import yaml
 
 from .paths import CONFIG_EXAMPLE_FILE
+from .yaml_utils import load_yaml, save_yaml
 
 
 USER_EDITABLE_PATHS = {
@@ -34,21 +34,6 @@ USER_EDITABLE_PATHS = {
     ("sources", "teknoparrot", "enabled"),
     ("sources", "teknoparrot", "romset_folder"),
 }
-
-
-def load_yaml(path):
-    with path.open("r", encoding="utf-8") as file:
-        return yaml.safe_load(file) or {}
-
-
-def save_yaml(path, data):
-    with path.open("w", encoding="utf-8") as file:
-        yaml.safe_dump(
-            data,
-            file,
-            sort_keys=False,
-            allow_unicode=True,
-        )
 
 
 def get_nested_value(data, path):
