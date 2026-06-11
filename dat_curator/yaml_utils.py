@@ -44,17 +44,7 @@ def remove_metadata_keys(value):
 
 
 def yaml_quote(value):
+    """Return a double-quoted YAML-safe scalar string."""
     text = str(value)
-
-    if not text:
-        return '""'
-
-    needs_quotes = any(char in text for char in [":", "#", "{", "}", "[", "]", ","])
-    needs_quotes = needs_quotes or text.strip() != text
-    needs_quotes = needs_quotes or text.lower() in {"true", "false", "null", "none"}
-
-    if needs_quotes:
-        text = text.replace("\\", "\\\\").replace('"', '\\"')
-        return f'"{text}"'
-
-    return text
+    escaped = text.replace("\\", "\\\\").replace('"', '\\"')
+    return f'"{escaped}"'

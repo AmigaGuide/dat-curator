@@ -3,24 +3,16 @@ import re
 import shutil
 import urllib.request
 import zipfile
-import yaml
 from pathlib import Path
 from urllib.parse import quote, unquote, urlparse
 
 from . import __version__
 from .utils import safe_folder_name, unquote_yaml_value
+from .yaml_utils import METADATA_KEYS, load_yaml, remove_metadata_keys
 
 
 class HBMameDeploymentError(Exception):
     pass
-
-
-METADATA_KEYS = {
-    "guidance_notes",
-    "warning",
-    "notes",
-    "metadata",
-}
 
 
 def encode_url_path(url):
@@ -135,22 +127,6 @@ def clear_folder_contents(folder, logger):
             logger.log(f"  Removed file: {item}")
 
 
-def remove_metadata_keys(value):
-    """Return YAML data with metadata-only keys removed."""
-    if isinstance(value, dict):
-        cleaned = {}
-
-        for key, item in value.items():
-            if key in METADATA_KEYS:
-                continue
-
-            cleaned[key] = remove_metadata_keys(item)
-
-        return cleaned
-
-    return value
-
-
 def normalise_hbmame_download_section(download_section):
     """Normalise HBMAME download YAML into category/subsection mappings."""
     normalised = {}
@@ -178,8 +154,7 @@ def normalise_hbmame_download_section(download_section):
 
 def parse_hbmame_download_mappings(hbmame_yaml):
     """Parse selected HBMAME download mappings from hbmame.yaml."""
-    with hbmame_yaml.open("r", encoding="utf-8") as file:
-        config = yaml.safe_load(file) or {}
+    config = load_yaml(hbmame_yaml)    
 
     download_section = config.get("download", {})
 

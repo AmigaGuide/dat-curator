@@ -5,6 +5,7 @@ from urllib.parse import urljoin
 
 from . import __version__
 from .mameref_deploy import deploy_selected_mameref_entries
+from .yaml_utils import yaml_quote
 
 
 MAMEREF_INDEX_URL = (
@@ -113,11 +114,6 @@ def clean_block_text(value):
     ]
 
     return "\n".join(lines)
-
-
-def yaml_quote(value):
-    escaped = value.replace("\\", "\\\\").replace('"', '\\"')
-    return f'"{escaped}"'
 
 
 def fetch_mameref_index_page():

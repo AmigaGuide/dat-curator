@@ -2,18 +2,11 @@ import json
 import shutil
 import urllib.request
 import zipfile
-import yaml
 from pathlib import Path
 from io import BytesIO
 from urllib.parse import quote
 
-
-METADATA_KEYS = {
-    "guidance_notes",
-    "warning",
-    "notes",
-    "metadata",
-}
+from .yaml_utils import METADATA_KEYS, load_yaml, remove_metadata_keys
 
 
 class NointroDeploymentError(Exception):
@@ -158,26 +151,9 @@ def normalise_name(value):
     return " ".join(value.casefold().split())
 
 
-def remove_metadata_keys(value):
-    """Return YAML data with metadata-only keys removed."""
-    if isinstance(value, dict):
-        cleaned = {}
-
-        for key, item in value.items():
-            if key in METADATA_KEYS:
-                continue
-
-            cleaned[key] = remove_metadata_keys(item)
-
-        return cleaned
-
-    return value
-
-
 def parse_simple_nested_yaml(path, heading):
     """Parse a nested No-Intro YAML section."""
-    with path.open("r", encoding="utf-8") as file:
-        config = yaml.safe_load(file) or {}
+    config = load_yaml(path)
 
     section = config.get(heading, {})
 

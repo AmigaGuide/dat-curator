@@ -8,6 +8,7 @@ from pathlib import Path
 
 from . import __version__
 from .mame_deploy import deploy_selected_mame_entries
+from .yaml_utils import yaml_quote
 
 
 MAME_INDEX_URL = "https://pleasuredome.github.io/pleasuredome/mame/index.html"
@@ -341,11 +342,6 @@ def clean_block_text(value):
     ]
 
     return "\n".join(lines)
-
-
-def yaml_quote(value):
-    escaped = value.replace("\\", "\\\\").replace('"', '\\"')
-    return f'"{escaped}"'
 
 
 def fetch_mame_index_page():

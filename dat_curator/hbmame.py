@@ -6,6 +6,7 @@ from urllib.parse import urljoin
 
 from . import __version__
 from .hbmame_deploy import deploy_selected_hbmame_entries
+from .yaml_utils import yaml_quote
 
 
 HBMAME_INDEX_URL = "https://pleasuredome.github.io/pleasuredome/nonmame/hbmame/index.html"
@@ -107,11 +108,6 @@ def clean_block_text(value):
     ]
 
     return "\n".join(lines)
-
-
-def yaml_quote(value):
-    escaped = value.replace("\\", "\\\\").replace('"', '\\"')
-    return f'"{escaped}"'
 
 
 def clean_heading_name(text):

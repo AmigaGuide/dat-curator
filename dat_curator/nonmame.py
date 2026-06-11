@@ -5,6 +5,7 @@ from urllib.parse import urljoin
 
 from . import __version__
 from .nonmame_deploy import deploy_selected_nonmame_entries
+from .yaml_utils import yaml_quote
 
 
 NONMAME_INDEX_URL = "https://pleasuredome.github.io/pleasuredome/nonmame/index.html"
@@ -112,11 +113,6 @@ def clean_block_text(value):
     ]
 
     return "\n".join(lines)
-
-
-def yaml_quote(value):
-    escaped = value.replace("\\", "\\\\").replace('"', '\\"')
-    return f'"{escaped}"'
 
 
 def fetch_url(url):

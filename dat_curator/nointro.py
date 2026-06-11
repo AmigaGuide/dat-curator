@@ -7,6 +7,7 @@ import zipfile
 from pathlib import Path
 
 from .nointro_deploy import deploy_selected_nointro_platforms, load_nointro_config
+from .yaml_utils import yaml_quote
 
 
 NOINTRO_DAILY_URL = "https://datomatic.no-intro.org/index.php?page=download&s=64&op=daily"
@@ -528,11 +529,6 @@ def datomatic_special_entries(entries):
 
 def clean_text(value):
     return " ".join(value.split())
-
-
-def yaml_quote(value):
-    escaped = value.replace("\\", "\\\\").replace('"', '\\"')
-    return f'"{escaped}"'
 
 
 def clean_special_section_system_name(system_name):
