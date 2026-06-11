@@ -1,6 +1,8 @@
 """CustomTkinter GUI shell for dat-curator."""
 
 import customtkinter as ctk
+import tkinter as tk
+import textwrap
 
 from . import __version__
 from .paths import CONFIG_FILE, SOURCES_DIR
@@ -200,8 +202,8 @@ class DatCuratorGUI:
         )
         title.grid(row=0, column=0, sticky="ew", padx=16, pady=(16, 8))
 
-        content = ctk.CTkFrame(self.right_panel)
-        content.grid(row=1, column=0, sticky="nsew", padx=16, pady=(0, 16))
+        content_outer, content = self.create_scrollable_content_panel(self.right_panel)
+        content_outer.grid(row=1, column=0, sticky="nsew", padx=16, pady=(0, 16))
         content.grid_columnconfigure(1, weight=1)
 
         config = load_yaml(CONFIG_FILE)
@@ -303,8 +305,8 @@ class DatCuratorGUI:
         )
         title.grid(row=0, column=0, sticky="ew", padx=16, pady=(16, 8))
 
-        content = ctk.CTkScrollableFrame(self.right_panel)
-        content.grid(row=1, column=0, sticky="nsew", padx=16, pady=(0, 16))
+        content_outer, content = self.create_scrollable_content_panel(self.right_panel)
+        content_outer.grid(row=1, column=0, sticky="nsew", padx=16, pady=(0, 16))
         content.grid_columnconfigure(1, weight=1)
 
         enabled = "Yes" if status.enabled else "No"
@@ -324,15 +326,15 @@ class DatCuratorGUI:
                 "Overview",
                 self.format_metadata_value(config_guidance),
             )
-            row_number += 1
+            row_number += 2
 
-        source_metadata = self.load_source_metadata(status.name)
+        source_sections = self.load_source_sections(status.name)
 
-        if source_metadata:
-            row_number = self.create_metadata_sections(
+        if source_sections:
+            row_number = self.create_source_yaml_sections(
                 content,
                 row_number,
-                source_metadata,
+                source_sections,
             )
         else:
             self.create_section(
@@ -343,6 +345,7 @@ class DatCuratorGUI:
             )
 
         self.set_status(f"Selected {status.label} - {status.status}.")
+        content.update_idletasks()
 
     def create_key_value_row(self, parent, row_number, label_text, value_text):
         """Create a two-column label/value row."""
@@ -359,7 +362,7 @@ class DatCuratorGUI:
             text=value_text,
             anchor="w",
             justify="left",
-            wraplength=650,
+            width=1,
         )
         value.grid(row=row_number, column=1, sticky="ew", padx=12, pady=6)
 
@@ -424,16 +427,18 @@ class DatCuratorGUI:
         section_added = False
 
         for title, value in sections:
-            if not value:
+            text = self.format_metadata_value(value).strip()
+
+            if not text:
                 continue
 
             self.create_section(
                 parent,
                 row_number,
                 title,
-                self.format_metadata_value(value),
+                text,
             )
-            row_number += 1
+            row_number += 2
             section_added = True
 
         if not section_added:
@@ -443,39 +448,79 @@ class DatCuratorGUI:
                 "Guidance",
                 "No additional guidance is currently available for this source.",
             )
-            row_number += 1
+            row_number += 2
 
         return row_number
 
     def create_section(self, parent, row_number, title, text):
-        """Create a titled text section."""
-        section = ctk.CTkFrame(parent)
-        section.grid(
+        """Create a titled read-only text section."""
+        title_label = ctk.CTkLabel(
+            parent,
+            text=title,
+            font=ctk.CTkFont(weight="bold"),
+            anchor="w",
+        )
+        title_label.grid(
             row=row_number,
             column=0,
             columnspan=2,
             sticky="ew",
             padx=12,
-            pady=(12, 4),
+            pady=(18, 4),
         )
-        section.grid_columnconfigure(0, weight=1)
 
-        title_label = ctk.CTkLabel(
-            section,
-            text=title,
-            font=ctk.CTkFont(weight="bold"),
-            anchor="w",
+        body_text = tk.Text(
+            parent,
+            wrap="word",
+            height=1,
+            background="#2b2b2b",
+            foreground="white",
+            borderwidth=0,
+            highlightthickness=0,
+            font=("Segoe UI", 11),
+            padx=0,
+            pady=0,
         )
-        title_label.grid(row=0, column=0, sticky="ew", padx=12, pady=(10, 4))
+        body_text.grid(
+            row=row_number + 1,
+            column=0,
+            columnspan=2,
+            sticky="ew",
+            padx=12,
+            pady=(0, 8),
+        )
 
-        body_label = ctk.CTkLabel(
-            section,
-            text=text,
-            anchor="w",
-            justify="left",
-            wraplength=700,
-        )
-        body_label.grid(row=1, column=0, sticky="ew", padx=12, pady=(0, 10))
+        body_text.insert("1.0", text)
+        body_text.configure(state="disabled")
+
+        def update_text_height(_event=None):
+            available_width = max(300, parent.winfo_width() - 140)
+            average_character_width = 8
+            max_chars_per_line = max(40, available_width // average_character_width)
+
+            estimated_lines = 0
+
+            for line in text.splitlines():
+                if not line.strip():
+                    estimated_lines += 1
+                    continue
+
+                estimated_lines += max(1, (len(line) // max_chars_per_line) + 1)
+
+            estimated_lines = max(2, estimated_lines)
+
+            body_text.configure(state="normal")
+            body_text.configure(height=estimated_lines)
+            body_text.configure(state="disabled")
+
+            scroll_canvas = getattr(parent, "_scroll_canvas", None)
+
+            if scroll_canvas is not None:
+                scroll_canvas.configure(scrollregion=scroll_canvas.bbox("all"))
+
+        body_text.bind("<Configure>", update_text_height)
+        parent.bind("<Configure>", update_text_height, add="+")
+        self.root.after(100, update_text_height)
 
     def format_metadata_value(self, value):
         """Format metadata values for display."""
@@ -548,6 +593,228 @@ class DatCuratorGUI:
             return "Yes" if value else "No"
 
         return str(value)
+
+    def load_source_sections(self, source_name):
+        """Load section-aware metadata from a source YAML file."""
+        source_yaml = SOURCES_DIR / f"{source_name}.yaml"
+
+        if not source_yaml.exists():
+            return []
+
+        config = load_yaml(source_yaml)
+        sections = []
+
+        for section_name, section_data in config.items():
+            if not isinstance(section_data, dict):
+                continue
+
+            section_text = self.format_source_yaml_section(section_name, section_data)
+
+            if section_text.strip():
+                sections.append(
+                    {
+                        "title": self.format_section_title(section_name),
+                        "text": section_text.strip(),
+                    }
+                )
+
+        return sections
+
+    def create_source_yaml_sections(self, parent, start_row, sections):
+        """Create section-aware source YAML panels."""
+        row_number = start_row
+
+        for section in sections:
+            self.create_section(
+                parent,
+                row_number,
+                section["title"],
+                section["text"],
+            )
+            row_number += 2
+
+        parent.update_idletasks()
+        return row_number
+
+    def format_section_title(self, section_name):
+        """Format a YAML section name for display."""
+        title_map = {
+            "source": "Source details",
+            "setup": "Setup",
+            "settings": "Settings",
+            "destinations": "Destinations",
+            "download": "Download",
+            "skip": "Skip",
+            "unavailable": "Unavailable",
+        }
+
+        return title_map.get(section_name, section_name.replace("_", " ").title())
+
+    def format_source_yaml_section(self, section_name, section_data):
+        """Format a single top-level source YAML section."""
+        lines = []
+
+        guidance = section_data.get("guidance_notes")
+        warning = section_data.get("warning")
+        notes = section_data.get("notes")
+        supported_content = section_data.get("supported_content")
+        ignored_content = section_data.get("ignored_content")
+
+        if guidance:
+            lines.append(self.format_metadata_value(guidance).strip())
+
+        if supported_content:
+            lines.append("")
+            lines.append("Supported content:")
+            lines.append(self.format_metadata_value(supported_content).strip())
+
+        if ignored_content:
+            lines.append("")
+            lines.append("Ignored content:")
+            lines.append(self.format_metadata_value(ignored_content).strip())
+
+        if warning:
+            lines.append("")
+            lines.append("Warning:")
+            lines.append(self.format_metadata_value(warning).strip())
+
+        if notes:
+            lines.append("")
+            lines.append("Notes:")
+            lines.append(self.format_metadata_value(notes).strip())
+
+        summary = self.summarise_source_yaml_section(section_name, section_data)
+
+        if summary:
+            lines.append("")
+            lines.extend(summary)
+
+        return "\n".join(lines).strip()
+
+    def summarise_source_yaml_section(self, section_name, section_data):
+        """Summarise non-metadata content in a YAML section."""
+        ignored_keys = {
+            "guidance_notes",
+            "warning",
+            "notes",
+            "metadata",
+            "supported_content",
+            "ignored_content",
+        }
+
+        content = {
+            key: value
+            for key, value in section_data.items()
+            if key not in ignored_keys
+        }
+
+        if not content:
+            return []
+
+        if section_name in {"download", "skip", "unavailable", "destinations"}:
+            entry_count = self.count_yaml_entries(content)
+            group_count = self.count_yaml_groups(content)
+
+            lines = [
+                f"Groups: {group_count}",
+                f"Entries: {entry_count}",
+            ]
+
+            group_names = self.get_yaml_group_names(content)
+
+            if group_names:
+                lines.append("")
+                lines.append("Groups listed:")
+                lines.extend(f"- {name}" for name in group_names[:12])
+
+                if len(group_names) > 12:
+                    lines.append(f"- ...and {len(group_names) - 12} more")
+
+            return lines
+
+        lines = []
+
+        for key, value in content.items():
+            if isinstance(value, (dict, list)):
+                continue
+
+            lines.append(f"{key.replace('_', ' ').title()}: {value}")
+
+        return lines
+
+    def count_yaml_entries(self, value):
+        """Count leaf entries in nested YAML data."""
+        if isinstance(value, dict):
+            return sum(self.count_yaml_entries(item) for item in value.values())
+
+        if isinstance(value, list):
+            return len(value)
+
+        if value is None:
+            return 0
+
+        return 1
+
+    def count_yaml_groups(self, value):
+        """Count top-level groups in nested YAML data."""
+        if not isinstance(value, dict):
+            return 0
+
+        return len(value)
+
+    def get_yaml_group_names(self, value):
+        """Return top-level group names from YAML mapping data."""
+        if not isinstance(value, dict):
+            return []
+
+        return [str(key) for key in value.keys()]
+
+    def create_scrollable_content_panel(self, parent):
+        """Create a reliable scrollable content area."""
+        outer_frame = ctk.CTkFrame(parent)
+        outer_frame.grid_columnconfigure(0, weight=1)
+        outer_frame.grid_rowconfigure(0, weight=1)
+
+        canvas = tk.Canvas(
+            outer_frame,
+            highlightthickness=0,
+            borderwidth=0,
+            background="#2b2b2b",
+        )
+        canvas.grid(row=0, column=0, sticky="nsew")
+
+        scrollbar = ctk.CTkScrollbar(
+            outer_frame,
+            orientation="vertical",
+            command=canvas.yview,
+        )
+        scrollbar.grid(row=0, column=1, sticky="ns")
+
+        canvas.configure(yscrollcommand=scrollbar.set)
+
+        content_frame = ctk.CTkFrame(canvas, fg_color="transparent")
+        content_frame._scroll_canvas = canvas
+        content_window = canvas.create_window(
+            (0, 0),
+            window=content_frame,
+            anchor="nw",
+        )
+
+        def update_scroll_region(_event):
+            canvas.configure(scrollregion=canvas.bbox("all"))
+
+        def update_content_width(event):
+            canvas.itemconfigure(content_window, width=event.width)
+
+        def on_mousewheel(event):
+            canvas.yview_scroll(int(-1 * (event.delta / 120)), "units")
+
+        content_frame.bind("<Configure>", update_scroll_region)
+        canvas.bind("<Configure>", update_content_width)
+        canvas.bind("<Enter>", lambda _event: canvas.bind_all("<MouseWheel>", on_mousewheel))
+        canvas.bind("<Leave>", lambda _event: canvas.unbind_all("<MouseWheel>"))
+
+        return outer_frame, content_frame
 
 
 def run_gui(logger):
