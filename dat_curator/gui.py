@@ -3,7 +3,7 @@
 import customtkinter as ctk
 
 from . import __version__
-from .paths import CONFIG_FILE
+from .paths import CONFIG_FILE, SOURCES_DIR
 from .status import get_all_source_statuses
 from .utils import set_source_enabled
 from .yaml_utils import load_yaml
@@ -303,7 +303,7 @@ class DatCuratorGUI:
         )
         title.grid(row=0, column=0, sticky="ew", padx=16, pady=(16, 8))
 
-        content = ctk.CTkFrame(self.right_panel)
+        content = ctk.CTkScrollableFrame(self.right_panel)
         content.grid(row=1, column=0, sticky="nsew", padx=16, pady=(0, 16))
         content.grid_columnconfigure(1, weight=1)
 
@@ -313,17 +313,34 @@ class DatCuratorGUI:
         self.create_key_value_row(content, 1, "Status", status.status)
         self.create_key_value_row(content, 2, "Next action", status.next_action)
 
-        details = ctk.CTkLabel(
-            content,
-            text=(
-                "Source-specific guidance and platform selection will be added here "
-                "as the GUI evolves."
-            ),
-            anchor="w",
-            justify="left",
-            wraplength=650,
-        )
-        details.grid(row=3, column=0, columnspan=2, sticky="ew", padx=12, pady=(18, 12))
+        row_number = 3
+
+        config_guidance = self.load_config_source_guidance(status.name)
+
+        if config_guidance:
+            self.create_section(
+                content,
+                row_number,
+                "Overview",
+                self.format_metadata_value(config_guidance),
+            )
+            row_number += 1
+
+        source_metadata = self.load_source_metadata(status.name)
+
+        if source_metadata:
+            row_number = self.create_metadata_sections(
+                content,
+                row_number,
+                source_metadata,
+            )
+        else:
+            self.create_section(
+                content,
+                row_number,
+                "Guidance",
+                "No additional guidance is currently available for this source.",
+            )
 
         self.set_status(f"Selected {status.label} - {status.status}.")
 
@@ -345,6 +362,146 @@ class DatCuratorGUI:
             wraplength=650,
         )
         value.grid(row=row_number, column=1, sticky="ew", padx=12, pady=6)
+
+    def load_config_source_guidance(self, source_name):
+        """Load source overview guidance from config.yaml."""
+        config = load_yaml(CONFIG_FILE)
+
+        candidate_paths = [
+            ("sources", source_name, "guidance_notes"),
+            ("sources", source_name, "notes"),
+            ("sources", source_name, "metadata", "guidance_notes"),
+        ]
+
+        return self.get_first_config_value(config, candidate_paths)
+
+    def load_source_metadata(self, source_name):
+        """Load metadata from a source YAML file."""
+        source_yaml = SOURCES_DIR / f"{source_name}.yaml"
+
+        if not source_yaml.exists():
+            return {}
+
+        config = load_yaml(source_yaml)
+
+        return self.collect_metadata(config)
+
+    def collect_metadata(self, value):
+        """Collect metadata fields from nested YAML data."""
+        metadata = {
+            "guidance_notes": [],
+            "warning": [],
+            "notes": [],
+        }
+
+        self.collect_metadata_recursive(value, metadata)
+
+        return metadata
+
+    def collect_metadata_recursive(self, value, metadata):
+        """Recursively collect metadata fields from YAML data."""
+        if isinstance(value, dict):
+            for key, item in value.items():
+                if key in metadata:
+                    metadata[key].append(item)
+                else:
+                    self.collect_metadata_recursive(item, metadata)
+
+        elif isinstance(value, list):
+            for item in value:
+                self.collect_metadata_recursive(item, metadata)
+
+    def create_metadata_sections(self, parent, start_row, metadata):
+        """Create source metadata sections."""
+        row_number = start_row
+
+        sections = [
+            ("Guidance", metadata.get("guidance_notes")),
+            ("Warning", metadata.get("warning")),
+            ("Notes", metadata.get("notes")),
+        ]
+
+        section_added = False
+
+        for title, value in sections:
+            if not value:
+                continue
+
+            self.create_section(
+                parent,
+                row_number,
+                title,
+                self.format_metadata_value(value),
+            )
+            row_number += 1
+            section_added = True
+
+        if not section_added:
+            self.create_section(
+                parent,
+                row_number,
+                "Guidance",
+                "No additional guidance is currently available for this source.",
+            )
+            row_number += 1
+
+        return row_number
+
+    def create_section(self, parent, row_number, title, text):
+        """Create a titled text section."""
+        section = ctk.CTkFrame(parent)
+        section.grid(
+            row=row_number,
+            column=0,
+            columnspan=2,
+            sticky="ew",
+            padx=12,
+            pady=(12, 4),
+        )
+        section.grid_columnconfigure(0, weight=1)
+
+        title_label = ctk.CTkLabel(
+            section,
+            text=title,
+            font=ctk.CTkFont(weight="bold"),
+            anchor="w",
+        )
+        title_label.grid(row=0, column=0, sticky="ew", padx=12, pady=(10, 4))
+
+        body_label = ctk.CTkLabel(
+            section,
+            text=text,
+            anchor="w",
+            justify="left",
+            wraplength=700,
+        )
+        body_label.grid(row=1, column=0, sticky="ew", padx=12, pady=(0, 10))
+
+    def format_metadata_value(self, value):
+        """Format metadata values for display."""
+        if isinstance(value, list):
+            lines = []
+
+            for item in value:
+                formatted = self.format_metadata_value(item)
+
+                if "\n" in formatted:
+                    lines.append(formatted)
+                else:
+                    lines.append(f"- {formatted}")
+
+            return "\n".join(lines)
+
+        if isinstance(value, dict):
+            lines = []
+
+            for key, item in value.items():
+                formatted = self.format_metadata_value(item)
+                lines.append(f"{key}: {formatted}")
+
+            return "\n".join(lines)
+
+        return str(value)
 
     def set_source_buttons_enabled(self, enabled):
         """Enable or disable source-specific action buttons."""
