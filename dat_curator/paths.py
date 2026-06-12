@@ -16,6 +16,7 @@ TEMPLATES_DIR = PACKAGE_DIR / "templates"
 
 CONFIG_FILE = CONFIG_DIR / "config.yaml"
 CONFIG_EXAMPLE_FILE = TEMPLATES_DIR / "config.example.yaml"
+GUI_NOTES_FILE = TEMPLATES_DIR / "gui_notes.yaml"
 
 
 def ensure_folders():

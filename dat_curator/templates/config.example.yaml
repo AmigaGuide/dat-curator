@@ -35,8 +35,8 @@ romvault:
     Configure the RomVault folders used for DAT deployment and ToSort
     content. Forward slashes are recommended for Windows paths.
 
-  datroot_parent: C:/Path/To/RomVault/DatRoot
-  tosort: C:/Path/To/RomVault/ToSort
+  datroot_parent: ""
+  tosort: ""
 
 sources:
   guidance_notes: >

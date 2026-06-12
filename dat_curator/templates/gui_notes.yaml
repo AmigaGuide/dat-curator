@@ -1,0 +1,51 @@
+settings:
+  romvault:
+    title: RomVault folders
+    gui_notes: >
+      Choose the RomVault folders dat-curator should use.
+
+      DatRoot is where RomVault stores DAT files.
+      ToSort is where RomVault stores files waiting to be processed.
+
+  archive:
+    title: DAT version retention
+    gui_notes: >
+      Choose how many previous DAT versions dat-curator should keep.
+
+      Keeping more versions gives you more history, but uses more disk space.
+
+  safety:
+    title: Safety
+    gui_notes: >
+      Allow dat-curator to clean folders it manages before deploying updated DAT files.
+
+      This should only be enabled when your RomVault folders have been selected correctly.
+
+sources:
+  redump:
+    overview: >
+      Redump provides optical disc preservation DAT files and related metadata.
+
+  nointro:
+    overview: >
+      No-Intro provides DAT files for cartridge, digital and other preservation sets.
+
+  mame:
+    overview: >
+      MAME provides DAT files for arcade machines, software lists, CHDs and related update sets.
+
+  mameref:
+    overview: >
+      MAME Reference Sets provides reference ROM and CHD DATs sourced from Pleasuredome.
+
+  hbmame:
+    overview: >
+      HBMAME provides DAT files for homebrew and hacked arcade content.
+
+  nonmame:
+    overview: >
+      NonMAME includes selected emulator DAT sources such as Demul, FinalBurn Neo, PinMAME, Raine, Future Pinball and Visual Pinball.
+
+  teknoparrot:
+    overview: >
+      TeknoParrot uses GitHub release assets and can deploy DAT and ToSort content where supported.

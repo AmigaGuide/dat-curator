@@ -2,12 +2,12 @@
 
 import customtkinter as ctk
 import tkinter as tk
-import textwrap
+from tkinter import filedialog
 
 from . import __version__
-from .paths import CONFIG_FILE, SOURCES_DIR
+from .paths import CONFIG_FILE, GUI_NOTES_FILE, SOURCES_DIR
 from .status import get_all_source_statuses
-from .utils import set_source_enabled
+from .utils import save_global_settings, set_source_enabled
 from .yaml_utils import load_yaml
 
 
@@ -24,6 +24,8 @@ class DatCuratorGUI:
         self.selected_source_name = None
         self.selected_source_label = None
         self.left_buttons = {}
+        self.datroot_value = ""
+        self.tosort_value = ""
 
         self.root.title(WINDOW_TITLE)
         self.root.geometry("1100x600")
@@ -185,6 +187,97 @@ class DatCuratorGUI:
             else:
                 button.configure(fg_color="transparent")
 
+    def set_entry_value(self, entry_widget, value):
+        """Set the value of an entry widget regardless of readonly state."""
+        entry_widget.configure(state="normal")
+        entry_widget.delete(0, "end")
+        entry_widget.insert(0, value)
+        entry_widget.configure(state="readonly")
+
+    def adjust_keep_versions(self, amount):
+        """Adjust retained DAT version count using +/- buttons."""
+        current_value = int(self.keep_versions_value_var.get())
+        new_value = max(1, current_value + amount)
+
+        self.keep_versions_value_var.set(str(new_value))
+        self.last_keep_versions_value = str(new_value)
+
+    def toggle_keep_all_versions(self):
+        """Enable or disable keep-version controls."""
+        keep_all = self.keep_all_versions_var.get()
+
+        if keep_all:
+            self.last_keep_versions_value = self.keep_versions_value_var.get()
+            state = "disabled"
+        else:
+            self.keep_versions_value_var.set(self.last_keep_versions_value)
+            state = "normal"
+
+        self.keep_versions_minus_button.configure(state=state)
+        self.keep_versions_plus_button.configure(state=state)
+
+    def save_settings_placeholder(self):
+        """Validate and save global settings."""
+        datroot_parent = self.datroot_value.strip()
+        tosort = self.tosort_value.strip()
+
+        keep_versions = (
+            -1
+            if self.keep_all_versions_var.get()
+            else int(self.keep_versions_value_var.get())
+        )
+
+        allow_cleanup = self.allow_cleanup_var.get()
+
+        validation_error = self.validate_global_settings(
+            datroot_parent,
+            tosort,
+            keep_versions,
+            allow_cleanup,
+        )
+
+        if validation_error:
+            self.logger.log(f"Settings save blocked: {validation_error}")
+            self.set_status(validation_error)
+            return
+
+        save_global_settings(
+            CONFIG_FILE,
+            datroot_parent=datroot_parent,
+            tosort=tosort,
+            keep_versions=keep_versions,
+            allow_datroot_cleanup=allow_cleanup,
+        )
+
+        self.logger.log(
+            "Settings saved "
+            f"(datroot_parent={datroot_parent}, "
+            f"tosort={tosort}, "
+            f"keep_versions={keep_versions}, "
+            f"allow_datroot_cleanup={allow_cleanup})"
+        )
+
+        self.set_status("Settings saved.")
+
+    def select_folder(self, entry_widget, target):
+        """Open a folder picker and update an entry widget."""
+        selected_folder = filedialog.askdirectory()
+
+        if selected_folder:
+            if target == "datroot":
+                self.datroot_value = selected_folder
+            elif target == "tosort":
+                self.tosort_value = selected_folder
+
+            self.set_entry_value(entry_widget, selected_folder)
+
+    def load_gui_notes(self):
+        """Load GUI-facing notes from the packaged template folder."""
+        if not GUI_NOTES_FILE.exists():
+            return {}
+
+        return load_yaml(GUI_NOTES_FILE)
+
     def show_settings(self):
         """Show global configuration settings."""
         self.selected_source_name = None
@@ -207,83 +300,258 @@ class DatCuratorGUI:
         content.grid_columnconfigure(1, weight=1)
 
         config = load_yaml(CONFIG_FILE)
+        gui_notes = self.load_gui_notes()
 
-        settings_rows = [
-            (
-                "DATRoot parent folder",
-                self.get_first_config_value(
-                    config,
-                    [
-                        ("datroot_parent",),
-                        ("folders", "datroot_parent"),
-                        ("paths", "datroot_parent"),
-                        ("settings", "datroot_parent"),
-                    ],
-                ),
-            ),
-            (
-                "ToSort folder",
-                self.get_first_config_value(
-                    config,
-                    [
-                        ("tosort",),
-                        ("folders", "tosort"),
-                        ("paths", "tosort"),
-                        ("settings", "tosort"),
-                    ],
-                ),
-            ),
-            (
-                "Keep versions",
-                self.get_first_config_value(
-                    config,
-                    [
-                        ("keep_versions",),
-                        ("settings", "keep_versions"),
-                    ],
-                ),
-            ),
-            (
-                "Allow DATRoot cleanup",
-                self.get_first_config_value(
-                    config,
-                    [
-                        ("allow_datroot_cleanup",),
-                        ("settings", "allow_datroot_cleanup"),
-                    ],
-                ),
-            ),
-        ]
-
-        intro = ctk.CTkLabel(
-            content,
-            text="Global configuration values from config.yaml.",
-            anchor="w",
-            justify="left",
+        datroot_parent = self.get_first_config_value(
+            config,
+            [("romvault", "datroot_parent")],
         )
-        intro.grid(row=0, column=0, columnspan=2, sticky="ew", padx=12, pady=(12, 14))
 
-        for row_number, (label_text, value) in enumerate(settings_rows, start=1):
-            self.create_key_value_row(
-                content,
-                row_number,
-                label_text,
-                self.format_config_value(value),
-            )
-
-        note = ctk.CTkLabel(
-            content,
-            text="Editing these settings will be added later.",
-            anchor="w",
-            justify="left",
+        tosort = self.get_first_config_value(
+            config,
+            [("romvault", "tosort")],
         )
-        note.grid(
-            row=len(settings_rows) + 1,
+
+        self.datroot_value = str(datroot_parent or "")
+        self.tosort_value = str(tosort or "")
+
+        keep_versions = self.get_first_config_value(
+            config,
+            [("archive", "keep_versions")],
+        )
+
+        allow_cleanup = self.get_first_config_value(
+            config,
+            [("safety", "allow_datroot_cleanup")],
+        )
+
+        romvault_guidance = self.get_first_config_value(
+            gui_notes,
+            [
+                ("settings", "romvault", "gui_notes"),
+                ("settings", "romvault", "guidance_notes"),
+            ],
+        ) or self.get_first_config_value(
+            config,
+            [
+                ("romvault", "guidance_notes"),
+                ("romvault", "notes"),
+                ("romvault", "metadata", "guidance_notes"),
+            ],
+        )
+
+        archive_guidance = self.get_first_config_value(
+            gui_notes,
+            [
+                ("settings", "archive", "gui_notes"),
+                ("settings", "archive", "guidance_notes"),
+            ],
+        ) or self.get_first_config_value(
+            config,
+            [
+                ("archive", "guidance_notes"),
+                ("archive", "notes"),
+                ("archive", "metadata", "guidance_notes"),
+            ],
+        )
+
+        safety_guidance = self.get_first_config_value(
+            gui_notes,
+            [
+                ("settings", "safety", "gui_notes"),
+                ("settings", "safety", "guidance_notes"),
+            ],
+        ) or self.get_first_config_value(
+            config,
+            [
+                ("safety", "guidance_notes"),
+                ("safety", "notes"),
+                ("safety", "metadata", "guidance_notes"),
+            ],
+        )
+
+        row_number = 0
+
+        self.create_section(
+            content,
+            row_number,
+            "RomVault folders",
+            self.format_metadata_value(
+                romvault_guidance
+                or "Choose the RomVault folders that dat-curator should use."
+            ),
+        )
+        row_number += 2
+
+        datroot_label = ctk.CTkLabel(
+            content,
+            text="DatRoot parent folder:",
+            font=ctk.CTkFont(weight="bold"),
+            anchor="w",
+        )
+        datroot_label.grid(row=row_number, column=0, sticky="w", padx=12, pady=8)
+
+        self.datroot_entry = ctk.CTkEntry(content)
+        self.datroot_entry.grid(row=row_number, column=1, sticky="ew", padx=12, pady=8)
+        self.set_entry_value(self.datroot_entry, str(datroot_parent or ""))
+        self.datroot_entry.configure(state="readonly")
+
+        datroot_browse = ctk.CTkButton(
+            content,
+            text="Browse",
+            width=100,
+            command=lambda: self.select_folder(self.datroot_entry, "datroot"),
+        )
+        datroot_browse.grid(row=row_number, column=2, padx=(0, 12), pady=8)
+
+        row_number += 1
+
+        tosort_label = ctk.CTkLabel(
+            content,
+            text="ToSort folder:",
+            font=ctk.CTkFont(weight="bold"),
+            anchor="w",
+        )
+        tosort_label.grid(row=row_number, column=0, sticky="w", padx=12, pady=8)
+
+        self.tosort_entry = ctk.CTkEntry(content)
+        self.tosort_entry.grid(row=row_number, column=1, sticky="ew", padx=12, pady=8)
+        self.set_entry_value(self.tosort_entry, str(tosort or ""))
+        self.tosort_entry.configure(state="readonly")
+
+        tosort_browse = ctk.CTkButton(
+            content,
+            text="Browse",
+            width=100,
+            command=lambda: self.select_folder(self.tosort_entry, "tosort"),
+        )
+        tosort_browse.grid(row=row_number, column=2, padx=(0, 12), pady=8)
+
+        row_number += 1
+
+        self.create_section(
+            content,
+            row_number,
+            "DAT version retention",
+            self.format_metadata_value(
+                archive_guidance
+                or "Choose how many archived DAT versions should be retained."
+            ),
+        )
+        row_number += 2
+
+        keep_all_initial = keep_versions == -1
+
+        if isinstance(keep_versions, int) and keep_versions > 0:
+            self.last_keep_versions_value = str(keep_versions)
+        else:
+            self.last_keep_versions_value = "1"
+
+        self.keep_all_versions_var = ctk.BooleanVar(value=keep_all_initial)
+        self.keep_versions_value_var = ctk.StringVar(
+            value=self.last_keep_versions_value
+        )
+
+        keep_versions_row = ctk.CTkFrame(content, fg_color="transparent")
+        keep_versions_row.grid(
+            row=row_number,
             column=0,
-            columnspan=2,
-            sticky="ew",
+            columnspan=3,
+            sticky="w",
             padx=12,
-            pady=(16, 12),
+            pady=(8, 8),
+        )
+
+        keep_all_checkbox = ctk.CTkCheckBox(
+            keep_versions_row,
+            text="Keep all DAT versions",
+            variable=self.keep_all_versions_var,
+            command=self.toggle_keep_all_versions,
+        )
+        keep_all_checkbox.grid(row=0, column=0, sticky="w", padx=(0, 24))
+
+        keep_versions_label = ctk.CTkLabel(
+            keep_versions_row,
+            text="Versions to keep:",
+            font=ctk.CTkFont(weight="bold"),
+            anchor="w",
+        )
+        keep_versions_label.grid(row=0, column=1, sticky="w", padx=(0, 8))
+
+        keep_versions_frame = ctk.CTkFrame(
+            keep_versions_row,
+            fg_color="transparent",
+        )
+        keep_versions_frame.grid(row=0, column=2, sticky="w")
+
+        self.keep_versions_minus_button = ctk.CTkButton(
+            keep_versions_frame,
+            text="-",
+            width=36,
+            command=lambda: self.adjust_keep_versions(-1),
+        )
+        self.keep_versions_minus_button.grid(row=0, column=0, padx=(0, 6))
+
+        self.keep_versions_value_label = ctk.CTkLabel(
+            keep_versions_frame,
+            textvariable=self.keep_versions_value_var,
+            width=50,
+            anchor="center",
+        )
+        self.keep_versions_value_label.grid(row=0, column=1, padx=(0, 6))
+
+        self.keep_versions_plus_button = ctk.CTkButton(
+            keep_versions_frame,
+            text="+",
+            width=36,
+            command=lambda: self.adjust_keep_versions(1),
+        )
+        self.keep_versions_plus_button.grid(row=0, column=2)
+
+        self.toggle_keep_all_versions()
+
+        row_number += 1
+
+        self.create_section(
+            content,
+            row_number,
+            "Safety",
+            self.format_metadata_value(
+                safety_guidance
+                or "Controls whether dat-curator may clean managed DATRoot folders."
+            ),
+        )
+        row_number += 2
+
+        self.allow_cleanup_var = ctk.BooleanVar(value=bool(allow_cleanup))
+
+        cleanup_checkbox = ctk.CTkCheckBox(
+            content,
+            text="Allow DatRoot cleanup",
+            variable=self.allow_cleanup_var,
+        )
+        cleanup_checkbox.grid(
+            row=row_number,
+            column=0,
+            columnspan=3,
+            sticky="w",
+            padx=12,
+            pady=(8, 8),
+        )
+
+        row_number += 1
+
+        save_button = ctk.CTkButton(
+            content,
+            text="Save settings",
+            command=self.save_settings_placeholder,
+        )
+        save_button.grid(
+            row=row_number,
+            column=0,
+            sticky="w",
+            padx=12,
+            pady=(24, 12),
         )
 
         self.set_status("Selected Settings.")
@@ -367,7 +635,21 @@ class DatCuratorGUI:
         value.grid(row=row_number, column=1, sticky="ew", padx=12, pady=6)
 
     def load_config_source_guidance(self, source_name):
-        """Load source overview guidance from config.yaml."""
+        """Load source overview guidance for the GUI."""
+        gui_notes = self.load_gui_notes()
+
+        gui_guidance = self.get_first_config_value(
+            gui_notes,
+            [
+                ("sources", source_name, "overview"),
+                ("sources", source_name, "gui_notes"),
+                ("sources", source_name, "guidance_notes"),
+            ],
+        )
+
+        if gui_guidance:
+            return gui_guidance
+
         config = load_yaml(CONFIG_FILE)
 
         candidate_paths = [
@@ -800,11 +1082,26 @@ class DatCuratorGUI:
             anchor="nw",
         )
 
-        def update_scroll_region(_event):
+        def update_scroll_region(_event=None):
             canvas.configure(scrollregion=canvas.bbox("all"))
+
+            bbox = canvas.bbox("all")
+            if not bbox:
+                scrollbar.grid_remove()
+                return
+
+            content_height = bbox[3] - bbox[1]
+            canvas_height = canvas.winfo_height()
+
+            if content_height <= canvas_height:
+                scrollbar.grid_remove()
+                canvas.yview_moveto(0)
+            else:
+                scrollbar.grid()
 
         def update_content_width(event):
             canvas.itemconfigure(content_window, width=event.width)
+            update_scroll_region()
 
         def on_mousewheel(event):
             canvas.yview_scroll(int(-1 * (event.delta / 120)), "units")
@@ -815,6 +1112,49 @@ class DatCuratorGUI:
         canvas.bind("<Leave>", lambda _event: canvas.unbind_all("<MouseWheel>"))
 
         return outer_frame, content_frame
+
+    def validate_global_settings(
+        self,
+        datroot_parent,
+        tosort,
+        keep_versions,
+        allow_cleanup,
+    ):
+        """Validate global settings before saving."""
+        if not datroot_parent:
+            return "DatRoot parent folder must be selected."
+
+        if not tosort:
+            return "ToSort folder must be selected."
+
+        if datroot_parent == tosort:
+            return "DatRoot parent and ToSort folders must be different."
+
+        if "Path/To" in datroot_parent or "Path\\To" in datroot_parent:
+            return "DatRoot parent folder still contains a placeholder path."
+
+        if "Path/To" in tosort or "Path\\To" in tosort:
+            return "ToSort folder still contains a placeholder path."
+
+        if keep_versions != -1 and keep_versions < 1:
+            return "DAT versions to keep must be 1 or higher, or Keep all must be selected."
+
+        if allow_cleanup and self.looks_like_drive_root(datroot_parent):
+            return "DatRoot parent folder cannot be a drive root when cleanup is enabled."
+
+        if allow_cleanup and self.looks_like_drive_root(tosort):
+            return "ToSort folder cannot be a drive root when cleanup is enabled."
+
+        return None
+
+    def looks_like_drive_root(self, path):
+        """Return True if a path looks like a Windows drive root."""
+        cleaned = path.strip().replace("/", "\\")
+
+        if len(cleaned) == 3 and cleaned[1:] == ":\\":
+            return True
+
+        return False
 
 
 def run_gui(logger):

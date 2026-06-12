@@ -110,6 +110,34 @@ def set_source_enabled(config_path, source_name, enabled):
     save_yaml(config_path, config)
 
 
+def save_global_settings(
+    config_path,
+    datroot_parent,
+    tosort,
+    keep_versions,
+    allow_datroot_cleanup,
+):
+    """Save global GUI settings into config.yaml."""
+    user_config = load_yaml(config_path)
+    template_config = load_yaml(CONFIG_EXAMPLE_FILE)
+
+    config = merge_user_values_into_template(
+        user_config=user_config,
+        template_config=template_config,
+    )
+
+    set_nested_value(config, ("romvault", "datroot_parent"), datroot_parent)
+    set_nested_value(config, ("romvault", "tosort"), tosort)
+    set_nested_value(config, ("archive", "keep_versions"), keep_versions)
+    set_nested_value(
+        config,
+        ("safety", "allow_datroot_cleanup"),
+        bool(allow_datroot_cleanup),
+    )
+
+    save_yaml(config_path, config)
+
+
 def safe_folder_name(name):
     return re.sub(r'[<>:"/\\|?*]', "_", name).strip()
 
