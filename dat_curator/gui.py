@@ -9,6 +9,7 @@ from .paths import CONFIG_FILE, GUI_NOTES_FILE, SOURCES_DIR
 from .status import get_all_source_statuses
 from .utils import save_global_settings, set_source_enabled
 from .yaml_utils import load_yaml
+from .source_selection_utils import load_source_selection_tree
 
 
 WINDOW_TITLE = f"dat-curator v{__version__}"
@@ -612,6 +613,15 @@ class DatCuratorGUI:
                 "No additional guidance is currently available for this source.",
             )
 
+        selection_tree = load_source_selection_tree(status.name)
+
+        if selection_tree["tree"]:
+            self.create_selection_tree_widget(
+                content,
+                row_number,
+                selection_tree["tree"],
+            )
+
         self.set_status(f"Selected {status.label} - {status.status}.")
         content.update_idletasks()
 
@@ -751,12 +761,14 @@ class DatCuratorGUI:
             pady=(18, 4),
         )
 
+        colours = self.get_theme_colours()
+        
         body_text = tk.Text(
             parent,
             wrap="word",
             height=1,
-            background="#2b2b2b",
-            foreground="white",
+            background=colours["text_bg"],
+            foreground=colours["text_fg"],
             borderwidth=0,
             highlightthickness=0,
             font=("Segoe UI", 11),
@@ -1057,11 +1069,13 @@ class DatCuratorGUI:
         outer_frame.grid_columnconfigure(0, weight=1)
         outer_frame.grid_rowconfigure(0, weight=1)
 
+        colours = self.get_theme_colours()
+        
         canvas = tk.Canvas(
             outer_frame,
             highlightthickness=0,
             borderwidth=0,
-            background="#2b2b2b",
+            background=colours["canvas_bg"],
         )
         canvas.grid(row=0, column=0, sticky="nsew")
 
@@ -1155,6 +1169,164 @@ class DatCuratorGUI:
             return True
 
         return False
+
+    def create_selection_tree_preview(self, parent, start_row, tree):
+        """Create a read-only preview of the normalised source selection tree."""
+        preview_text = self.format_selection_tree_preview(tree)
+
+        self.create_section(
+            parent,
+            start_row,
+            "Selection preview",
+            preview_text,
+        )
+
+    def format_selection_tree_preview(self, tree):
+        """Format a selection tree as readable text."""
+        lines = []
+
+        for node in tree:
+            self.format_selection_tree_node(node, lines, indent_level=0)
+
+        return "\n".join(lines)
+
+    def format_selection_tree_node(self, node, lines, indent_level):
+        """Append one selection tree node to formatted output."""
+        indent = "    " * indent_level
+
+        if node["type"] == "category":
+            state_label = self.format_category_state(node.get("state", "unchecked"))
+            lines.append(f"{indent}{state_label} {node['label']}")
+
+            for child in node.get("children", []):
+                self.format_selection_tree_node(
+                    child,
+                    lines,
+                    indent_level + 1,
+                )
+
+            return
+
+        selected_label = "[x]" if node.get("selected") else "[ ]"
+        lines.append(f"{indent}{selected_label} {node['label']}")
+
+    def format_category_state(self, state):
+        """Format category selection state."""
+        if state == "checked":
+            return "[x]"
+
+        if state == "partial":
+            return "[-]"
+
+        return "[ ]"
+
+    def create_selection_tree_widget(self, parent, start_row, tree):
+        """Create a read-only visual tree of source selections."""
+        title_label = ctk.CTkLabel(
+            parent,
+            text="Selection tree",
+            font=ctk.CTkFont(weight="bold"),
+            anchor="w",
+        )
+        title_label.grid(
+            row=start_row,
+            column=0,
+            columnspan=2,
+            sticky="ew",
+            padx=12,
+            pady=(18, 4),
+        )
+
+
+        tree_frame = ctk.CTkFrame(
+            parent,
+            fg_color="transparent",
+        )
+        tree_frame.grid(
+            row=start_row + 1,
+            column=0,
+            columnspan=2,
+            sticky="ew",
+            padx=12,
+            pady=(0, 8),
+        )
+        tree_frame.grid_columnconfigure(0, weight=1)
+
+        row_number = 0
+
+        for node in tree:
+            row_number = self.create_selection_tree_node(
+                tree_frame,
+                node,
+                row_number,
+                indent_level=0,
+            )
+
+        return start_row + 2
+
+    def create_selection_tree_node(self, parent, node, row_number, indent_level):
+        """Create one read-only row in the selection tree."""
+        row_frame = ctk.CTkFrame(parent, fg_color="transparent")
+        row_frame.grid(
+            row=row_number,
+            column=0,
+            sticky="ew",
+            padx=(indent_level * 24, 8),
+            pady=1,
+        )
+        row_frame.grid_columnconfigure(0, weight=1)
+
+        if node["type"] == "category":
+            state = node.get("state", "unchecked")
+            selected = state in {"checked", "partial"}
+            label_text = node["label"]
+
+            checkbox = ctk.CTkCheckBox(
+                row_frame,
+                text=label_text,
+                variable=ctk.BooleanVar(value=selected),
+                state="disabled",
+                font=ctk.CTkFont(weight="bold"),
+            )
+        else:
+            selected = bool(node.get("selected"))
+
+            checkbox = ctk.CTkCheckBox(
+                row_frame,
+                text=node["label"],
+                variable=ctk.BooleanVar(value=selected),
+                state="disabled",
+            )
+
+        checkbox.grid(row=0, column=0, sticky="w", padx=4, pady=2)
+
+        row_number += 1
+
+        if node["type"] == "category":
+            for child in node.get("children", []):
+                row_number = self.create_selection_tree_node(
+                    parent,
+                    child,
+                    row_number,
+                    indent_level + 1,
+                )
+
+        return row_number
+
+    def get_theme_colours(self):
+        """Return appearance-aware colours for raw Tk widgets."""
+        if ctk.get_appearance_mode() == "Dark":
+            return {
+                "canvas_bg": "#2b2b2b",
+                "text_bg": "#2b2b2b",
+                "text_fg": "#ffffff",
+            }
+
+        return {
+            "canvas_bg": "#f2f2f2",
+            "text_bg": "#f2f2f2",
+            "text_fg": "#000000",
+        }
 
 
 def run_gui(logger):
