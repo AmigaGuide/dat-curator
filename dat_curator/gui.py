@@ -2,7 +2,7 @@
 
 import customtkinter as ctk
 import tkinter as tk
-from tkinter import filedialog
+from tkinter import filedialog, messagebox
 
 from . import __version__
 from .paths import CONFIG_FILE, GUI_NOTES_FILE, SOURCES_DIR
@@ -31,6 +31,7 @@ class DatCuratorGUI:
         self.root.title(WINDOW_TITLE)
         self.root.geometry("1100x600")
         self.root.minsize(900, 500)
+        self.root.protocol("WM_DELETE_WINDOW", self.on_window_close)
 
         ctk.set_appearance_mode("System")
         ctk.set_default_color_theme("blue")
@@ -39,6 +40,9 @@ class DatCuratorGUI:
         self.set_status("Loading source statuses...")
         self.refresh_statuses()
 
+        self.source_selection_dirty = False
+        self.dirty_source_name = None
+
     def create_widgets(self):
         """Create GUI widgets."""
         self.root.grid_columnconfigure(0, weight=1)
@@ -46,7 +50,7 @@ class DatCuratorGUI:
 
         button_frame = ctk.CTkFrame(self.root)
         button_frame.grid(row=0, column=0, sticky="ew", padx=10, pady=10)
-        button_frame.grid_columnconfigure(3, weight=1)
+        button_frame.grid_columnconfigure(4, weight=1)
 
         refresh_button = ctk.CTkButton(
             button_frame,
@@ -71,6 +75,14 @@ class DatCuratorGUI:
             command=lambda: self.set_selected_source_enabled(False),
         )
         self.disable_button.grid(row=0, column=2, padx=(0, 10), pady=5)
+
+        self.discard_button = ctk.CTkButton(
+            button_frame,
+            text="Discard changes",
+            width=150,
+            command=self.discard_source_selection_changes,
+        )
+        self.discard_button.grid(row=0, column=3, padx=(0, 10), pady=5)
 
         main_frame = ctk.CTkFrame(self.root)
         main_frame.grid(row=1, column=0, sticky="nsew", padx=10, pady=(0, 10))
@@ -136,6 +148,8 @@ class DatCuratorGUI:
 
         self.populate_left_panel()
         self.show_settings()
+
+        self.discard_button.configure(state="disabled")
 
         self.set_status(f"Loaded {len(self.source_statuses)} source statuses.")
 
@@ -284,7 +298,7 @@ class DatCuratorGUI:
         self.selected_source_name = None
         self.selected_source_label = None
         self.select_left_button("settings")
-        self.set_source_buttons_enabled(False)
+        self.update_source_action_buttons()
 
         self.clear_right_panel()
 
@@ -559,10 +573,20 @@ class DatCuratorGUI:
 
     def show_source(self, status):
         """Show selected source details."""
+        if (
+            self.source_selection_dirty
+            and self.dirty_source_name != status.name
+        ):
+            self.set_status(
+                f"Save or discard changes to "
+                f"{self.dirty_source_name} before switching source."
+            )
+            return
+
         self.selected_source_name = status.name
         self.selected_source_label = status.label
         self.select_left_button(status.name)
-        self.set_source_buttons_enabled(True)
+        self.update_source_action_buttons(status)
 
         self.clear_right_panel()
 
@@ -762,7 +786,7 @@ class DatCuratorGUI:
         )
 
         colours = self.get_theme_colours()
-        
+
         body_text = tk.Text(
             parent,
             wrap="word",
@@ -1070,7 +1094,7 @@ class DatCuratorGUI:
         outer_frame.grid_rowconfigure(0, weight=1)
 
         colours = self.get_theme_colours()
-        
+
         canvas = tk.Canvas(
             outer_frame,
             highlightthickness=0,
@@ -1264,8 +1288,9 @@ class DatCuratorGUI:
 
         return start_row + 2
 
-    def create_selection_tree_node(self, parent, node, row_number, indent_level):
-        """Create one read-only row in the selection tree."""
+    def create_selection_tree_node(self, parent, node, row_number, indent_level, parent_node=None):
+        """Create one row in the selection tree."""
+        node["_parent"] = parent_node
         row_frame = ctk.CTkFrame(parent, fg_color="transparent")
         row_frame.grid(
             row=row_number,
@@ -1277,26 +1302,53 @@ class DatCuratorGUI:
         row_frame.grid_columnconfigure(0, weight=1)
 
         if node["type"] == "category":
+            node["_display_label"] = node["label"]
             state = node.get("state", "unchecked")
             selected = state in {"checked", "partial"}
+            checkbox_var = ctk.BooleanVar(value=selected)
+
             label_text = node["label"]
+
+            if state == "partial":
+                label_text = f"[partial] {label_text}"
 
             checkbox = ctk.CTkCheckBox(
                 row_frame,
-                text=label_text,
-                variable=ctk.BooleanVar(value=selected),
-                state="disabled",
-                font=ctk.CTkFont(weight="bold"),
+                text=self.format_category_checkbox_text(node),
+                variable=checkbox_var,
+                state="normal",
+                font=ctk.CTkFont(size=15),
+                command=lambda: self.on_category_checkbox_changed(
+                    node,
+                    checkbox_var,
+                ),
             )
+
         else:
             selected = bool(node.get("selected"))
+
+            text_color = (
+                ("gray10", "gray95")
+                if selected
+                else ("gray50", "gray55")
+            )
+
+            checkbox_var = ctk.BooleanVar(value=selected)
 
             checkbox = ctk.CTkCheckBox(
                 row_frame,
                 text=node["label"],
-                variable=ctk.BooleanVar(value=selected),
-                state="disabled",
+                variable=checkbox_var,
+                state="normal",
+                text_color=text_color,
+                command=lambda: self.on_item_checkbox_changed(
+                    node,
+                    checkbox_var,
+                ),
             )
+
+        node["_checkbox_var"] = checkbox_var
+        node["_checkbox"] = checkbox
 
         checkbox.grid(row=0, column=0, sticky="w", padx=4, pady=2)
 
@@ -1309,6 +1361,7 @@ class DatCuratorGUI:
                     child,
                     row_number,
                     indent_level + 1,
+                    parent_node=node,
                 )
 
         return row_number
@@ -1327,6 +1380,188 @@ class DatCuratorGUI:
             "text_bg": "#f2f2f2",
             "text_fg": "#000000",
         }
+
+    def mark_source_dirty(self, source_name):
+        """Mark the current source selection tree as having unsaved changes."""
+        self.source_selection_dirty = True
+        self.dirty_source_name = source_name
+
+        self.set_status(
+            f"{source_name} has unsaved selection changes."
+        )
+
+        self.discard_button.configure(state="normal")
+
+    def on_item_checkbox_changed(self, node, checkbox_var):
+        """Handle a platform/item checkbox being toggled."""
+        node["selected"] = checkbox_var.get()
+        self.recalculate_parent_category_states(node)
+
+        if self.selected_source_name:
+            self.mark_source_dirty(self.selected_source_name)
+
+    def discard_source_selection_changes(self):
+        """Discard unsaved source selection changes and reload the source panel."""
+        if not self.source_selection_dirty or not self.dirty_source_name:
+            self.set_status("No source selection changes to discard.")
+            return
+
+        source_name = self.dirty_source_name
+        self.logger.log(f"Discarding source selection changes for: {source_name}")
+
+        self.source_selection_dirty = False
+        self.dirty_source_name = None
+
+        self.discard_button.configure(state="disabled")
+
+        for status in self.source_statuses:
+            if status.name == source_name:
+                self.show_source(status)
+                self.set_status(f"Discarded selection changes for {status.label}.")
+                return
+
+        self.set_status("Discarded source selection changes.")
+
+    def update_source_action_buttons(self, status=None):
+        """Update source action buttons based on current selection."""
+        if status is None:
+            self.enable_button.configure(state="disabled")
+            self.disable_button.configure(state="disabled")
+            return
+
+        if status.enabled:
+            self.enable_button.configure(state="disabled")
+            self.disable_button.configure(state="normal")
+        else:
+            self.enable_button.configure(state="normal")
+            self.disable_button.configure(state="disabled")
+
+    def on_category_checkbox_changed(self, node, checkbox_var):
+        """Handle a category checkbox being toggled."""
+        current_state = node.get("state", "unchecked")
+
+        selected = False if current_state == "checked" else True
+
+        checkbox_var.set(selected)
+        node["state"] = "checked" if selected else "unchecked"
+        checkbox = node.get("_checkbox")
+
+        if checkbox is not None:
+            checkbox.configure(
+                text=self.format_category_checkbox_text(node)
+            )
+
+        self.set_selection_tree_children(node, selected)
+        self.recalculate_parent_category_states(node)
+
+        if self.selected_source_name:
+            self.mark_source_dirty(self.selected_source_name)
+
+    def set_selection_tree_children(self, node, selected):
+        """Set all descendant item checkboxes to the selected state."""
+        for child in node.get("children", []):
+            child_var = child.get("_checkbox_var")
+
+            if child_var is not None:
+                child_var.set(selected)
+
+            if child["type"] == "item":
+                child["selected"] = selected
+
+            elif child["type"] == "category":
+                child["state"] = "checked" if selected else "unchecked"
+                self.set_selection_tree_children(child, selected)
+
+    def recalculate_parent_category_states(self, node):
+        """Recalculate category states from the changed node upwards."""
+        parent_node = node.get("_parent")
+
+        while parent_node is not None:
+            new_state = self.calculate_gui_category_state(parent_node)
+            parent_node["state"] = new_state
+
+            checkbox_var = parent_node.get("_checkbox_var")
+            checkbox = parent_node.get("_checkbox")
+
+            if checkbox is not None:
+                checkbox.configure(
+                    text=self.format_category_checkbox_text(parent_node)
+                )
+
+            if checkbox_var is not None:
+                checkbox_var.set(new_state in {"checked", "partial"})
+
+            parent_node = parent_node.get("_parent")
+
+    def calculate_gui_category_state(self, node):
+        """Calculate checked, unchecked, or partial state for a GUI category node."""
+        leaf_states = self.collect_gui_leaf_states(node)
+
+        if not leaf_states:
+            return "unchecked"
+
+        if all(leaf_states):
+            return "checked"
+
+        if not any(leaf_states):
+            return "unchecked"
+
+        return "partial"
+
+    def collect_gui_leaf_states(self, node):
+        """Collect selected values from descendant item nodes."""
+        states = []
+
+        for child in node.get("children", []):
+            if child["type"] == "item":
+                states.append(bool(child.get("selected")))
+            elif child["type"] == "category":
+                states.extend(self.collect_gui_leaf_states(child))
+
+        return states
+
+    def format_category_checkbox_text(self, node):
+        """Return display text for a category checkbox."""
+        label = node.get("_display_label", node["label"])
+        state = node.get("state", "unchecked")
+
+        if state == "partial":
+            return f"[partial] {label}"
+
+        return label
+
+    def on_window_close(self):
+        """Handle GUI window close event."""
+        if self.source_selection_dirty:
+            source_name = self.dirty_source_name or "current source"
+
+            self.logger.log(
+                f"Unsaved selection changes detected for: {source_name}"
+            )
+
+            close_anyway = messagebox.askyesno(
+                "Unsaved changes",
+                (
+                    f"You have unsaved selection changes for "
+                    f"{source_name}.\n\n"
+                    "Close dat-curator anyway?"
+                ),
+            )
+
+            if not close_anyway:
+                self.logger.log(
+                    "User chose to remain in GUI and keep editing."
+                )
+                self.set_status(
+                    f"Still editing unsaved changes for {source_name}."
+                )
+                return
+
+            self.logger.log(
+                "User chose to close GUI and discard unsaved selection changes."
+            )
+
+        self.root.destroy()
 
 
 def run_gui(logger):
