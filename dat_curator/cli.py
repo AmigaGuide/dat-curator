@@ -1,5 +1,7 @@
 import argparse
 
+from . import __version__
+
 
 def build_parser():
     parser = argparse.ArgumentParser(
@@ -65,6 +67,12 @@ def build_parser():
     subparsers.add_parser(
         "gui",
         help="Launch the experimental Tkinter GUI.",
+    )
+
+    parser.add_argument(
+        "--version",
+        action="version",
+        version=f"%(prog)s v{__version__}",
     )
 
     return parser
