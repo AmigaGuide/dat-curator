@@ -7,7 +7,7 @@ from urllib.parse import quote, unquote, urlparse
 
 from . import __version__
 from .utils import safe_folder_name, unquote_yaml_value
-from .yaml_utils import METADATA_KEYS, load_yaml, remove_metadata_keys
+from .yaml_utils import load_yaml, remove_metadata_keys
 
 
 class NonMameDeploymentError(Exception):

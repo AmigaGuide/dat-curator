@@ -100,11 +100,6 @@ def write_grouped_yaml_mapping(lines, heading, grouped):
             )
 
 
-def yaml_quote(value):
-    escaped = value.replace("\\", "\\\\").replace('"', '\\"')
-    return f'"{escaped}"'
-
-
 def load_keep_versions(config_path):
     with config_path.open("r", encoding="utf-8") as file:
         for raw_line in file:
