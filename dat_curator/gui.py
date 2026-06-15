@@ -9,7 +9,10 @@ from .paths import CONFIG_FILE, GUI_NOTES_FILE, SOURCES_DIR
 from .status import get_all_source_statuses
 from .utils import save_global_settings, set_source_enabled
 from .yaml_utils import load_yaml
-from .source_selection_utils import load_source_selection_tree
+from .source_selection_utils import (
+    load_source_selection_tree,
+    save_source_selection_tree,
+)
 
 
 WINDOW_TITLE = f"dat-curator v{__version__}"
@@ -27,6 +30,7 @@ class DatCuratorGUI:
         self.left_buttons = {}
         self.datroot_value = ""
         self.tosort_value = ""
+        self.current_selection_tree = []
 
         self.root.title(WINDOW_TITLE)
         self.root.geometry("1100x600")
@@ -50,7 +54,7 @@ class DatCuratorGUI:
 
         button_frame = ctk.CTkFrame(self.root)
         button_frame.grid(row=0, column=0, sticky="ew", padx=10, pady=10)
-        button_frame.grid_columnconfigure(4, weight=1)
+        button_frame.grid_columnconfigure(5, weight=1)
 
         refresh_button = ctk.CTkButton(
             button_frame,
@@ -62,27 +66,41 @@ class DatCuratorGUI:
 
         self.enable_button = ctk.CTkButton(
             button_frame,
-            text="Enable selected",
+            text="Enable source",
             width=150,
-            command=lambda: self.set_selected_source_enabled(True),
+            command=lambda: self.set_current_source_enabled(True),
         )
         self.enable_button.grid(row=0, column=1, padx=(0, 10), pady=5)
 
         self.disable_button = ctk.CTkButton(
             button_frame,
-            text="Disable selected",
+            text="Disable source",
             width=160,
-            command=lambda: self.set_selected_source_enabled(False),
+            command=lambda: self.set_current_source_enabled(False),
         )
         self.disable_button.grid(row=0, column=2, padx=(0, 10), pady=5)
 
-        self.discard_button = ctk.CTkButton(
+        self.discard_source_changes_button = ctk.CTkButton(
             button_frame,
-            text="Discard changes",
+            text="Discard source changes",
             width=150,
             command=self.discard_source_selection_changes,
         )
-        self.discard_button.grid(row=0, column=3, padx=(0, 10), pady=5)
+
+        self.discard_source_changes_button.grid(
+            row=0,
+            column=3,
+            padx=(0, 10),
+            pady=5,
+        )
+
+        self.save_source_changes_button = ctk.CTkButton(
+            button_frame,
+            text="Save source changes",
+            width=170,
+            command=self.save_source_selection_changes,
+        )
+        self.save_source_changes_button.grid(row=0, column=4, padx=(0, 10), pady=5)
 
         main_frame = ctk.CTkFrame(self.root)
         main_frame.grid(row=1, column=0, sticky="nsew", padx=10, pady=(0, 10))
@@ -143,13 +161,15 @@ class DatCuratorGUI:
         self.set_status("Refreshing source statuses...")
 
         self.source_statuses = get_all_source_statuses()
+        self.current_selection_tree = []
         self.selected_source_name = None
         self.selected_source_label = None
 
         self.populate_left_panel()
         self.show_settings()
 
-        self.discard_button.configure(state="disabled")
+        self.save_source_changes_button.configure(state="disabled")
+        self.discard_source_changes_button.configure(state="disabled")
 
         self.set_status(f"Loaded {len(self.source_statuses)} source statuses.")
 
@@ -299,6 +319,8 @@ class DatCuratorGUI:
         self.selected_source_label = None
         self.select_left_button("settings")
         self.update_source_action_buttons()
+        self.discard_source_changes_button.configure(state="disabled")
+        self.save_source_changes_button.configure(state="disabled")
 
         self.clear_right_panel()
 
@@ -577,11 +599,8 @@ class DatCuratorGUI:
             self.source_selection_dirty
             and self.dirty_source_name != status.name
         ):
-            self.set_status(
-                f"Save or discard changes to "
-                f"{self.dirty_source_name} before switching source."
-            )
-            return
+            if not self.confirm_switch_away_from_dirty_source(status.label):
+                return
 
         self.selected_source_name = status.name
         self.selected_source_label = status.label
@@ -638,12 +657,13 @@ class DatCuratorGUI:
             )
 
         selection_tree = load_source_selection_tree(status.name)
+        self.current_selection_tree = selection_tree["tree"]
 
-        if selection_tree["tree"]:
+        if self.current_selection_tree:
             self.create_selection_tree_widget(
                 content,
                 row_number,
-                selection_tree["tree"],
+                self.current_selection_tree,
             )
 
         self.set_status(f"Selected {status.label} - {status.status}.")
@@ -812,6 +832,9 @@ class DatCuratorGUI:
         body_text.configure(state="disabled")
 
         def update_text_height(_event=None):
+            if not parent.winfo_exists() or not body_text.winfo_exists():
+                return
+
             available_width = max(300, parent.winfo_width() - 140)
             average_character_width = 8
             max_chars_per_line = max(40, available_width // average_character_width)
@@ -872,7 +895,7 @@ class DatCuratorGUI:
         self.enable_button.configure(state=state)
         self.disable_button.configure(state=state)
 
-    def set_selected_source_enabled(self, enabled):
+    def set_current_source_enabled(self, enabled):
         """Enable or disable the selected source."""
         if not self.selected_source_name:
             self.set_status("No source selected.")
@@ -1390,7 +1413,8 @@ class DatCuratorGUI:
             f"{source_name} has unsaved selection changes."
         )
 
-        self.discard_button.configure(state="normal")
+        self.save_source_changes_button.configure(state="normal")
+        self.discard_source_changes_button.configure(state="normal")
 
     def on_item_checkbox_changed(self, node, checkbox_var):
         """Handle a platform/item checkbox being toggled."""
@@ -1412,7 +1436,7 @@ class DatCuratorGUI:
         self.source_selection_dirty = False
         self.dirty_source_name = None
 
-        self.discard_button.configure(state="disabled")
+        self.discard_source_changes_button.configure(state="disabled")
 
         for status in self.source_statuses:
             if status.name == source_name:
@@ -1562,6 +1586,92 @@ class DatCuratorGUI:
             )
 
         self.root.destroy()
+
+    def confirm_switch_away_from_dirty_source(self, target_label):
+        """Confirm whether to save or discard source changes before switching."""
+        source_name = self.dirty_source_name or "current source"
+
+        self.logger.log(
+            f"Unsaved selection changes detected before switching from: {source_name}"
+        )
+
+        choice = messagebox.askyesnocancel(
+            "Unsaved changes",
+            (
+                f"You have unsaved selection changes for {source_name}.\n\n"
+                f"Yes: save changes and switch to {target_label}\n"
+                f"No: discard changes and switch to {target_label}\n"
+                "Cancel: keep editing"
+            ),
+        )
+
+        if choice is None:
+            self.logger.log(
+                f"User cancelled source switch and kept editing {source_name}."
+            )
+            self.set_status(f"Still editing unsaved changes for {source_name}.")
+            return False
+
+        if choice:
+            saved = self.save_source_selection_changes(
+                source_name=source_name,
+                reload_source=False,
+            )
+
+            if not saved:
+                return False
+
+            self.logger.log(
+                f"User saved unsaved changes for {source_name} and switched source."
+            )
+            return True
+
+        self.logger.log(
+            f"User discarded unsaved changes for {source_name} and switched source."
+        )
+        self.source_selection_dirty = False
+        self.dirty_source_name = None
+        self.save_source_changes_button.configure(state="disabled")
+        self.discard_source_changes_button.configure(state="disabled")
+        return True
+
+    def save_source_selection_changes(self, source_name=None, reload_source=True):
+        """Save source selection changes back to YAML."""
+        if not self.source_selection_dirty:
+            self.set_status("No source selection changes to save.")
+            return False
+
+        source_name = source_name or self.dirty_source_name or self.selected_source_name
+
+        success = save_source_selection_tree(
+            source_name,
+            self.current_selection_tree,
+        )
+
+        if not success:
+            self.logger.log(
+                f"Failed to save source selection changes for: {source_name}"
+            )
+            self.set_status(
+                f"Failed to save source selection changes for {source_name}."
+            )
+            return False
+
+        self.logger.log(f"Saved source selection changes for: {source_name}")
+
+        self.source_selection_dirty = False
+        self.dirty_source_name = None
+        self.save_source_changes_button.configure(state="disabled")
+        self.discard_source_changes_button.configure(state="disabled")
+
+        if reload_source:
+            for status in self.source_statuses:
+                if status.name == source_name:
+                    self.show_source(status)
+                    break
+
+        self.set_status(f"Saved source selection changes for {source_name}.")
+        return True
 
 
 def run_gui(logger):
