@@ -3,6 +3,7 @@
 import customtkinter as ctk
 import tkinter as tk
 from tkinter import filedialog, messagebox
+from datetime import datetime
 
 from . import __version__
 from .paths import CONFIG_FILE, GUI_NOTES_FILE, SOURCES_DIR
@@ -51,7 +52,7 @@ class DatCuratorGUI:
         """Create GUI widgets."""
         self.root.grid_columnconfigure(0, weight=1)
         self.root.grid_rowconfigure(1, weight=1)
-        self.root.grid_rowconfigure(2, weight=0, minsize=130)
+        self.root.grid_rowconfigure(2, weight=0)
         button_frame = ctk.CTkFrame(self.root)
         button_frame.grid(row=0, column=0, sticky="ew", padx=10, pady=10)
         button_frame.grid_columnconfigure(5, weight=1)
@@ -141,8 +142,7 @@ class DatCuratorGUI:
             pady=(0, 10),
         )
 
-        self.activity_log_frame.configure(height=130)
-        self.activity_log_frame.grid_propagate(False)
+        self.activity_log_frame.grid_propagate(True)
 
         self.activity_log_frame.grid_columnconfigure(0, weight=1)
         self.activity_log_frame.grid_rowconfigure(1, weight=0)
@@ -166,7 +166,7 @@ class DatCuratorGUI:
             column=0,
             sticky="nsew",
             padx=10,
-            pady=(0, 10),
+            pady=(0, 6),
         )
 
         log_container.grid_columnconfigure(0, weight=1)
@@ -694,13 +694,15 @@ class DatCuratorGUI:
         content_outer.grid(row=1, column=0, sticky="nsew", padx=16, pady=(0, 16))
         content.grid_columnconfigure(1, weight=1)
 
-        enabled = "Yes" if status.enabled else "No"
+        row_number = 0
 
-        self.create_key_value_row(content, 0, "Enabled", enabled)
-        self.create_key_value_row(content, 1, "Status", status.status)
-        self.create_key_value_row(content, 2, "Next action", status.next_action)
+        self.create_source_action_card(
+            content,
+            row_number,
+            status,
+        )
 
-        row_number = 3
+        row_number += 1
 
         config_guidance = self.load_config_source_guidance(status.name)
 
@@ -1755,6 +1757,144 @@ class DatCuratorGUI:
         self.activity_log_text.insert("end", f"{message}\n")
         self.activity_log_text.see("end")
         self.activity_log_text.configure(state="disabled")
+
+    def create_source_action_card(self, parent, row_number, status):
+        """Create a compact source summary and action card."""
+        card = ctk.CTkFrame(parent)
+        card.grid(
+            row=row_number,
+            column=0,
+            columnspan=2,
+            sticky="ew",
+            padx=12,
+            pady=(8, 12),
+        )
+        card.grid_columnconfigure(1, weight=1)
+
+        enabled_text = "Yes" if status.enabled else "No"
+
+        summary_rows = [
+            ("Enabled:", enabled_text),
+            ("Status:", status.status),
+            ("Next action:", status.next_action),
+        ]
+
+        for index, (label_text, value_text) in enumerate(summary_rows):
+            label = ctk.CTkLabel(
+                card,
+                text=label_text,
+                font=ctk.CTkFont(weight="bold"),
+                anchor="w",
+            )
+            label.grid(
+                row=index,
+                column=0,
+                sticky="w",
+                padx=(12, 8),
+                pady=(8 if index == 0 else 2, 2),
+            )
+
+            value = ctk.CTkLabel(
+                card,
+                text=value_text,
+                anchor="w",
+                justify="left",
+            )
+            value.grid(
+                row=index,
+                column=1,
+                sticky="w",
+                padx=(0, 12),
+                pady=(8 if index == 0 else 2, 2),
+            )
+
+        button_row = ctk.CTkFrame(card, fg_color="transparent")
+        button_row.grid(
+            row=3,
+            column=0,
+            columnspan=2,
+            sticky="w",
+            padx=12,
+            pady=(12, 10),
+        )
+
+        run_state = "normal" if status.enabled else "disabled"
+
+        run_button = ctk.CTkButton(
+            button_row,
+            text="Run source",
+            width=130,
+            state=run_state,
+            command=self.run_selected_source_placeholder,
+        )
+        run_button.grid(row=0, column=0, padx=(0, 10))
+
+        review_state = (
+            "normal"
+            if str(status.status).lower() == "review required"
+            else "disabled"
+        )
+
+        review_button = ctk.CTkButton(
+            button_row,
+            text="Review changes",
+            width=140,
+            state=review_state,
+            command=self.review_source_changes_placeholder,
+        )
+        review_button.grid(row=0, column=1, padx=(0, 10))
+
+    def run_selected_source_placeholder(self):
+        """Run the currently selected source from the GUI."""
+        if not self.selected_source_name:
+            self.set_status("No source selected.")
+            return
+
+        if self.source_selection_dirty:
+            self.set_status("Save or discard source changes before running.")
+            self.append_activity_log(
+                "Run source blocked because there are unsaved source changes."
+            )
+            return
+
+        source_name = self.selected_source_name
+        source_label = self.selected_source_label
+
+        self.set_status(f"Running {source_label}...")
+        self.append_activity_log(f"Running source: {source_label}.")
+        self.root.update_idletasks()
+
+        from .core import run_source_command
+        from .result import log_source_result
+
+        result = run_source_command(source_name, self.logger)
+        log_source_result(self.logger, result)
+
+        self.append_activity_log(
+            f"Source finished: {source_label} - {result.outcome}."
+        )
+
+        self.refresh_statuses()
+
+        for status in self.source_statuses:
+            if status.name == source_name:
+                self.show_source(status)
+                break
+
+        self.set_status(f"{source_label} finished: {result.outcome}.")
+
+    def review_source_changes_placeholder(self):
+        """Placeholder for reviewing source changes from the GUI."""
+        if not self.selected_source_name:
+            self.set_status("No source selected.")
+            return
+
+        self.append_activity_log(
+            f"Review changes requested for: {self.selected_source_label}."
+        )
+        self.set_status(
+            f"Review changes is not implemented yet for {self.selected_source_label}."
+        )
 
 
 def run_gui(logger):
