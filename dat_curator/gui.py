@@ -51,7 +51,7 @@ class DatCuratorGUI:
         """Create GUI widgets."""
         self.root.grid_columnconfigure(0, weight=1)
         self.root.grid_rowconfigure(1, weight=1)
-
+        self.root.grid_rowconfigure(2, weight=0, minsize=130)
         button_frame = ctk.CTkFrame(self.root)
         button_frame.grid(row=0, column=0, sticky="ew", padx=10, pady=10)
         button_frame.grid_columnconfigure(5, weight=1)
@@ -132,12 +132,85 @@ class DatCuratorGUI:
 
         self.status_var = ctk.StringVar(value="Ready")
 
+        self.activity_log_frame = ctk.CTkFrame(self.root)
+        self.activity_log_frame.grid(
+            row=2,
+            column=0,
+            sticky="ew",
+            padx=10,
+            pady=(0, 10),
+        )
+
+        self.activity_log_frame.configure(height=130)
+        self.activity_log_frame.grid_propagate(False)
+
+        self.activity_log_frame.grid_columnconfigure(0, weight=1)
+        self.activity_log_frame.grid_rowconfigure(1, weight=0)
+
+        activity_log_title = ctk.CTkLabel(
+            self.activity_log_frame,
+            text="Activity log",
+            font=ctk.CTkFont(weight="bold"),
+            anchor="w",
+        )
+        activity_log_title.grid(row=0, column=0, sticky="ew", padx=10, pady=(8, 2))
+
+        colours = self.get_theme_colours()
+
+        log_container = ctk.CTkFrame(
+            self.activity_log_frame,
+            fg_color="transparent",
+        )
+        log_container.grid(
+            row=1,
+            column=0,
+            sticky="nsew",
+            padx=10,
+            pady=(0, 10),
+        )
+
+        log_container.grid_columnconfigure(0, weight=1)
+        log_container.grid_rowconfigure(0, weight=1)
+
+        self.activity_log_text = tk.Text(
+            log_container,
+            wrap="word",
+            height=5,
+            background=colours["text_bg"],
+            foreground=colours["text_fg"],
+            borderwidth=0,
+            highlightthickness=0,
+            font=("Consolas", 11),
+            state="disabled",
+        )
+        self.activity_log_text.grid(
+            row=0,
+            column=0,
+            sticky="nsew",
+        )
+
+        activity_scrollbar = ctk.CTkScrollbar(
+            log_container,
+            command=self.activity_log_text.yview,
+        )
+        activity_scrollbar.grid(
+            row=0,
+            column=1,
+            sticky="ns",
+        )
+
+        self.activity_log_text.configure(
+            yscrollcommand=activity_scrollbar.set
+        )
+
+        self.append_activity_log("GUI started.")
+
         status_bar = ctk.CTkLabel(
             self.root,
             textvariable=self.status_var,
             anchor="w",
         )
-        status_bar.grid(row=2, column=0, sticky="ew", padx=10, pady=(0, 5))
+        status_bar.grid(row=3, column=0, sticky="ew", padx=10, pady=(0, 5))
 
     def set_status(self, message):
         """Update the GUI status bar message."""
@@ -157,7 +230,7 @@ class DatCuratorGUI:
 
     def refresh_statuses(self):
         """Refresh displayed source statuses."""
-        self.logger.log("Refreshing source statuses from GUI.")
+        self.append_activity_log("Refreshing source statuses.")
         self.set_status("Refreshing source statuses...")
 
         self.source_statuses = get_all_source_statuses()
@@ -667,6 +740,7 @@ class DatCuratorGUI:
             )
 
         self.set_status(f"Selected {status.label} - {status.status}.")
+        self.append_activity_log(f"Selected source: {status.label}.")
         content.update_idletasks()
 
     def create_key_value_row(self, parent, row_number, label_text, value_text):
@@ -1442,6 +1516,7 @@ class DatCuratorGUI:
             if status.name == source_name:
                 self.show_source(status)
                 self.set_status(f"Discarded selection changes for {status.label}.")
+                self.append_activity_log(f"Discarded source changes for: {status.label}.")
                 return
 
         self.set_status("Discarded source selection changes.")
@@ -1658,6 +1733,7 @@ class DatCuratorGUI:
             return False
 
         self.logger.log(f"Saved source selection changes for: {source_name}")
+        self.append_activity_log(f"Saved source changes for: {source_name}.")
 
         self.source_selection_dirty = False
         self.dirty_source_name = None
@@ -1672,6 +1748,13 @@ class DatCuratorGUI:
 
         self.set_status(f"Saved source selection changes for {source_name}.")
         return True
+
+    def append_activity_log(self, message):
+        """Append a message to the GUI activity log."""
+        self.activity_log_text.configure(state="normal")
+        self.activity_log_text.insert("end", f"{message}\n")
+        self.activity_log_text.see("end")
+        self.activity_log_text.configure(state="disabled")
 
 
 def run_gui(logger):
