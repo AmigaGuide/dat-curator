@@ -1752,9 +1752,11 @@ class DatCuratorGUI:
         return True
 
     def append_activity_log(self, message):
-        """Append a message to the GUI activity log."""
+        """Append a timestamped message to the GUI activity log."""
+        timestamp = datetime.now().strftime("%H:%M:%S")
+
         self.activity_log_text.configure(state="normal")
-        self.activity_log_text.insert("end", f"{message}\n")
+        self.activity_log_text.insert("end", f"[{timestamp}] {message}\n")
         self.activity_log_text.see("end")
         self.activity_log_text.configure(state="disabled")
 
