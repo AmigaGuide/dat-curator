@@ -6,7 +6,7 @@ from . import __version__
 
 
 TEKNOPARROT_API_URL = (
-    "https://api.github.com/repos/Eggmansworld/Datfiles/releases/tags/teknoparrot"
+    "https://api.github.com/repos/Eggmansworld/TeknoParrot/releases/latest"
 )
 
 TEKNOPARROT_STATE_JSON = "teknoparrot_inventory.json"

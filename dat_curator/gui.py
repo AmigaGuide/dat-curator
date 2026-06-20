@@ -32,6 +32,9 @@ class DatCuratorGUI:
         self.datroot_value = ""
         self.tosort_value = ""
         self.current_selection_tree = []
+        self.run_source_button = None
+        self.source_action_labels = {}
+        self.run_source_button = None
 
         self.root.title(WINDOW_TITLE)
         self.root.geometry("1100x600")
@@ -1775,6 +1778,8 @@ class DatCuratorGUI:
 
         enabled_text = "Yes" if status.enabled else "No"
 
+        self.source_action_labels = {}
+
         summary_rows = [
             ("Enabled:", enabled_text),
             ("Status:", status.status),
@@ -1810,6 +1815,8 @@ class DatCuratorGUI:
                 pady=(8 if index == 0 else 2, 2),
             )
 
+            self.source_action_labels[label_text.rstrip(":").lower()] = value
+
         button_row = ctk.CTkFrame(card, fg_color="transparent")
         button_row.grid(
             row=3,
@@ -1822,14 +1829,14 @@ class DatCuratorGUI:
 
         run_state = "normal" if status.enabled else "disabled"
 
-        run_button = ctk.CTkButton(
+        self.run_source_button = ctk.CTkButton(
             button_row,
             text="Run source",
             width=130,
             state=run_state,
             command=self.run_selected_source_placeholder,
         )
-        run_button.grid(row=0, column=0, padx=(0, 10))
+        self.run_source_button.grid(row=0, column=0, padx=(0, 10))
 
         review_state = (
             "normal"
@@ -1862,28 +1869,46 @@ class DatCuratorGUI:
         source_name = self.selected_source_name
         source_label = self.selected_source_label
 
+        if self.run_source_button is not None:
+            self.run_source_button.configure(state="disabled")
+
+        status_label = self.source_action_labels.get("status")
+
+        if status_label is not None and status_label.winfo_exists():
+            status_label.configure(text="Running...")
+
         self.set_status(f"Running {source_label}...")
         self.append_activity_log(f"Running source: {source_label}.")
-        self.root.update_idletasks()
 
-        from .core import run_source_command
-        from .result import log_source_result
+        self.root.update()
 
-        result = run_source_command(source_name, self.logger)
-        log_source_result(self.logger, result)
+        try:
+            from .core import run_source_command
+            from .result import log_source_result
 
-        self.append_activity_log(
-            f"Source finished: {source_label} - {result.outcome}."
-        )
+            result = run_source_command(source_name, self.logger)
+            log_source_result(self.logger, result)
 
-        self.refresh_statuses()
+            self.append_activity_log(
+                f"Source finished: {source_label} - {result.outcome}."
+            )
 
-        for status in self.source_statuses:
-            if status.name == source_name:
-                self.show_source(status)
-                break
+            self.set_status(f"{source_label} finished: {result.outcome}.")
 
-        self.set_status(f"{source_label} finished: {result.outcome}.")
+        except Exception as error:
+            self.logger.log(f"GUI source run failed for {source_label}: {error}")
+            self.append_activity_log(
+                f"Source failed: {source_label} - {error}."
+            )
+            self.set_status(f"{source_label} failed.")
+
+        finally:
+            self.refresh_statuses()
+
+            for status in self.source_statuses:
+                if status.name == source_name:
+                    self.show_source(status)
+                    break
 
     def review_source_changes_placeholder(self):
         """Placeholder for reviewing source changes from the GUI."""
