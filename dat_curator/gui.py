@@ -671,6 +671,9 @@ class DatCuratorGUI:
 
     def show_source(self, status):
         """Show selected source details."""
+        if self.selected_source_name == status.name and not self.source_selection_dirty:
+            return
+        
         if (
             self.source_selection_dirty
             and self.dirty_source_name != status.name
@@ -1391,8 +1394,10 @@ class DatCuratorGUI:
         return start_row + 2
 
     def create_selection_tree_node(self, parent, node, row_number, indent_level, parent_node=None):
-        """Create one row in the selection tree."""
+        """Create one row in the selection tree, with categories collapsed by default."""
         node["_parent"] = parent_node
+        node["_parent_row"] = row_number
+
         row_frame = ctk.CTkFrame(parent, fg_color="transparent")
         row_frame.grid(
             row=row_number,
@@ -1401,18 +1406,24 @@ class DatCuratorGUI:
             padx=(indent_level * 24, 8),
             pady=1,
         )
-        row_frame.grid_columnconfigure(0, weight=1)
+        row_frame.grid_columnconfigure(1, weight=1)
 
         if node["type"] == "category":
             node["_display_label"] = node["label"]
+            node["_expanded"] = False
+            node["_children_rendered"] = False
+
+            expand_button = ctk.CTkButton(
+                row_frame,
+                text="+",
+                width=28,
+                command=lambda: self.toggle_category_expanded(node),
+            )
+            expand_button.grid(row=0, column=0, sticky="w", padx=(4, 6), pady=2)
+
             state = node.get("state", "unchecked")
             selected = state in {"checked", "partial"}
             checkbox_var = ctk.BooleanVar(value=selected)
-
-            label_text = node["label"]
-
-            if state == "partial":
-                label_text = f"[partial] {label_text}"
 
             checkbox = ctk.CTkCheckBox(
                 row_frame,
@@ -1425,6 +1436,15 @@ class DatCuratorGUI:
                     checkbox_var,
                 ),
             )
+            checkbox.grid(row=0, column=1, sticky="w", padx=4, pady=2)
+
+            children_frame = ctk.CTkFrame(parent, fg_color="transparent")
+            children_frame.grid_columnconfigure(0, weight=1)
+
+            node["_expand_button"] = expand_button
+            node["_children_frame"] = children_frame
+
+            row_number += 2
 
         else:
             selected = bool(node.get("selected"))
@@ -1448,25 +1468,68 @@ class DatCuratorGUI:
                     checkbox_var,
                 ),
             )
+            checkbox.grid(row=0, column=0, columnspan=2, sticky="w", padx=4, pady=2)
+
+            row_number += 1
 
         node["_checkbox_var"] = checkbox_var
         node["_checkbox"] = checkbox
 
-        checkbox.grid(row=0, column=0, sticky="w", padx=4, pady=2)
-
-        row_number += 1
-
-        if node["type"] == "category":
-            for child in node.get("children", []):
-                row_number = self.create_selection_tree_node(
-                    parent,
-                    child,
-                    row_number,
-                    indent_level + 1,
-                    parent_node=node,
-                )
-
         return row_number
+
+    def toggle_category_expanded(self, node):
+        """Expand or collapse a category in the selection tree."""
+        expanded = node.get("_expanded", False)
+        children_frame = node.get("_children_frame")
+        expand_button = node.get("_expand_button")
+
+        if children_frame is None:
+            return
+
+        if expanded:
+            children_frame.grid_remove()
+            node["_expanded"] = False
+
+            if expand_button is not None:
+                expand_button.configure(text="+")
+
+            return
+
+        if not node.get("_children_rendered", False):
+            self.render_category_children(node)
+
+        children_frame.grid(
+            row=node["_parent_row"] + 1,
+            column=0,
+            sticky="ew",
+            padx=0,
+            pady=0,
+        )
+
+        node["_expanded"] = True
+
+        if expand_button is not None:
+            expand_button.configure(text="-")
+
+    def render_category_children(self, node):
+        """Render child nodes for a category the first time it is expanded."""
+        children_frame = node.get("_children_frame")
+
+        if children_frame is None:
+            return
+
+        row_number = 0
+
+        for child in node.get("children", []):
+            row_number = self.create_selection_tree_node(
+                children_frame,
+                child,
+                row_number,
+                indent_level=1,
+                parent_node=node,
+            )
+
+        node["_children_rendered"] = True
 
     def get_theme_colours(self):
         """Return appearance-aware colours for raw Tk widgets."""
