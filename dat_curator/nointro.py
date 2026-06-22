@@ -875,12 +875,15 @@ def run_nointro(logger, sources_dir, state_dir, project_root):
         pending_inventory_json.replace(inventory_json)
         logger.log(f"Accepted pending No-Intro inventory: {inventory_json}")
 
+    logger.progress("No-Intro: checking for local Love Pack...")
     latest_love_pack = find_latest_love_pack(incoming_dir)
 
     if latest_love_pack:
         logger.log(f"Using No-Intro Love Pack: {latest_love_pack}")
+        logger.progress("No-Intro: parsing Love Pack...")
         love_pack_entries = parse_love_pack_zip(latest_love_pack)
     else:
+        logger.progress("No-Intro: Love Pack not found.")
         logger.log("Error: No-Intro Love Pack ZIP archive not found.")
         logger.log("")
         logger.log("Expected location:")
@@ -900,12 +903,15 @@ def run_nointro(logger, sources_dir, state_dir, project_root):
         logger.log("  python -m dat_curator nointro")
         return
 
+    logger.progress("No-Intro: fetching DAT-o-MATIC inventory...")
     logger.log("Fetching No-Intro DAT-o-MATIC download page...")
     html = fetch_nointro_download_page()
 
+    logger.progress("No-Intro: parsing DAT-o-MATIC inventory...")
     logger.log("Parsing No-Intro platform inventory...")
     datomatic_entries = parse_nointro_inventory(html)
 
+    logger.progress("No-Intro: comparing Love Pack with DAT-o-MATIC...")
     special_entries = datomatic_special_entries(datomatic_entries)
     missing_special_entries = filter_special_entries_not_in_love_pack(
         special_entries,
@@ -940,6 +946,7 @@ def run_nointro(logger, sources_dir, state_dir, project_root):
                 f"Created pending inventory: {pending_inventory_json}"
             )
 
+            logger.progress("No-Intro: review required before deployment.")
             logger.log("No-Intro inventory changes detected.")
             logger.log(f"Added platforms: {added_count}")
             logger.log(f"Removed platforms: {removed_count}")
@@ -1002,6 +1009,8 @@ def run_nointro(logger, sources_dir, state_dir, project_root):
         print("  Run dat-curator again")
         return
 
+    logger.progress("No-Intro: deploying selected DATs...")
+
     deploy_selected_nointro_platforms(
         project_root=project_root,
         sources_dir=sources_dir,
@@ -1012,6 +1021,7 @@ def run_nointro(logger, sources_dir, state_dir, project_root):
     config_path = project_root / "config" / "config.yaml"
     config = load_nointro_config(config_path)
 
+    logger.progress("No-Intro: applying Love Pack retention policy...")
     prune_love_pack_archives(
         incoming_dir=incoming_dir,
         keep_versions=config["keep_versions"],

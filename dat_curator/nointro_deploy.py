@@ -438,6 +438,7 @@ def deploy_selected_nointro_platforms(project_root, sources_dir, state_dir, logg
             )
         return
 
+    logger.progress(f"No-Intro: {len(selected_entries)} selected DATs ready for deployment.")
     love_pack_path = latest_love_pack_from_inventory(entries, project_root)
 
     config_path = project_root / "config" / "config.yaml"
