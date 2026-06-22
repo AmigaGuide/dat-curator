@@ -15,6 +15,39 @@ class HBMameDeploymentError(Exception):
     pass
 
 
+def update_set_family_name(name):
+    return re.sub(
+        r"\s+\(v0\.\d+(?:\.\d+)?\s+to\s+v0\.\d+(?:\.\d+)?\)",
+        "",
+        name,
+    ).strip()
+
+
+def is_hbmame_update_category(category):
+    return category == "HBMAME Update sets"
+
+
+def versionless_hbmame_entry_name(name):
+    return re.sub(r"\b0\.\d+(?:\.\d+)?\s+", "", name).strip()
+
+
+def inventory_entries_by_matching_key(inventory):
+    entries = {}
+
+    for entry in inventory.get("entries", []):
+        name = entry["name"]
+        category = entry.get("category")
+
+        entries[name] = entry
+
+        if is_hbmame_update_category(category):
+            entries.setdefault(update_set_family_name(name), entry)
+        else:
+            entries.setdefault(versionless_hbmame_entry_name(name), entry)
+
+    return entries
+
+
 def encode_url_path(url):
     parsed = urlparse(url)
     safe_path = quote(parsed.path)
@@ -154,7 +187,7 @@ def normalise_hbmame_download_section(download_section):
 
 def parse_hbmame_download_mappings(hbmame_yaml):
     """Parse selected HBMAME download mappings from hbmame.yaml."""
-    config = load_yaml(hbmame_yaml)    
+    config = load_yaml(hbmame_yaml)
 
     download_section = config.get("download", {})
 
@@ -213,6 +246,16 @@ def obtain_selected_hbmame_archives(selected, entries_by_name, archive_root, log
     for name in selected:
         entry = entries_by_name.get(name)
 
+        if entry is None:
+            selection = selected[name]
+
+            if is_hbmame_update_category(selection["category"]):
+                match_key = update_set_family_name(name)
+            else:
+                match_key = versionless_hbmame_entry_name(name)
+
+            entry = entries_by_name.get(match_key)
+
         logger.log("")
         logger.log(f"Checking HBMAME DAT entry: {name}")
 
@@ -221,13 +264,16 @@ def obtain_selected_hbmame_archives(selected, entries_by_name, archive_root, log
                 f"Selected HBMAME entry not found in inventory: {name}"
             )
 
+        selected[name]["matched_name"] = entry["name"]
+
         url = entry.get("url")
         if not url:
             raise HBMameDeploymentError(
                 f"Selected HBMAME entry has no download URL: {name}"
             )
 
-        archive_identity = entry.get("parent_name") or name
+        current_name = entry["name"]
+        archive_identity = entry.get("parent_name") or current_name
         logger.log(f"  Archive identity: {archive_identity}")
 
         version = extract_hbmame_version(archive_identity)
@@ -324,7 +370,9 @@ def deploy_selected_hbmame_entries(project_root, sources_dir, state_dir, logger)
         return
 
     inventory = load_hbmame_inventory(inventory_json)
-    entries_by_name = inventory_entries_by_name(inventory)
+    entries_by_name = inventory_entries_by_matching_key(inventory)
+
+    logger.progress("HBMAME: obtaining selected archives...")
 
     archive_paths = obtain_selected_hbmame_archives(
         selected=selected,
@@ -333,6 +381,7 @@ def deploy_selected_hbmame_entries(project_root, sources_dir, state_dir, logger)
         logger=logger,
     )
 
+    logger.progress("HBMAME: deploying DATs...")
     logger.log("")
     logger.log("Deploying HBMAME DATs to RomVault...")
     logger.log(f"Destination root: {hbmame_root}")
@@ -346,10 +395,16 @@ def deploy_selected_hbmame_entries(project_root, sources_dir, state_dir, logger)
 
     for name, selection in selected.items():
         zip_path = archive_paths[name]
-        destination_folder = hbmame_root / selection["destination"]
+
+        deploy_name = selection.get("matched_name", name)
+
+        if is_hbmame_update_category(selection["category"]):
+            destination_folder = hbmame_root / deploy_name
+        else:
+            destination_folder = hbmame_root / selection["destination"]
 
         logger.log("")
-        logger.log(f"Deploying HBMAME DAT entry: {name}")
+        logger.log(f"Deploying HBMAME DAT entry: {deploy_name}")
         logger.log(f"  Destination folder: {destination_folder}")
 
         extracted_count = extract_zip_to_destination(
@@ -358,6 +413,8 @@ def deploy_selected_hbmame_entries(project_root, sources_dir, state_dir, logger)
         )
 
         logger.log(f"  Extracted files: {extracted_count}")
+
+    logger.progress("HBMAME: applying archive retention policy...")
 
     keep_versions = load_keep_versions(config_path)
 

@@ -607,7 +607,10 @@ def run_hbmame(logger, sources_dir, state_dir, project_root):
         return
 
     if not hbmame_setup_complete(hbmame_yaml):
+        logger.progress("HBMAME: generating inventory...")
         logger.log("Generating HBMAME inventory using configured folder policy...")
+
+        logger.progress("HBMAME: fetching inventory...")
 
         try:
             html = fetch_hbmame_index_page()
@@ -617,6 +620,7 @@ def run_hbmame(logger, sources_dir, state_dir, project_root):
             logger.log(f"Error: {error}")
             return
 
+        logger.progress("HBMAME: parsing inventory...")
         inventory = parse_hbmame_inventory(html)
 
         logger.log(f"HBMAME supported DAT entries: {len(inventory['entries'])}")
@@ -648,6 +652,7 @@ def run_hbmame(logger, sources_dir, state_dir, project_root):
 
         return
 
+    logger.progress("HBMAME: fetching inventory...")
     logger.log("Fetching Pleasuredome HBMAME Sets & Datfiles page...")
 
     try:
@@ -658,6 +663,7 @@ def run_hbmame(logger, sources_dir, state_dir, project_root):
         logger.log(f"Error: {error}")
         return
 
+    logger.progress("HBMAME: parsing inventory...")
     logger.log("Parsing HBMAME inventory...")
     inventory = parse_hbmame_inventory(html)
 
