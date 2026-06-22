@@ -781,7 +781,11 @@ def run_mame(logger, sources_dir, state_dir, project_root):
     #
 
     if not mame_setup_complete(mame_yaml):
+        logger.progress("MAME: generating inventory...")
         logger.log("Generating MAME inventory using configured folder policy...")
+
+        logger.progress("MAME: fetching inventory...")
+
         try:
             html = fetch_mame_index_page()
         except OSError as error:
@@ -790,6 +794,7 @@ def run_mame(logger, sources_dir, state_dir, project_root):
             logger.log(f"Error: {error}")
             return
 
+        logger.progress("MAME: parsing inventory...")
         inventory = parse_mame_inventory(html)
 
         logger.log(f"MAME supported DAT entries: {len(inventory['entries'])}")
@@ -825,6 +830,7 @@ def run_mame(logger, sources_dir, state_dir, project_root):
 
         return
 
+    logger.progress("MAME: fetching inventory...")
     logger.log("Fetching Pleasuredome MAME index page...")
     try:
         html = fetch_mame_index_page()
@@ -834,6 +840,7 @@ def run_mame(logger, sources_dir, state_dir, project_root):
         logger.log(f"Error: {error}")
         return
 
+    logger.progress("MAME: parsing inventory...")
     logger.log("Parsing MAME inventory...")
     inventory = parse_mame_inventory(html)
 

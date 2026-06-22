@@ -258,7 +258,7 @@ def normalise_mame_download_section(download_section):
 
 def parse_mame_download_mappings(mame_yaml):
     """Parse selected MAME download mappings from mame.yaml."""
-    config = load_yaml(mame_yaml)        
+    config = load_yaml(mame_yaml)
 
     download_section = config.get("download", {})
 
@@ -544,6 +544,8 @@ def deploy_selected_mame_entries(project_root, sources_dir, state_dir, logger):
 
     changes_yaml = sources_dir / "mame_changes.yaml"
 
+    logger.progress("MAME: checking selected entries...")
+
     resolved_entries, unresolved = resolve_selected_mame_entries(
         selected=selected,
         inventory=inventory,
@@ -551,6 +553,7 @@ def deploy_selected_mame_entries(project_root, sources_dir, state_dir, logger):
     )
 
     if unresolved:
+        logger.progress("MAME: review required before deployment.")
         logger.log("MAME inventory changes detected before deployment.")
         logger.log(f"Unresolved selected entries: {len(unresolved)}")
 
@@ -569,6 +572,8 @@ def deploy_selected_mame_entries(project_root, sources_dir, state_dir, logger):
     current_version = current_mame_release_version(inventory)
     logger.log(f"Current MAME archive version: {current_version}")
 
+    logger.progress("MAME: obtaining selected archives...")
+
     archive_paths = obtain_selected_mame_archives(
         selected=selected,
         resolved_entries=resolved_entries,
@@ -577,6 +582,7 @@ def deploy_selected_mame_entries(project_root, sources_dir, state_dir, logger):
         logger=logger,
     )
 
+    logger.progress("MAME: deploying DATs...")
     logger.log("")
     logger.log("Deploying MAME DATs to RomVault...")
     logger.log(f"Destination root: {mame_root}")
@@ -609,6 +615,7 @@ def deploy_selected_mame_entries(project_root, sources_dir, state_dir, logger):
 
         logger.log(f"  Extracted files: {extracted_count}")
 
+    logger.progress("MAME: applying archive retention policy...")
     keep_versions = load_keep_versions(config_path)
 
     logger.log("")
