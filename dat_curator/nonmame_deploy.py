@@ -254,6 +254,8 @@ def deploy_selected_nonmame_entries(project_root, sources_dir, state_dir, logger
     inventory = load_nonmame_inventory(inventory_json)
     entries_by_name = inventory_entries_by_name(inventory)
 
+    logger.progress("NonMAME: obtaining selected archives...")
+
     archive_paths = obtain_selected_nonmame_archives(
         selected=selected,
         entries_by_name=entries_by_name,
@@ -261,6 +263,7 @@ def deploy_selected_nonmame_entries(project_root, sources_dir, state_dir, logger
         logger=logger,
     )
 
+    logger.progress("NonMAME: deploying DATs...")
     logger.log("")
     logger.log("Deploying NonMAME DATs to RomVault...")
     logger.log(f"Destination root: {nonmame_root}")

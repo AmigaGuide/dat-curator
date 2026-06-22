@@ -406,6 +406,7 @@ def run_nonmame(logger, sources_dir, state_dir, project_root):
         logger.log(f"Review and delete this file before running again: {changes_yaml}")
         return
 
+    logger.progress("NonMAME: fetching inventory...")
     logger.log("Fetching Pleasuredome NonMAME index page...")
 
     try:
@@ -416,6 +417,7 @@ def run_nonmame(logger, sources_dir, state_dir, project_root):
         logger.log(f"Error: {error}")
         return
 
+    logger.progress("NonMAME: parsing inventory...")
     logger.log("Parsing NonMAME inventory...")
     inventory = parse_nonmame_inventory(index_html, logger)
 
