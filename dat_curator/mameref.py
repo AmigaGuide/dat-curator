@@ -384,6 +384,7 @@ def run_mameref(logger, sources_dir, state_dir, project_root):
         logger.log(f"Review and delete this file before running again: {changes_yaml}")
         return
 
+    logger.progress("MAME Reference Sets: fetching inventory...")
     logger.log("Fetching Pleasuredome MAME Reference Sets page...")
 
     try:
@@ -394,6 +395,7 @@ def run_mameref(logger, sources_dir, state_dir, project_root):
         logger.log(f"Error: {error}")
         return
 
+    logger.progress("MAME Reference Sets: parsing inventory...")
     logger.log("Parsing MAME Reference Sets inventory...")
     inventory = parse_mameref_inventory(html)
 
