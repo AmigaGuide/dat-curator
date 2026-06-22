@@ -367,6 +367,8 @@ def deploy_selected_teknoparrot_entries(project_root, sources_dir, state_dir, lo
         )
         return
 
+    logger.progress("TeknoParrot: obtaining selected archives...")
+
     archive_paths = obtain_selected_teknoparrot_archives(
         selected=selected,
         assets=assets,
@@ -374,6 +376,7 @@ def deploy_selected_teknoparrot_entries(project_root, sources_dir, state_dir, lo
         logger=logger,
     )
 
+    logger.progress("TeknoParrot: deploying DATs...")
     logger.log("")
     logger.log("Deploying TeknoParrot DATs to RomVault...")
     logger.log(f"Destination root: {datroot_folder}")
@@ -407,6 +410,7 @@ def deploy_selected_teknoparrot_entries(project_root, sources_dir, state_dir, lo
             logger=logger,
         )
 
+    logger.progress("TeknoParrot: applying archive retention policy...")
     keep_versions = load_keep_versions(config_path)
 
     logger.log("")

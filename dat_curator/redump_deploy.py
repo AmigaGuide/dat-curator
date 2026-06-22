@@ -426,6 +426,7 @@ def latest_version_folder(platform_archive_folder):
 
 
 def deploy_selected_redump_platforms(project_root, selected_platforms, logger):
+    logger.progress("Redump: deploying selected platforms...")
     archive_root = project_root / "data" / "archive" / "redump"
 
     config_path = project_root / "config" / "config.yaml"
@@ -444,7 +445,9 @@ def deploy_selected_redump_platforms(project_root, selected_platforms, logger):
         logger.log("Safety cleanup disabled for Redump deployment.")
         logger.log("Existing files in the Redump DatRoot folder will not be removed.")
 
-    for platform in selected_platforms:
+    platforms = list(selected_platforms)
+
+    for index, platform in enumerate(platforms, start=1):
         platform_archive_folder = archive_root / redump_archive_folder_name(platform, "datfile")
         bios_archive_folder = archive_root / redump_archive_folder_name(platform, "bios_datfile")
 

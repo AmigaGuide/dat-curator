@@ -170,8 +170,8 @@ def fetch_with_progress(url, logger, timeout_seconds=600):
 
     start_time = time.time()
 
-    logger.log("Fetching Redump downloads page...")
-    logger.log("This page can take several minutes to generate. Please wait...")
+    logger.progress("Redump: fetching downloads page...")
+    logger.progress("Redump: this page can take several minutes to generate.")
 
     while not completed.wait(timeout=60):
         elapsed = int(time.time() - start_time)
@@ -179,18 +179,20 @@ def fetch_with_progress(url, logger, timeout_seconds=600):
         if elapsed >= timeout_seconds:
             raise TimeoutError("Redump downloads page timed out after 10 minutes.")
 
-        logger.log(f"Still waiting for Redump downloads page... ({elapsed}s elapsed)")
+        logger.progress(
+            f"Redump: still waiting for downloads page... ({elapsed}s elapsed)"
+        )
 
     if result["error"]:
         raise RuntimeError(result["error"])
 
-    logger.log("Redump downloads page received.")
+    logger.progress("Redump: downloads page received.")
 
     return result["html"], result["final_url"]
 
 
 def check_redump_homepage(logger):
-    logger.log("Checking Redump homepage: http://redump.org/")
+    logger.progress("Redump: checking website availability...")
 
     try:
         request = urllib.request.Request(
@@ -200,10 +202,11 @@ def check_redump_homepage(logger):
 
         with urllib.request.urlopen(request, timeout=30) as response:
             if response.status == 200:
-                logger.log("Redump homepage is reachable.")
+                logger.progress("Redump: website is reachable.")
                 return True
 
     except Exception as error:
+        logger.progress("Redump: website check failed.")
         logger.log(f"Redump homepage check failed: {error}")
         return False
 
@@ -636,12 +639,14 @@ def process_redump_dat_type(
     if not url:
         return None, False, False
 
+    logger.progress(f"Redump: checking {platform} {label}.")
     logger.log(f"  {label}:")
     logger.log(f"    URL: {url}")
 
     head = head_download_endpoint(url)
 
-    if head.get("error"):
+    if head.get("error"):        
+        logger.progress(f"Redump: {platform} {label} metadata check failed.")                
         logger.log(
             f"    Status: skipped - metadata check failed: {head['error']}"
         )
@@ -676,19 +681,23 @@ def process_redump_dat_type(
     destination = version_folder / online_filename
 
     if destination.exists():
+        logger.progress(f"Redump: {platform} {label} already obtained.")        
         logger.log("    Status: skipped - already obtained")
         return version_folder, False, None
 
     version_folder.mkdir(parents=True, exist_ok=True)
 
+    logger.progress(f"Redump: downloading {platform} {label}.")
     logger.log("    Status: downloading")
 
     try:
         download_file(url, destination)
     except (urllib.error.URLError, TimeoutError) as error:
+        logger.progress(f"Redump: {platform} {label} download failed.")
         logger.log(f"    Status: failed - {error}")
         return None, False, RESULT_NETWORK_FAILURE
 
+    logger.progress(f"Redump: downloaded {platform} {label}.")
     logger.log(f"    Saved to: {destination}")
 
     return version_folder, True, None
@@ -714,10 +723,15 @@ def process_selected_redump_platforms(redump_yaml, inventory, project_root, logg
     error_outcomes = []
 
     logger.log("Loaded Redump configuration.")
-    logger.log(f"Selected platforms: {len(selected_platforms)}")
+    logger.progress(f"Redump: {len(selected_platforms)} platforms selected.")
 
-    for platform in selected_platforms:
-        print()
+    sorted_platforms = sorted(selected_platforms, key=str.casefold)
+
+    for index, platform in enumerate(sorted_platforms, start=1):
+        print()        
+        logger.progress(
+            f"Redump: {index}/{len(sorted_platforms)} {platform}"
+        )                
         logger.log(f"Checking Redump platform: {platform}")
 
         platform_info = inventory["platforms"].get(platform)
@@ -759,6 +773,9 @@ def process_selected_redump_platforms(redump_yaml, inventory, project_root, logg
             changed_platforms.add(platform)
 
         if not main_dat_changed:
+            logger.progress(
+                f"Redump: {platform} artefacts skipped because DAT is unchanged."
+            )                
             for artefact in get_all_related_artefacts(platform_info):
                 if artefact["type"] in ("datfile", "bios_datfile"):
                     continue
@@ -776,6 +793,9 @@ def process_selected_redump_platforms(redump_yaml, inventory, project_root, logg
 
             logger.log(f"  {artefact['type']}:")
             logger.log(f"    URL: {artefact['url']}")
+            logger.progress(
+                f"Redump: checking {platform} {artefact['type']}."
+            )
 
             try:
                 artefact_head = head_download_endpoint(artefact["url"])
@@ -797,6 +817,7 @@ def process_selected_redump_platforms(redump_yaml, inventory, project_root, logg
                 logger.log("    Status: skipped - already obtained")
                 continue
 
+            logger.progress(f"Redump: downloading {platform} {artefact['type']}.")
             logger.log("    Status: downloading")
 
             try:
@@ -806,6 +827,7 @@ def process_selected_redump_platforms(redump_yaml, inventory, project_root, logg
                 error_outcomes.append(RESULT_NETWORK_FAILURE)
                 continue
 
+            logger.progress(f"Redump: downloaded {platform} {artefact['type']}.")
             logger.log(f"    Saved to: {artefact_destination}")
 
     if error_outcomes:
@@ -836,7 +858,7 @@ def process_selected_redump_platforms(redump_yaml, inventory, project_root, logg
     try:
         deploy_selected_redump_platforms(
             project_root=project_root,
-            selected_platforms=selected_platforms,
+            selected_platforms=sorted_platforms,
             logger=logger,
         )
     except DeploymentError as error:

@@ -78,7 +78,9 @@ def write_teknoparrot_inventory_json(path, inventory):
 def run_teknoparrot(logger, sources_dir, state_dir, project_root):
     inventory_json = state_dir / TEKNOPARROT_STATE_JSON
 
-    logger.log("Fetching Eggmansworld TeknoParrot GitHub release metadata...")
+    logger.progress(
+        "TeknoParrot: checking for updated release..."
+    )
 
     try:
         release = fetch_teknoparrot_release_json()
@@ -88,7 +90,9 @@ def run_teknoparrot(logger, sources_dir, state_dir, project_root):
         logger.log(f"Error: {error}")
         return
 
-    logger.log("Parsing TeknoParrot release assets...")
+    logger.progress(
+        "TeknoParrot: parsing release assets..."
+    )
     inventory = parse_teknoparrot_inventory(release)
 
     logger.log(f"TeknoParrot release: {inventory['source'].get('release_name')}")

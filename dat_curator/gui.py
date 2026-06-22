@@ -45,6 +45,7 @@ class DatCuratorGUI:
         ctk.set_default_color_theme("blue")
 
         self.create_widgets()
+        self.logger.add_listener(self.append_logger_message)
         self.set_status("Loading source statuses...")
         self.refresh_statuses()
 
@@ -673,7 +674,7 @@ class DatCuratorGUI:
         """Show selected source details."""
         if self.selected_source_name == status.name and not self.source_selection_dirty:
             return
-        
+
         if (
             self.source_selection_dirty
             and self.dirty_source_name != status.name
@@ -1247,12 +1248,38 @@ class DatCuratorGUI:
             update_scroll_region()
 
         def on_mousewheel(event):
-            canvas.yview_scroll(int(-1 * (event.delta / 120)), "units")
+            """Scroll the active canvas if it still exists."""
+            try:
+                if not canvas.winfo_exists():
+                    return "break"
+
+                canvas.yview_scroll(int(-1 * (event.delta / 120)), "units")
+
+            except tk.TclError:
+                return "break"
+
+            return "break"
+
+        def bind_mousewheel(_event=None):
+            """Bind mousewheel scrolling while the pointer is over this canvas."""
+            try:
+                if canvas.winfo_exists():
+                    canvas.bind_all("<MouseWheel>", on_mousewheel)
+            except tk.TclError:
+                pass
+
+        def unbind_mousewheel(_event=None):
+            """Remove mousewheel binding when leaving this canvas."""
+            try:
+                canvas.unbind_all("<MouseWheel>")
+            except tk.TclError:
+                pass
 
         content_frame.bind("<Configure>", update_scroll_region)
         canvas.bind("<Configure>", update_content_width)
-        canvas.bind("<Enter>", lambda _event: canvas.bind_all("<MouseWheel>", on_mousewheel))
-        canvas.bind("<Leave>", lambda _event: canvas.unbind_all("<MouseWheel>"))
+        canvas.bind("<Enter>", bind_mousewheel)
+        canvas.bind("<Leave>", unbind_mousewheel)
+        canvas.bind("<Destroy>", unbind_mousewheel)
 
         return outer_frame, content_frame
 
@@ -1728,6 +1755,7 @@ class DatCuratorGUI:
                 "User chose to close GUI and discard unsaved selection changes."
             )
 
+        self.logger.remove_listener(self.append_logger_message)
         self.root.destroy()
 
     def confirm_switch_away_from_dirty_source(self, target_label):
@@ -1816,6 +1844,18 @@ class DatCuratorGUI:
 
         self.set_status(f"Saved source selection changes for {source_name}.")
         return True
+
+    def append_logger_message(self, message):
+        """Append a backend logger message to the GUI activity log."""
+        try:
+            if not self.activity_log_text.winfo_exists():
+                return
+
+            self.append_activity_log(message)
+            self.root.update_idletasks()
+
+        except tk.TclError:
+            return
 
     def append_activity_log(self, message):
         """Append a timestamped message to the GUI activity log."""
@@ -1997,7 +2037,11 @@ def run_gui(logger):
     root.focus_force()
     root.after(500, lambda: root.attributes("-topmost", False))
 
-    DatCuratorGUI(root, logger)
+    gui = DatCuratorGUI(root, logger)
 
     root.mainloop()
+
+    logger.remove_listener(gui.append_logger_message)
+    logger.remove_listener(gui.append_activity_log)
+
     logger.log("Closing dat-curator GUI.")
