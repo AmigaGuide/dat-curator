@@ -6,12 +6,32 @@ import zipfile
 from pathlib import Path
 from urllib.parse import quote, unquote, urlparse
 
-from .utils import unquote_yaml_value
 from . import __version__
+from .utils import unquote_yaml_value
+from .yaml_utils import load_yaml, remove_metadata_keys
 
 
 class TeknoParrotDeploymentError(Exception):
     pass
+
+
+def teknoparrot_assets_by_type(assets, asset_type):
+    return {
+        name: asset
+        for name, asset in assets.items()
+        if asset.get("type") == asset_type
+    }
+
+
+def parse_teknoparrot_download_mappings(teknoparrot_yaml):
+    config = load_yaml(teknoparrot_yaml)
+    download_section = config.get("download", {})
+
+    if not isinstance(download_section, dict):
+        return []
+
+    download_section = remove_metadata_keys(download_section)
+    return download_section.get("TeknoParrot", []) or []
 
 
 def encode_url_path(url):
@@ -273,7 +293,13 @@ def obtain_selected_teknoparrot_archives(selected, assets, archive_root, logger)
     return archive_paths
 
 
-def extract_teknoparrot_zip(zip_path, datroot_folder, tosort_folder, logger):
+def extract_teknoparrot_zip(
+    zip_path,
+    datroot_folder,
+    tosort_folder,
+    selected_folders,
+    logger,
+):
     datroot_folder.mkdir(parents=True, exist_ok=True)
     tosort_folder.mkdir(parents=True, exist_ok=True)
 
@@ -289,6 +315,16 @@ def extract_teknoparrot_zip(zip_path, datroot_folder, tosort_folder, logger):
             source_path = Path(member.filename)
             filename = source_path.name
             suffix = source_path.suffix.casefold()
+            parts = source_path.parts
+
+            if not parts:
+                continue
+
+            top_level_folder = parts[0]
+
+            if top_level_folder not in selected_folders:
+                continue
+
 
             if suffix == ".dat":
                 archive.extract(member, datroot_folder)
@@ -355,13 +391,17 @@ def deploy_selected_teknoparrot_entries(project_root, sources_dir, state_dir, lo
     inventory = load_teknoparrot_inventory(inventory_json)
     assets = assets_by_name(inventory)
 
+    teknoparrot_yaml = sources_dir / "teknoparrot.yaml"
+    selected_folders = parse_teknoparrot_download_mappings(teknoparrot_yaml)
+
     selected = {
         asset_name: "."
-        for asset_name in assets
+        for asset_name, asset in assets.items()
+        if asset.get("type") == "dat"
     }
 
-    if not selected:
-        logger.log("No TeknoParrot assets selected for download.")
+    if not selected_folders:
+        logger.log("No TeknoParrot folders selected for deployment.")
         logger.log(
             "Edit config/sources/teknoparrot.yaml and move entries into download."
         )
@@ -375,6 +415,20 @@ def deploy_selected_teknoparrot_entries(project_root, sources_dir, state_dir, lo
         archive_root=archive_root,
         logger=logger,
     )
+
+    extras = teknoparrot_assets_by_type(assets, "pcsx2x6_extras")
+
+    extras_archive_paths = {}
+
+    if selected_folders and extras:
+        logger.progress("TeknoParrot: obtaining PCSX2x6 extras...")
+
+        extras_archive_paths = obtain_selected_teknoparrot_archives(
+            selected={name: "." for name in extras},
+            assets=assets,
+            archive_root=archive_root,
+            logger=logger,
+        )
 
     logger.progress("TeknoParrot: deploying DATs...")
     logger.log("")
@@ -407,8 +461,23 @@ def deploy_selected_teknoparrot_entries(project_root, sources_dir, state_dir, lo
             zip_path=zip_path,
             datroot_folder=destination_folder,
             tosort_folder=tosort_folder,
+            selected_folders=selected_folders,
             logger=logger,
         )
+
+    if extras_archive_paths:
+        logger.progress("TeknoParrot: copying PCSX2x6 extras to ToSort...")
+
+        logger.log("")
+        logger.log("Copying TeknoParrot PCSX2x6 extras to ToSort...")
+
+        tosort_folder.mkdir(parents=True, exist_ok=True)
+
+        for name, zip_path in extras_archive_paths.items():
+            destination = tosort_folder / zip_path.name
+            shutil.copy2(zip_path, destination)
+
+            logger.log(f"  Extras ZIP copied to ToSort: {destination}")
 
     logger.progress("TeknoParrot: applying archive retention policy...")
     keep_versions = load_keep_versions(config_path)

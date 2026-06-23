@@ -1,5 +1,6 @@
 import json
 import urllib.request
+import re
 
 from .teknoparrot_deploy import deploy_selected_teknoparrot_entries
 from . import __version__
@@ -10,6 +11,192 @@ TEKNOPARROT_API_URL = (
 )
 
 TEKNOPARROT_STATE_JSON = "teknoparrot_inventory.json"
+TEKNOPARROT_YAML = "teknoparrot.yaml"
+TEKNOPARROT_CHANGES_YAML = "teknoparrot_changes.yaml"
+
+DAT_ASSET_PATTERN = re.compile(
+    r"^TeknoParrot\.Collection\.\d{4}-\d{2}-\d{2}_RomVault\.zip$",
+    re.IGNORECASE,
+)
+
+PCSX2_EXTRAS_ASSET_PATTERN = re.compile(
+    r"^TeknoParrot\.Collection\.PCSX2x6\.extras\.\d{4}-\d{2}-\d{2}_RomVault\.zip$",
+    re.IGNORECASE,
+)
+
+
+def write_teknoparrot_first_run_changes_yaml(path, inventory):
+    dat_assets = teknoparrot_dat_assets(inventory)
+    known_extras = teknoparrot_known_extras(inventory)
+    unknown_assets = teknoparrot_unknown_assets(inventory)
+
+    lines = [
+        "# dat-curator TeknoParrot first-run review gate",
+        "#",
+        "# The initial TeknoParrot inventory has been generated.",
+        "# Review config/sources/teknoparrot.yaml, move wanted folders",
+        "# from skip to download, then delete this file and run dat-curator again.",
+        "",
+        "status: review_required",
+        "",
+        "dat_assets:",
+    ]
+
+    if dat_assets:
+        for asset in dat_assets:
+            lines.append(f'  - "{asset["name"]}"')
+    else:
+        lines.append("  []")
+
+    lines.extend([
+        "",
+        "known_extras:",
+    ])
+
+    if known_extras:
+        for asset in known_extras:
+            lines.append(f'  - "{asset["name"]}"')
+    else:
+        lines.append("  []")
+
+    lines.extend([
+        "",
+        "unknown_assets:",
+    ])
+
+    if unknown_assets:
+        for asset in unknown_assets:
+            lines.append(f'  - "{asset["name"]}"')
+    else:
+        lines.append("  []")
+
+    lines.append("")
+    path.write_text("\n".join(lines), encoding="utf-8")
+
+
+def teknoparrot_dat_assets(inventory):
+    return [asset for asset in inventory["assets"] if asset["type"] == "dat"]
+
+
+def teknoparrot_known_extras(inventory):
+    return [asset for asset in inventory["assets"] if asset["type"] == "pcsx2x6_extras"]
+
+
+def teknoparrot_unknown_assets(inventory):
+    return [asset for asset in inventory["assets"] if asset["type"] == "unknown"]
+
+
+def write_teknoparrot_yaml(path, inventory):
+    dat_assets = teknoparrot_dat_assets(inventory)
+    known_extras = teknoparrot_known_extras(inventory)
+    unknown_assets = teknoparrot_unknown_assets(inventory)
+
+    lines = [
+        "# dat-curator TeknoParrot configuration",
+        "",
+        "source:",
+        '  name: "TeknoParrot"',
+        f'  api_url: "{TEKNOPARROT_API_URL}"',
+        "  guidance_notes: >",
+        "    This file is generated from Eggmansworld's TeknoParrot GitHub",
+        "    release assets.",
+        "",
+        "    TeknoParrot DAT collections are selected by folder name. The",
+        "    selected folders are extracted from the TeknoParrot collection ZIP",
+        "    and deployed to RomVault.",
+        "",
+        "    Known extras archives are informational only. They are obtained",
+        "    automatically when at least one TeknoParrot DAT folder is selected,",
+        "    and are copied unchanged to ToSort.",
+        "",
+        "download:",
+        "  guidance_notes: >",
+        "    TeknoParrot folders listed here will be deployed from the",
+        "    TeknoParrot collection ZIP.",
+        "  TeknoParrot:",
+        "    []",
+        "",
+        "skip:",
+        "  guidance_notes: >",
+        "    TeknoParrot folders listed here are available but will not be",
+        "    deployed. Move wanted folders to download.",
+        "  TeknoParrot:",
+        '    - "TeknoParrot Collection"',
+        '    - "TeknoParrot Supplementary"',
+        "",
+        "known_extras:",
+        "  guidance_notes: >",
+        "    These recognised extras archives are not user-selectable.",
+        "    If at least one TeknoParrot DAT folder is selected, they are",
+        "    downloaded and copied unchanged to ToSort.",
+        "  pcsx2x6:",
+    ]
+
+    if known_extras:
+        for asset in known_extras:
+            lines.append(f'    - "{asset["name"]}"')
+    else:
+        lines.append("    []")
+
+    lines.extend([
+        "",
+        "unknown_assets:",
+        "  guidance_notes: >",
+        "    These release assets are not recognised by dat-curator.",
+        "    They are not downloaded, extracted, copied to ToSort, or deployed.",
+        "    If this section contains entries, teknoparrot_changes.yaml will be",
+        "    created and deployment will be blocked until the code is updated.",
+    ])
+
+    if unknown_assets:
+        lines.append("  assets:")
+        for asset in unknown_assets:
+            lines.append(f'    - "{asset["name"]}"')
+    else:
+        lines.append("  assets: []")
+
+    lines.append("")
+    path.write_text("\n".join(lines), encoding="utf-8")
+
+
+def write_teknoparrot_changes_yaml(path, unknown_assets):
+    lines = [
+        "# dat-curator TeknoParrot review gate",
+        "#",
+        "# Unknown TeknoParrot release assets were found.",
+        "# dat-curator does not currently know how to process these files.",
+        "#",
+        "# Do not delete this file until the new content has been reviewed.",
+        "# The source code may need to be updated before deployment is safe.",
+        "",
+        "status: review_required",
+        "",
+        "unknown_assets:",
+    ]
+
+    for asset in unknown_assets:
+        lines.append(f'  - "{asset["name"]}"')
+
+    lines.append("")
+    path.write_text("\n".join(lines), encoding="utf-8")
+
+
+def classify_teknoparrot_asset(asset):
+    name = asset.get("name", "")
+
+    if not name.lower().endswith(".zip"):
+        return "ignored"
+
+    if "source code" in name.casefold():
+        return "ignored"
+
+    if DAT_ASSET_PATTERN.fullmatch(name):
+        return "dat"
+
+    if PCSX2_EXTRAS_ASSET_PATTERN.fullmatch(name):
+        return "pcsx2x6_extras"
+
+    return "unknown"
 
 
 def fetch_teknoparrot_release_json():
@@ -25,13 +212,26 @@ def fetch_teknoparrot_release_json():
         return json.loads(response.read().decode("utf-8"))
 
 
-def is_valid_teknoparrot_asset(asset):
+def is_teknoparrot_extras_asset(asset):
+    name = asset.get("name", "")
+
+    return (
+        name.lower().endswith(".zip")
+        and "pcsx2x6.extras" in name.casefold()
+        and "_romvault" in name.casefold()
+    )
+
+
+def is_teknoparrot_dat_asset(asset):
     name = asset.get("name", "")
 
     if not name.lower().endswith(".zip"):
         return False
 
     if "source code" in name.casefold():
+        return False
+
+    if is_teknoparrot_extras_asset(asset):
         return False
 
     return True
@@ -41,12 +241,15 @@ def parse_teknoparrot_inventory(release):
     assets = []
 
     for asset in release.get("assets", []):
-        if not is_valid_teknoparrot_asset(asset):
+        asset_type = classify_teknoparrot_asset(asset)
+
+        if asset_type == "ignored":
             continue
 
         assets.append(
             {
                 "name": asset["name"],
+                "type": asset_type,
                 "url": asset["browser_download_url"],
                 "size": asset.get("size"),
                 "content_type": asset.get("content_type"),
@@ -77,6 +280,13 @@ def write_teknoparrot_inventory_json(path, inventory):
 
 def run_teknoparrot(logger, sources_dir, state_dir, project_root):
     inventory_json = state_dir / TEKNOPARROT_STATE_JSON
+    teknoparrot_yaml = sources_dir / TEKNOPARROT_YAML
+    changes_yaml = sources_dir / TEKNOPARROT_CHANGES_YAML
+
+    if changes_yaml.exists():
+        logger.log("TeknoParrot changes gate detected.")
+        logger.log(f"Review and delete this file before running again: {changes_yaml}")
+        return
 
     logger.progress(
         "TeknoParrot: checking for updated release..."
@@ -104,6 +314,30 @@ def run_teknoparrot(logger, sources_dir, state_dir, project_root):
 
     write_teknoparrot_inventory_json(inventory_json, inventory)
     logger.log(f"Created/updated: {inventory_json}")
+
+    teknoparrot_yaml = sources_dir / TEKNOPARROT_YAML
+    changes_yaml = sources_dir / TEKNOPARROT_CHANGES_YAML
+
+    unknown_assets = teknoparrot_unknown_assets(inventory)
+
+    if not teknoparrot_yaml.exists():
+        write_teknoparrot_yaml(teknoparrot_yaml, inventory)
+        write_teknoparrot_first_run_changes_yaml(changes_yaml, inventory)
+
+        logger.log(f"Created: {teknoparrot_yaml}")
+        logger.log(f"Created review gate: {changes_yaml}")
+        logger.log("Review TeknoParrot selections before deployment.")
+        return
+
+    #write_teknoparrot_yaml(teknoparrot_yaml, inventory)
+    #logger.log(f"Created/updated: {teknoparrot_yaml}")
+
+    if unknown_assets:
+        write_teknoparrot_changes_yaml(changes_yaml, unknown_assets)
+        logger.log("Unknown TeknoParrot assets detected.")
+        logger.log(f"Created review gate: {changes_yaml}")
+        logger.log("Deployment skipped until TeknoParrot support is updated.")
+        return
 
     deploy_selected_teknoparrot_entries(
         project_root=project_root,
