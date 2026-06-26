@@ -4,6 +4,7 @@ import customtkinter as ctk
 import tkinter as tk
 from tkinter import filedialog, messagebox
 from datetime import datetime
+from pathlib import Path
 
 from . import __version__
 from .paths import CONFIG_FILE, GUI_NOTES_FILE, SOURCES_DIR
@@ -1930,7 +1931,13 @@ class DatCuratorGUI:
             pady=(12, 10),
         )
 
-        run_state = "normal" if status.enabled else "disabled"
+        review_required = str(status.status).lower() == "review required"
+
+        run_state = (
+            "normal"
+            if status.enabled and not review_required
+            else "disabled"
+        )
 
         self.run_source_button = ctk.CTkButton(
             button_row,
@@ -1941,17 +1948,11 @@ class DatCuratorGUI:
         )
         self.run_source_button.grid(row=0, column=0, padx=(0, 10))
 
-        review_state = (
-            "normal"
-            if str(status.status).lower() == "review required"
-            else "disabled"
-        )
-
         review_button = ctk.CTkButton(
             button_row,
-            text="Review changes",
-            width=140,
-            state=review_state,
+            text="Mark review complete",
+            width=170,
+            state="normal" if review_required else "disabled",
             command=self.review_source_changes_placeholder,
         )
         review_button.grid(row=0, column=1, padx=(0, 10))
@@ -2014,17 +2015,84 @@ class DatCuratorGUI:
                     break
 
     def review_source_changes_placeholder(self):
-        """Placeholder for reviewing source changes from the GUI."""
+        """Mark the selected source review gate as complete."""
         if not self.selected_source_name:
             self.set_status("No source selected.")
             return
 
-        self.append_activity_log(
-            f"Review changes requested for: {self.selected_source_label}."
+        if (
+            self.source_selection_dirty
+            and self.dirty_source_name == self.selected_source_name
+        ):
+            self.set_status("Save or discard source changes before completing review.")
+            self.append_activity_log(
+                "Review completion blocked because there are unsaved source changes."
+            )
+            return
+
+        status = None
+
+        for item in self.source_statuses:
+            if item.name == self.selected_source_name:
+                status = item
+                break
+
+        if status is None:
+            self.set_status("Selected source status could not be found.")
+            return
+
+        if str(status.status).lower() != "review required":
+            self.set_status(f"{status.label} does not currently require review.")
+            return
+
+        changes_path = Path(status.action_target) if status.action_target else None
+
+        if changes_path is None:
+            self.set_status(f"No review gate file is recorded for {status.label}.")
+            return
+
+        confirm = messagebox.askyesno(
+            "Mark review complete",
+            (
+                f"Mark review complete for {status.label}?\n\n"
+                "Only continue if you have reviewed the options shown in this "
+                "panel and saved any required changes."
+            ),
         )
-        self.set_status(
-            f"Review changes is not implemented yet for {self.selected_source_label}."
-        )
+
+        if not confirm:
+            self.set_status(f"Review completion cancelled for {status.label}.")
+            return
+
+        try:
+            if changes_path.exists():
+                changes_path.unlink()
+                self.logger.log(f"Review gate removed: {changes_path}")
+                self.append_activity_log(
+                    f"Marked review complete for: {status.label}."
+                )
+            else:
+                self.logger.log(
+                    f"Review gate was already absent: {changes_path}"
+                )
+
+        except OSError as error:
+            self.logger.log(
+                f"Failed to remove review gate for {status.label}: {error}"
+            )
+            self.set_status(f"Failed to mark review complete for {status.label}.")
+            return
+
+        source_name = self.selected_source_name
+
+        self.refresh_statuses()
+
+        for item in self.source_statuses:
+            if item.name == source_name:
+                self.show_source(item)
+                break
+
+        self.set_status(f"Review complete for {status.label}.")
 
 
 def run_gui(logger):
