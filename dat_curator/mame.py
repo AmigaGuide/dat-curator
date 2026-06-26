@@ -7,6 +7,7 @@ import zipfile
 from pathlib import Path
 
 from . import __version__
+from .result import RESULT_REVIEW_REQUIRED, SourceResult
 from .mame_deploy import deploy_selected_mame_entries
 from .yaml_utils import yaml_quote
 
@@ -771,9 +772,17 @@ def run_mame(logger, sources_dir, state_dir, project_root):
     #
 
     if changes_yaml.exists():
+        message = f"Review and delete this file before running again: {changes_yaml}"
+
         logger.log("MAME changes gate detected.")
-        logger.log(f"Review and delete this file before running again: {changes_yaml}")
-        return
+        logger.log(message)
+
+        return SourceResult(
+            source_name="mame",
+            source_label="MAME",
+            outcome=RESULT_REVIEW_REQUIRED,
+            message=message,
+        )
 
     #
     # Stage 2:

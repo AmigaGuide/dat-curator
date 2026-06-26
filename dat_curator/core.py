@@ -111,12 +111,15 @@ def run_source_command(command, logger):
                 "teknoparrot": run_teknoparrot,
             }
 
-            source_functions[command](
+            result = source_functions[command](
                 logger=logger,
                 sources_dir=SOURCES_DIR,
                 state_dir=STATE_DIR,
                 project_root=PROJECT_ROOT,
             )
+
+            if isinstance(result, SourceResult):
+                return result
 
         return SourceResult(
             source_name=command,

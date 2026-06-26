@@ -4,6 +4,7 @@ from html.parser import HTMLParser
 from urllib.parse import urljoin
 
 from . import __version__
+from .result import RESULT_REVIEW_REQUIRED, SourceResult
 from .mameref_deploy import deploy_selected_mameref_entries
 from .yaml_utils import yaml_quote
 
@@ -380,9 +381,17 @@ def run_mameref(logger, sources_dir, state_dir, project_root):
     inventory_json = state_dir / MAMEREF_STATE_JSON
 
     if changes_yaml.exists():
+        message = f"Review and delete this file before running again: {changes_yaml}"
+
         logger.log("MAME Reference Sets changes gate detected.")
-        logger.log(f"Review and delete this file before running again: {changes_yaml}")
-        return
+        logger.log(message)
+
+        return SourceResult(
+            source_name="mameref",
+            source_label="MAME Reference Sets",
+            outcome=RESULT_REVIEW_REQUIRED,
+            message=message,
+        )
 
     logger.progress("MAME Reference Sets: fetching inventory...")
     logger.log("Fetching Pleasuredome MAME Reference Sets page...")

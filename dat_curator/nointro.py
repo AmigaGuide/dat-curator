@@ -6,6 +6,7 @@ from urllib.parse import parse_qs, urljoin, urlparse
 import zipfile
 from pathlib import Path
 
+from .result import RESULT_REVIEW_REQUIRED, SourceResult
 from .nointro_deploy import deploy_selected_nointro_platforms, load_nointro_config
 from .yaml_utils import yaml_quote
 
@@ -867,9 +868,17 @@ def run_nointro(logger, sources_dir, state_dir, project_root):
     incoming_dir.mkdir(parents=True, exist_ok=True)
 
     if changes_yaml.exists():
+        message = f"Review and delete this file before running again: {changes_yaml}"
+
         logger.log("No-Intro changes gate detected.")
-        logger.log(f"Review and delete this file before running again: {changes_yaml}")
-        return
+        logger.log(message)
+
+        return SourceResult(
+            source_name="nointro",
+            source_label="No-Intro",
+            outcome=RESULT_REVIEW_REQUIRED,
+            message=message,
+        )
 
     if pending_inventory_json.exists():
         pending_inventory_json.replace(inventory_json)

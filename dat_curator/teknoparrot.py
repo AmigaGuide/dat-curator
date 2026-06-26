@@ -2,8 +2,9 @@ import json
 import urllib.request
 import re
 
-from .teknoparrot_deploy import deploy_selected_teknoparrot_entries
 from . import __version__
+from .result import RESULT_REVIEW_REQUIRED, SourceResult
+from .teknoparrot_deploy import deploy_selected_teknoparrot_entries
 
 
 TEKNOPARROT_API_URL = (
@@ -284,9 +285,17 @@ def run_teknoparrot(logger, sources_dir, state_dir, project_root):
     changes_yaml = sources_dir / TEKNOPARROT_CHANGES_YAML
 
     if changes_yaml.exists():
+        message = f"Review and delete this file before running again: {changes_yaml}"
+
         logger.log("TeknoParrot changes gate detected.")
-        logger.log(f"Review and delete this file before running again: {changes_yaml}")
-        return
+        logger.log(message)
+
+        return SourceResult(
+            source_name="teknoparrot",
+            source_label="TeknoParrot",
+            outcome=RESULT_REVIEW_REQUIRED,
+            message=message,
+        )
 
     logger.progress(
         "TeknoParrot: checking for updated release..."

@@ -645,8 +645,8 @@ def process_redump_dat_type(
 
     head = head_download_endpoint(url)
 
-    if head.get("error"):        
-        logger.progress(f"Redump: {platform} {label} metadata check failed.")                
+    if head.get("error"):
+        logger.progress(f"Redump: {platform} {label} metadata check failed.")
         logger.log(
             f"    Status: skipped - metadata check failed: {head['error']}"
         )
@@ -681,7 +681,7 @@ def process_redump_dat_type(
     destination = version_folder / online_filename
 
     if destination.exists():
-        logger.progress(f"Redump: {platform} {label} already obtained.")        
+        logger.progress(f"Redump: {platform} {label} already obtained.")
         logger.log("    Status: skipped - already obtained")
         return version_folder, False, None
 
@@ -728,10 +728,10 @@ def process_selected_redump_platforms(redump_yaml, inventory, project_root, logg
     sorted_platforms = sorted(selected_platforms, key=str.casefold)
 
     for index, platform in enumerate(sorted_platforms, start=1):
-        print()        
+        print()
         logger.progress(
             f"Redump: {index}/{len(sorted_platforms)} {platform}"
-        )                
+        )
         logger.log(f"Checking Redump platform: {platform}")
 
         platform_info = inventory["platforms"].get(platform)
@@ -775,7 +775,7 @@ def process_selected_redump_platforms(redump_yaml, inventory, project_root, logg
         if not main_dat_changed:
             logger.progress(
                 f"Redump: {platform} artefacts skipped because DAT is unchanged."
-            )                
+            )
             for artefact in get_all_related_artefacts(platform_info):
                 if artefact["type"] in ("datfile", "bios_datfile"):
                     continue
