@@ -49,3 +49,15 @@ sources:
   teknoparrot:
     overview: >
       TeknoParrot uses GitHub release assets and can deploy DAT and ToSort content where supported.
+
+review_gates:
+  generic:
+    title: Review required
+    summary: >
+      This source needs your attention before it can continue.
+
+      Review the options shown in this panel, save any required changes,
+      then mark the review as complete.
+
+    warning: >
+      The source will not run while review is required.

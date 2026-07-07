@@ -90,10 +90,7 @@ def get_source_status(source_name):
             enabled=True,
             status="Review required",
             detail=f"{changes_path} exists.",
-            next_action=(
-                "Review the options shown below, save any changes, "
-                "then mark the review as complete."
-            ),
+            next_action="Complete the review section below.",
             action_type="review_required",
             action_target=str(changes_path),
         )

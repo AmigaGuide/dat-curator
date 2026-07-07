@@ -58,9 +58,12 @@ class DatCuratorGUI:
         self.root.grid_columnconfigure(0, weight=1)
         self.root.grid_rowconfigure(1, weight=1)
         self.root.grid_rowconfigure(2, weight=0)
+
+        self.status_var = ctk.StringVar(value="Ready")
+
         button_frame = ctk.CTkFrame(self.root)
         button_frame.grid(row=0, column=0, sticky="ew", padx=10, pady=10)
-        button_frame.grid_columnconfigure(5, weight=1)
+        button_frame.grid_columnconfigure(7, weight=1)
 
         refresh_button = ctk.CTkButton(
             button_frame,
@@ -70,13 +73,29 @@ class DatCuratorGUI:
         )
         refresh_button.grid(row=0, column=0, padx=(0, 10), pady=5)
 
+        settings_button = ctk.CTkButton(
+            button_frame,
+            text="Settings",
+            width=120,
+            command=self.show_settings,
+        )
+        settings_button.grid(row=0, column=1, padx=(0, 10), pady=5)
+
+        about_button = ctk.CTkButton(
+            button_frame,
+            text="About",
+            width=100,
+            command=self.show_about,
+        )
+        about_button.grid(row=0, column=2, padx=(0, 10), pady=5)
+
         self.enable_button = ctk.CTkButton(
             button_frame,
             text="Enable source",
             width=150,
             command=lambda: self.set_current_source_enabled(True),
         )
-        self.enable_button.grid(row=0, column=1, padx=(0, 10), pady=5)
+        self.enable_button.grid(row=0, column=3, padx=(0, 10), pady=5)
 
         self.disable_button = ctk.CTkButton(
             button_frame,
@@ -84,7 +103,7 @@ class DatCuratorGUI:
             width=160,
             command=lambda: self.set_current_source_enabled(False),
         )
-        self.disable_button.grid(row=0, column=2, padx=(0, 10), pady=5)
+        self.disable_button.grid(row=0, column=4, padx=(0, 10), pady=5)
 
         self.discard_source_changes_button = ctk.CTkButton(
             button_frame,
@@ -95,7 +114,7 @@ class DatCuratorGUI:
 
         self.discard_source_changes_button.grid(
             row=0,
-            column=3,
+            column=5,
             padx=(0, 10),
             pady=5,
         )
@@ -106,7 +125,14 @@ class DatCuratorGUI:
             width=170,
             command=self.save_source_selection_changes,
         )
-        self.save_source_changes_button.grid(row=0, column=4, padx=(0, 10), pady=5)
+        self.save_source_changes_button.grid(row=0, column=6, padx=(0, 10), pady=5)
+
+        toolbar_status = ctk.CTkLabel(
+            button_frame,
+            textvariable=self.status_var,
+            anchor="e",
+        )
+        toolbar_status.grid(row=0, column=7, sticky="e", padx=(10, 8), pady=5)
 
         main_frame = ctk.CTkFrame(self.root)
         main_frame.grid(row=1, column=0, sticky="nsew", padx=10, pady=(0, 10))
@@ -121,8 +147,8 @@ class DatCuratorGUI:
 
         left_title = ctk.CTkLabel(
             self.left_panel,
-            text="Navigation",
-            font=ctk.CTkFont(weight="bold"),
+            text="Sources",
+            font=ctk.CTkFont(size=20, weight="bold"),
             anchor="w",
         )
         left_title.grid(row=0, column=0, sticky="ew", padx=12, pady=(10, 5))
@@ -136,8 +162,6 @@ class DatCuratorGUI:
         self.right_panel.grid_columnconfigure(0, weight=1)
         self.right_panel.grid_rowconfigure(1, weight=1)
 
-        self.status_var = ctk.StringVar(value="Ready")
-
         self.activity_log_frame = ctk.CTkFrame(self.root)
         self.activity_log_frame.grid(
             row=2,
@@ -147,10 +171,11 @@ class DatCuratorGUI:
             pady=(0, 10),
         )
 
-        self.activity_log_frame.grid_propagate(True)
+        self.activity_log_frame.grid_propagate(False)
+        self.activity_log_frame.configure(height=180)
 
         self.activity_log_frame.grid_columnconfigure(0, weight=1)
-        self.activity_log_frame.grid_rowconfigure(1, weight=0)
+        self.activity_log_frame.grid_rowconfigure(1, weight=1)
 
         activity_log_title = ctk.CTkLabel(
             self.activity_log_frame,
@@ -180,7 +205,7 @@ class DatCuratorGUI:
         self.activity_log_text = tk.Text(
             log_container,
             wrap="word",
-            height=5,
+            height=4,
             background=colours["text_bg"],
             foreground=colours["text_fg"],
             borderwidth=0,
@@ -210,12 +235,12 @@ class DatCuratorGUI:
 
         self.append_activity_log("GUI started.")
 
-        status_bar = ctk.CTkLabel(
-            self.root,
-            textvariable=self.status_var,
-            anchor="w",
-        )
-        status_bar.grid(row=3, column=0, sticky="ew", padx=10, pady=(0, 5))
+        #status_bar = ctk.CTkLabel(
+        #    self.root,
+        #    textvariable=self.status_var,
+        #    anchor="w",
+        #)
+        #status_bar.grid(row=3, column=0, sticky="ew", padx=10, pady=(0, 5))
 
     def set_status(self, message):
         """Update the GUI status bar message."""
@@ -244,7 +269,7 @@ class DatCuratorGUI:
         self.selected_source_label = None
 
         self.populate_left_panel()
-        self.show_settings()
+        self.show_welcome()
 
         self.save_source_changes_button.configure(state="disabled")
         self.discard_source_changes_button.configure(state="disabled")
@@ -255,17 +280,7 @@ class DatCuratorGUI:
         """Populate the left navigation panel."""
         self.clear_source_list()
 
-        settings_button = self.create_nav_button(
-            text="Settings",
-            command=self.show_settings,
-        )
-        settings_button.grid(row=0, column=0, sticky="ew", padx=4, pady=(4, 4))
-        self.left_buttons["settings"] = settings_button
-
-        spacer = ctk.CTkLabel(self.source_list, text="", height=12)
-        spacer.grid(row=1, column=0, sticky="ew")
-
-        for row_number, status in enumerate(self.source_statuses, start=2):
+        for row_number, status in enumerate(self.source_statuses, start=0):
             source_button = self.create_nav_button(
                 text=status.label,
                 command=lambda source_status=status: self.show_source(source_status),
@@ -395,7 +410,6 @@ class DatCuratorGUI:
         """Show global configuration settings."""
         self.selected_source_name = None
         self.selected_source_label = None
-        self.select_left_button("settings")
         self.update_source_action_buttons()
         self.discard_source_changes_button.configure(state="disabled")
         self.save_source_changes_button.configure(state="disabled")
@@ -692,7 +706,7 @@ class DatCuratorGUI:
 
         title = ctk.CTkLabel(
             self.right_panel,
-            text=f"Source: {status.label}",
+            text=status.label,
             font=ctk.CTkFont(size=20, weight="bold"),
             anchor="w",
         )
@@ -711,6 +725,13 @@ class DatCuratorGUI:
         )
 
         row_number += 1
+
+        if str(status.status).lower() == "review required":
+            row_number = self.create_review_gate_panel(
+                content,
+                row_number,
+                status,
+            )
 
         config_guidance = self.load_config_source_guidance(status.name)
 
@@ -1867,6 +1888,41 @@ class DatCuratorGUI:
         self.activity_log_text.see("end")
         self.activity_log_text.configure(state="disabled")
 
+    def load_review_gate_notes(self):
+        """Load generic GUI review-gate wording."""
+        gui_notes = self.load_gui_notes()
+
+        return self.get_first_config_value(
+            gui_notes,
+            [("review_gates", "generic")],
+        ) or {}
+
+    def create_review_gate_panel(self, parent, row_number, status):
+        """Create a GUI-facing review gate panel."""
+        notes = self.load_review_gate_notes()
+
+        title = notes.get("title", "Review required")
+        summary = notes.get(
+            "summary",
+            (
+                "This source needs your attention before it can continue.\n\n"
+                "Review the options shown in this panel, save any required "
+                "changes, then mark the review as complete."
+            ),
+        )
+        warning = notes.get(
+            "warning",
+            "The source will not run while review is required.",
+        )
+
+        text = (
+            f"{summary.strip()}\n\n"
+            f"{warning.strip()}"
+        )
+
+        self.create_section(parent, row_number, title, text)
+        return row_number + 2
+
     def create_source_action_card(self, parent, row_number, status):
         """Create a compact source summary and action card."""
         card = ctk.CTkFrame(parent)
@@ -2093,6 +2149,80 @@ class DatCuratorGUI:
                 break
 
         self.set_status(f"Review complete for {status.label}.")
+
+    def show_welcome(self):
+        """Show the default welcome page."""
+        self.selected_source_name = None
+        self.selected_source_label = None
+        self.update_source_action_buttons()
+
+        self.clear_right_panel()
+
+        title = ctk.CTkLabel(
+            self.right_panel,
+            text="Welcome to dat-curator",
+            font=ctk.CTkFont(size=20, weight="bold"),
+            anchor="w",
+        )
+        title.grid(row=0, column=0, sticky="ew", padx=16, pady=(16, 8))
+
+        content_outer, content = self.create_scrollable_content_panel(self.right_panel)
+        content_outer.grid(row=1, column=0, sticky="nsew", padx=16, pady=(0, 16))
+        content.grid_columnconfigure(0, weight=1)
+        content.grid_columnconfigure(1, weight=1)
+
+        self.create_section(
+            content,
+            0,
+            "Overview",
+            (
+                "dat-curator helps obtain, review, archive and deploy DAT files "
+                "for RomVault from supported preservation projects.\n\n"
+                "Use Sources to choose which DAT collections dat-curator should "
+                "manage. Use Settings to configure RomVault folders, archive "
+                "retention and safety options.\n\n"
+                "Sources marked as needing review require attention before they "
+                "can run."
+            ),
+        )
+
+        self.set_status("Welcome.")
+
+    def show_about(self):
+        """Show application information."""
+        self.selected_source_name = None
+        self.selected_source_label = None
+        self.update_source_action_buttons()
+
+        self.clear_right_panel()
+
+        title = ctk.CTkLabel(
+            self.right_panel,
+            text="About dat-curator",
+            font=ctk.CTkFont(size=20, weight="bold"),
+            anchor="w",
+        )
+        title.grid(row=0, column=0, sticky="ew", padx=16, pady=(16, 8))
+
+        content_outer, content = self.create_scrollable_content_panel(self.right_panel)
+        content_outer.grid(row=1, column=0, sticky="nsew", padx=16, pady=(0, 16))
+        content.grid_columnconfigure(0, weight=1)
+        content.grid_columnconfigure(1, weight=1)
+
+        self.create_section(
+            content,
+            0,
+            "dat-curator",
+            (
+                f"Version: {__version__}\n\n"
+                "dat-curator is a free DAT acquisition and deployment helper "
+                "for RomVault.\n\n"
+                "It supports Redump, No-Intro, MAME, MAME Reference Sets, "
+                "HBMAME, NonMAME and TeknoParrot."
+            ),
+        )
+
+        self.set_status("About dat-curator.")
 
 
 def run_gui(logger):
