@@ -18,6 +18,7 @@ from .source_selection_utils import (
 
 
 WINDOW_TITLE = f"dat-curator v{__version__}"
+WARNING_PREFIX = "\u26A0\uFE0E "
 
 
 class DatCuratorGUI:
@@ -36,6 +37,7 @@ class DatCuratorGUI:
         self.run_source_button = None
         self.source_action_labels = {}
         self.run_source_button = None
+        self.current_page = "welcome"
 
         self.root.title(WINDOW_TITLE)
         self.root.geometry("1100x600")
@@ -263,13 +265,30 @@ class DatCuratorGUI:
         self.append_activity_log("Refreshing source statuses.")
         self.set_status("Refreshing source statuses...")
 
+        previous_source_name = self.selected_source_name
+        previous_page = self.current_page
+
         self.source_statuses = get_all_source_statuses()
         self.current_selection_tree = []
-        self.selected_source_name = None
-        self.selected_source_label = None
 
         self.populate_left_panel()
-        self.show_welcome()
+
+        restored = False
+
+        if previous_source_name:
+            for status in self.source_statuses:
+                if status.name == previous_source_name:
+                    self.show_source(status)
+                    restored = True
+                    break
+
+        if not restored:
+            if previous_page == "settings":
+                self.show_settings()
+            elif previous_page == "about":
+                self.show_about()
+            else:
+                self.show_welcome()
 
         self.save_source_changes_button.configure(state="disabled")
         self.discard_source_changes_button.configure(state="disabled")
@@ -280,9 +299,19 @@ class DatCuratorGUI:
         """Populate the left navigation panel."""
         self.clear_source_list()
 
-        for row_number, status in enumerate(self.source_statuses, start=0):
+        sorted_statuses = sorted(
+            self.source_statuses,
+            key=lambda item: item.label.casefold(),
+        )
+
+        for row_number, status in enumerate(sorted_statuses, start=0):
+            display_label = status.label
+
+            if str(status.status).lower() == "review required":
+                display_label = f"{WARNING_PREFIX}{display_label}"
+
             source_button = self.create_nav_button(
-                text=status.label,
+                text=display_label,
                 command=lambda source_status=status: self.show_source(source_status),
             )
             source_button.grid(
@@ -408,6 +437,7 @@ class DatCuratorGUI:
 
     def show_settings(self):
         """Show global configuration settings."""
+        self.current_page = "settings"
         self.selected_source_name = None
         self.selected_source_label = None
         self.update_source_action_buttons()
@@ -697,6 +727,7 @@ class DatCuratorGUI:
             if not self.confirm_switch_away_from_dirty_source(status.label):
                 return
 
+        self.current_page = "source"
         self.selected_source_name = status.name
         self.selected_source_label = status.label
         self.select_left_button(status.name)
@@ -2152,6 +2183,7 @@ class DatCuratorGUI:
 
     def show_welcome(self):
         """Show the default welcome page."""
+        self.current_page = "welcome"
         self.selected_source_name = None
         self.selected_source_label = None
         self.update_source_action_buttons()
@@ -2190,6 +2222,7 @@ class DatCuratorGUI:
 
     def show_about(self):
         """Show application information."""
+        self.current_page = "about"
         self.selected_source_name = None
         self.selected_source_label = None
         self.update_source_action_buttons()
