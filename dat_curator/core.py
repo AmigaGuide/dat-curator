@@ -35,6 +35,7 @@ from .result import (
     SourceResult,
     log_run_summary,
     log_source_result,
+    save_source_result,
 )
 from .gui import run_gui
 
@@ -84,7 +85,7 @@ def run_redump(logger):
     )
 
 
-def run_source_command(command, logger):
+def _run_source_command(command, logger):
     source_label = SOURCE_LABELS[command]
 
     if not source_is_enabled(CONFIG_FILE, command):
@@ -198,6 +199,16 @@ def run_source_command(command, logger):
             outcome=outcome,
             message=message,
         )
+
+
+def run_source_command(command, logger):
+    """Run one source and persist its resulting runtime state."""
+    result = _run_source_command(command, logger)
+
+    if isinstance(result, SourceResult):
+        save_source_result(STATE_DIR, result)
+
+    return result
 
 
 def run_all_sources(logger):

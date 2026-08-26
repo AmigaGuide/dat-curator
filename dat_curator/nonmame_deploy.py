@@ -4,6 +4,7 @@ import urllib.request
 import zipfile
 from pathlib import Path
 from urllib.parse import quote, unquote, urlparse
+import re
 
 from . import __version__
 from .utils import safe_folder_name, unquote_yaml_value
@@ -12,6 +13,76 @@ from .yaml_utils import load_yaml, remove_metadata_keys
 
 class NonMameDeploymentError(Exception):
     pass
+
+
+def normalise_nonmame_entry_name(name):
+    """Return a stable identity for known rolling NonMAME DAT entries."""
+
+    # FBNeo 1.0.0.3 is a rolling development build. Pleasuredome
+    # includes both a release date and Git revision in the DAT name.
+    #
+    # Example:
+    #   FBNeo 1.0.0.3 260723 GIT7a28a7d debug ROMs (split)
+    # becomes:
+    #   FBNeo 1.0.0.3 debug ROMs (split)
+    match = re.match(
+        r"^(FBNeo 1\.0\.0\.3)\s+\d{6}\s+GIT[0-9A-Fa-f]+\s+(.+)$",
+        name,
+    )
+
+    if match:
+        return f"{match.group(1)} {match.group(2)}"
+
+    # Fruit Machines is identified by a dated snapshot.
+    #
+    # Example:
+    #   Fruit Machines (20251022)
+    # becomes:
+    #   Fruit Machines
+    match = re.match(
+        r"^(Fruit Machines)\s+\(\d{8}\)$",
+        name,
+    )
+
+    if match:
+        return match.group(1)
+
+    # Future Pinball and Visual Pinball are rolling dated snapshots.
+    # Pleasuredome currently includes an additional closing parenthesis
+    # in the displayed DAT names, so accept either one or two here.
+    #
+    # Examples:
+    #   Future Pinball (2026-07-15)
+    #   Future Pinball (2026-07-15))
+    # become:
+    #   Future Pinball
+    match = re.match(
+        r"^(Future Pinball|Visual Pinball)\s+\(\d{4}-\d{2}-\d{2}\)\)?$",
+        name,
+    )
+
+    if match:
+        return match.group(1)
+
+    # PinMAME 3.6.0 uses a rolling build number.
+    #
+    # Examples:
+    #   PinMAME 3.6.0-929 ROMs (split)
+    #   PinMAME 3.6.0-1227 ROMs (split)
+    # become:
+    #   PinMAME 3.6.0 ROMs (split)
+    #
+    # Other PinMAME versions, such as the historic 3.5 entry, are
+    # deliberately left unchanged.
+    match = re.match(
+        r"^(PinMAME 3\.6\.0)-\d+\s+(.+)$",
+        name,
+    )
+
+    if match:
+        return f"{match.group(1)} {match.group(2)}"
+
+    return name
 
 
 def encode_url_path(url):
@@ -24,6 +95,7 @@ def load_nonmame_config(config_path):
     datroot_parent = None
     nonmame_folder = None
     allow_datroot_cleanup = None
+    keep_versions = None
 
     current_section = []
 
@@ -59,6 +131,9 @@ def load_nonmame_config(config_path):
             elif path_key == ("safety", "allow_datroot_cleanup"):
                 allow_datroot_cleanup = value.casefold() == "true"
 
+            elif path_key == ("archive", "keep_versions"):
+                keep_versions = int(value)
+
     if datroot_parent is None:
         raise NonMameDeploymentError(
             "Unable to determine romvault.datroot_parent from config.yaml"
@@ -74,10 +149,16 @@ def load_nonmame_config(config_path):
             "Unable to determine safety.allow_datroot_cleanup from config.yaml"
         )
 
+    if keep_versions is None:
+        raise NonMameDeploymentError(
+            "Unable to determine archive.keep_versions from config.yaml"
+        )
+
     return {
         "datroot_parent": datroot_parent,
         "nonmame_folder": nonmame_folder,
         "allow_datroot_cleanup": allow_datroot_cleanup,
+        "keep_versions": keep_versions,
     }
 
 
@@ -131,7 +212,10 @@ def inventory_entries_by_name(inventory):
     entries = {}
 
     for entry in inventory.get("entries", []):
-        key = (entry["category"], entry["name"])
+        category = entry["category"]
+        stable_name = normalise_nonmame_entry_name(entry["name"])
+
+        key = (category, stable_name)
         entries[key] = entry
 
     return entries
@@ -157,6 +241,28 @@ def archive_folder_for_entry(archive_root, category, name):
     )
 
 
+def prune_nonmame_archive_folder(archive_folder, keep_versions, logger):
+    """Prune old NonMAME ZIP versions from one stable archive folder."""
+    if keep_versions == -1:
+        return
+
+    zip_files = sorted(
+        (
+            item
+            for item in archive_folder.iterdir()
+            if item.is_file() and item.suffix.lower() == ".zip"
+        ),
+        key=lambda item: item.stat().st_mtime,
+        reverse=True,
+    )
+
+    old_files = zip_files[keep_versions:]
+
+    for old_file in old_files:
+        old_file.unlink()
+        logger.log(f"  Removed old archive: {old_file.name}")
+
+
 def obtain_selected_nonmame_archives(selected, entries_by_name, archive_root, logger):
     archive_paths = {}
     archive_root.mkdir(parents=True, exist_ok=True)
@@ -166,7 +272,8 @@ def obtain_selected_nonmame_archives(selected, entries_by_name, archive_root, lo
 
     for name, selection in selected.items():
         category = selection["category"]
-        entry = entries_by_name.get((category, name))
+        stable_name = normalise_nonmame_entry_name(name)
+        entry = entries_by_name.get((category, stable_name))
 
         logger.log("")
         logger.log(f"Checking NonMAME DAT entry: {category} / {name}")
@@ -175,6 +282,9 @@ def obtain_selected_nonmame_archives(selected, entries_by_name, archive_root, lo
             raise NonMameDeploymentError(
                 f"Selected NonMAME entry not found in inventory: {category} / {name}"
             )
+
+        if entry["name"] != name:
+            logger.log(f"  Current upstream entry: {entry['name']}")
 
         url = entry.get("url")
         if not url:
@@ -185,7 +295,7 @@ def obtain_selected_nonmame_archives(selected, entries_by_name, archive_root, lo
         archive_folder = archive_folder_for_entry(
             archive_root=archive_root,
             category=category,
-            name=name,
+            name=stable_name,
         )
         archive_folder.mkdir(parents=True, exist_ok=True)
 
@@ -262,6 +372,29 @@ def deploy_selected_nonmame_entries(project_root, sources_dir, state_dir, logger
         archive_root=archive_root,
         logger=logger,
     )
+
+    logger.progress("NonMAME: applying archive retention policy...")
+    logger.log("")
+    logger.log(
+        "Applying NonMAME archive retention policy "
+        f"(keep_versions={config['keep_versions']})"
+    )
+
+    for name, selection in selected.items():
+        category = selection["category"]
+        stable_name = normalise_nonmame_entry_name(name)
+
+        archive_folder = archive_folder_for_entry(
+            archive_root=archive_root,
+            category=category,
+            name=stable_name,
+        )
+
+        prune_nonmame_archive_folder(
+            archive_folder=archive_folder,
+            keep_versions=config["keep_versions"],
+            logger=logger,
+        )
 
     logger.progress("NonMAME: deploying DATs...")
     logger.log("")

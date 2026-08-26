@@ -4,7 +4,10 @@ from html.parser import HTMLParser
 from urllib.parse import urljoin
 
 from . import __version__
-from .nonmame_deploy import deploy_selected_nonmame_entries
+from .nonmame_deploy import (
+    deploy_selected_nonmame_entries,
+    normalise_nonmame_entry_name,
+)
 from .yaml_utils import yaml_quote
 
 
@@ -283,14 +286,14 @@ def parse_nonmame_inventory(index_html, logger):
 
 
 def grouped_destination_mapping(entries):
+    """Build YAML mappings using stable identities for rolling DAT entries."""
     grouped = {}
 
     for entry in entries:
         category = entry["category"]
-        name = entry["name"]
-        destination = entry["destination_name"]
+        stable_name = normalise_nonmame_entry_name(entry["name"])
 
-        grouped.setdefault(category, {})[name] = destination
+        grouped.setdefault(category, {})[stable_name] = stable_name
 
     return grouped
 
