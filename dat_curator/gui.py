@@ -8,7 +8,7 @@ from pathlib import Path
 
 from . import __version__
 from .paths import CONFIG_FILE, GUI_NOTES_FILE, SOURCES_DIR
-from .status import get_all_source_statuses
+from .status import FAILURE_OUTCOMES, get_all_source_statuses
 from .utils import save_global_settings, set_source_enabled
 from .yaml_utils import load_yaml
 from .source_selection_utils import (
@@ -19,6 +19,7 @@ from .source_selection_utils import (
 
 WINDOW_TITLE = f"dat-curator v{__version__}"
 WARNING_PREFIX = "\u26A0\uFE0E "
+FAILURE_PREFIX = "\u2717 "
 
 
 class DatCuratorGUI:
@@ -157,7 +158,8 @@ class DatCuratorGUI:
 
         self.source_list = ctk.CTkScrollableFrame(self.left_panel)
         self.source_list.grid(row=1, column=0, sticky="nsew", padx=8, pady=(0, 8))
-        self.source_list.grid_columnconfigure(0, weight=1)
+        self.source_list.grid_columnconfigure(0, minsize=32)
+        self.source_list.grid_columnconfigure(1, weight=1)
 
         self.right_panel = ctk.CTkFrame(main_frame)
         self.right_panel.grid(row=0, column=1, sticky="nsew", pady=0)
@@ -278,7 +280,7 @@ class DatCuratorGUI:
         if previous_source_name:
             for status in self.source_statuses:
                 if status.name == previous_source_name:
-                    self.show_source(status)
+                    self.show_source(status, force_refresh=True)
                     restored = True
                     break
 
@@ -305,28 +307,47 @@ class DatCuratorGUI:
         )
 
         for row_number, status in enumerate(sorted_statuses, start=0):
-            display_label = status.label
+            indicator = ""
 
             if str(status.status).lower() == "review required":
-                display_label = f"{WARNING_PREFIX}{display_label}"
+                indicator = WARNING_PREFIX.strip()
+
+            elif status.enabled and status.last_outcome in FAILURE_OUTCOMES:
+                indicator = FAILURE_PREFIX.strip()
+
+            indicator_label = ctk.CTkLabel(
+                self.source_list,
+                text=indicator,
+                width=28,
+                anchor="w",
+            )
+            indicator_label.grid(
+                row=row_number,
+                column=0,
+                sticky="ew",
+                padx=(4, 0),
+                pady=(0, 4),
+            )
 
             source_button = self.create_nav_button(
-                text=display_label,
+                self.source_list,
+                text=status.label,
                 command=lambda source_status=status: self.show_source(source_status),
             )
             source_button.grid(
                 row=row_number,
-                column=0,
+                column=1,
                 sticky="ew",
-                padx=4,
+                padx=(0, 4),
                 pady=(0, 4),
             )
+
             self.left_buttons[status.name] = source_button
 
-    def create_nav_button(self, text, command):
+    def create_nav_button(self, parent, text, command):
         """Create a navigation button."""
         return ctk.CTkButton(
-            self.source_list,
+            parent,
             text=text,
             anchor="w",
             fg_color="transparent",
@@ -715,9 +736,14 @@ class DatCuratorGUI:
 
         self.set_status("Selected Settings.")
 
-    def show_source(self, status):
+    def show_source(self, status, force_refresh=False):
         """Show selected source details."""
-        if self.selected_source_name == status.name and not self.source_selection_dirty:
+
+        if (
+            self.selected_source_name == status.name
+            and not self.source_selection_dirty
+            and not force_refresh
+        ):
             return
 
         if (
@@ -759,6 +785,13 @@ class DatCuratorGUI:
 
         if str(status.status).lower() == "review required":
             row_number = self.create_review_gate_panel(
+                content,
+                row_number,
+                status,
+            )
+
+        elif status.last_outcome in FAILURE_OUTCOMES:
+            row_number = self.create_last_run_failure_panel(
                 content,
                 row_number,
                 status,
@@ -1928,6 +1961,42 @@ class DatCuratorGUI:
             [("review_gates", "generic")],
         ) or {}
 
+    def create_last_run_failure_panel(self, parent, row_number, status):
+        """Create a GUI-facing panel describing the last failed source run."""
+        outcome = status.last_outcome.replace("_", " ").title()
+
+        lines = [
+            f"Result: {outcome}",
+        ]
+
+        if status.last_message:
+            lines.extend([
+                "",
+                status.last_message,
+            ])
+
+        if status.last_details:
+            lines.append("")
+            lines.append("Details:")
+
+            for detail in status.last_details:
+                lines.append(f"- {detail}")
+
+        if status.last_recorded_at:
+            lines.extend([
+                "",
+                f"Recorded: {status.last_recorded_at}",
+            ])
+
+        self.create_section(
+            parent,
+            row_number,
+            "Last run failed",
+            "\n".join(lines),
+        )
+
+        return row_number + 2
+
     def create_review_gate_panel(self, parent, row_number, status):
         """Create a GUI-facing review gate panel."""
         notes = self.load_review_gate_notes()
@@ -1974,8 +2043,13 @@ class DatCuratorGUI:
         summary_rows = [
             ("Enabled:", enabled_text),
             ("Status:", status.status),
-            ("Next action:", status.next_action),
         ]
+
+        if status.last_outcome:
+            last_run_text = status.last_outcome.replace("_", " ").title()
+            summary_rows.append(("Last run:", last_run_text))
+
+        summary_rows.append(("Next action:", status.next_action))
 
         for index, (label_text, value_text) in enumerate(summary_rows):
             label = ctk.CTkLabel(
@@ -2010,7 +2084,7 @@ class DatCuratorGUI:
 
         button_row = ctk.CTkFrame(card, fg_color="transparent")
         button_row.grid(
-            row=3,
+            row=len(summary_rows),
             column=0,
             columnspan=2,
             sticky="w",
@@ -2095,11 +2169,6 @@ class DatCuratorGUI:
 
         finally:
             self.refresh_statuses()
-
-            for status in self.source_statuses:
-                if status.name == source_name:
-                    self.show_source(status)
-                    break
 
     def review_source_changes_placeholder(self):
         """Mark the selected source review gate as complete."""

@@ -4,6 +4,15 @@ from dataclasses import dataclass
 
 from .paths import CONFIG_FILE, SOURCES_DIR, STATE_DIR
 from .utils import source_is_enabled
+from .result import (
+    RESULT_ARCHIVE_FAILURE,
+    RESULT_CONFIG_FAILURE,
+    RESULT_DEPLOYMENT_FAILURE,
+    RESULT_METADATA_FAILURE,
+    RESULT_NETWORK_FAILURE,
+    RESULT_UNEXPECTED_FAILURE,
+    load_source_result,
+)
 
 
 SOURCE_LABELS = {
@@ -16,6 +25,14 @@ SOURCE_LABELS = {
     "teknoparrot": "TeknoParrot",
 }
 
+FAILURE_OUTCOMES = {
+    RESULT_NETWORK_FAILURE,
+    RESULT_METADATA_FAILURE,
+    RESULT_ARCHIVE_FAILURE,
+    RESULT_CONFIG_FAILURE,
+    RESULT_DEPLOYMENT_FAILURE,
+    RESULT_UNEXPECTED_FAILURE,
+}
 
 @dataclass
 class SourceStatus:
@@ -29,6 +46,10 @@ class SourceStatus:
     next_action: str
     action_type: str
     action_target: str | None = None
+    last_outcome: str | None = None
+    last_message: str | None = None
+    last_details: tuple[str, ...] = ()
+    last_recorded_at: str | None = None
 
 
 def source_config_path(source_name):
@@ -46,9 +67,25 @@ def source_inventory_path(source_name):
     return STATE_DIR / f"{source_name}_inventory.json"
 
 
+def get_last_result_metadata(source_name):
+    """Return persisted last-run result fields for a source."""
+    result = load_source_result(STATE_DIR, source_name)
+
+    if not result:
+        return {}
+
+    return {
+        "last_outcome": result.get("outcome"),
+        "last_message": result.get("message"),
+        "last_details": tuple(result.get("details", [])),
+        "last_recorded_at": result.get("recorded_at"),
+    }
+
+
 def get_source_status(source_name):
     """Return the derived workflow status for a single source."""
     label = SOURCE_LABELS[source_name]
+    result_metadata = get_last_result_metadata(source_name)
 
     if not CONFIG_FILE.exists():
         return SourceStatus(
@@ -63,6 +100,7 @@ def get_source_status(source_name):
             ),
             action_type="edit_config",
             action_target=str(CONFIG_FILE),
+            **result_metadata,
         )
 
     enabled = source_is_enabled(CONFIG_FILE, source_name)
@@ -80,6 +118,7 @@ def get_source_status(source_name):
             ),
             action_type="edit_config",
             action_target=str(CONFIG_FILE),
+            **result_metadata,
         )
 
     changes_path = source_changes_path(source_name)
@@ -93,6 +132,7 @@ def get_source_status(source_name):
             next_action="Complete the review section below.",
             action_type="review_required",
             action_target=str(changes_path),
+            **result_metadata,
         )
 
     config_path = source_config_path(source_name)
@@ -109,6 +149,7 @@ def get_source_status(source_name):
             ),
             action_type="run_source",
             action_target=source_name,
+            **result_metadata,
         )
 
     inventory_path = source_inventory_path(source_name)
@@ -122,6 +163,7 @@ def get_source_status(source_name):
             next_action="Run this source to generate or refresh its inventory data.",
             action_type="run_source",
             action_target=source_name,
+            **result_metadata,
         )
 
     return SourceStatus(
@@ -133,6 +175,7 @@ def get_source_status(source_name):
         next_action="Run this source when you want to check for updates.",
         action_type="run_source",
         action_target=source_name,
+        **result_metadata,
     )
 
 
