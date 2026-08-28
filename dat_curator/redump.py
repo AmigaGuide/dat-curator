@@ -24,8 +24,7 @@ from .result import (
 )
 
 
-PRIMARY_URL = "http://redump.org/downloads/"
-MIRROR_URL = None
+PRIMARY_URL = "https://redump.info/downloads"
 
 CACHE_MAX_AGE_SECONDS = 24 * 60 * 60
 
@@ -35,62 +34,55 @@ REDUMP_CACHE_HTML = "redump_downloads.html"
 REDUMP_CACHE_META_JSON = "redump_downloads_cache.json"
 REDUMP_STATE_JSON = "redump_inventory.json"
 
-SUPPORTED_COLUMNS = {
-    "Cuesheets": "content",
-    "Datfiles": "datfile",
-    "BIOS Datfiles": "bios_datfile",
-}
-
-IGNORED_COLUMNS = {
-    "Subchannels",
-    "Disc Keys",
+IGNORED_DOWNLOAD_TYPES = {
+    "SBI",
 }
 
 
 class RedumpDownloadsParser(HTMLParser):
     def __init__(self):
         super().__init__()
-        self.in_statistics_table = False
+
+        self.current_section = "systems"
+
+        self.in_table = False
+        self.in_row = False
         self.in_cell = False
-        self.in_header = False
+        self.in_heading = False
 
         self.current_row = []
         self.current_cell_text = []
         self.current_cell_links = []
 
-        self.headers = []
-        self.rows = []
+        self.tables = {
+            "systems": [],
+            "bios": [],
+        }
 
-        self._table_depth = 0
         self._current_link = None
         self._current_link_text = []
 
     def handle_starttag(self, tag, attrs):
         attrs = dict(attrs)
 
-        if tag == "table" and attrs.get("class") == "statistics":
-            self.in_statistics_table = True
-            self._table_depth = 1
-            return
-
-        if not self.in_statistics_table:
+        if tag in ("h1", "h2", "h3", "h4", "h5", "h6"):
+            self.in_heading = True
+            self.current_cell_text = []
             return
 
         if tag == "table":
-            self._table_depth += 1
+            self.in_table = True
+            return
 
-        elif tag == "tr":
+        if not self.in_table:
+            return
+
+        if tag == "tr":
+            self.in_row = True
             self.current_row = []
 
-        elif tag == "td":
+        elif tag in ("td", "th"):
             self.in_cell = True
-            self.in_header = False
-            self.current_cell_text = []
-            self.current_cell_links = []
-
-        elif tag == "th":
-            self.in_cell = True
-            self.in_header = True
             self.current_cell_text = []
             self.current_cell_links = []
 
@@ -99,6 +91,9 @@ class RedumpDownloadsParser(HTMLParser):
             self._current_link_text = []
 
     def handle_data(self, data):
+        if self.in_heading:
+            self.current_cell_text.append(data)
+
         if self.in_cell:
             self.current_cell_text.append(data)
 
@@ -106,7 +101,17 @@ class RedumpDownloadsParser(HTMLParser):
             self._current_link_text.append(data)
 
     def handle_endtag(self, tag):
-        if not self.in_statistics_table:
+        if tag in ("h1", "h2", "h3", "h4", "h5", "h6") and self.in_heading:
+            heading = " ".join("".join(self.current_cell_text).split())
+
+            if heading.casefold() == "bios":
+                self.current_section = "bios"
+
+            self.in_heading = False
+            self.current_cell_text = []
+            return
+
+        if not self.in_table:
             return
 
         if tag == "a":
@@ -117,6 +122,7 @@ class RedumpDownloadsParser(HTMLParser):
                         "href": self._current_link,
                     }
                 )
+
             self._current_link = None
             self._current_link_text = []
 
@@ -126,29 +132,23 @@ class RedumpDownloadsParser(HTMLParser):
             self.current_row.append(
                 {
                     "text": text,
-                    "links": self.current_cell_links,
-                    "is_header": self.in_header,
+                    "links": list(self.current_cell_links),
                 }
             )
 
             self.in_cell = False
-            self.in_header = False
             self.current_cell_text = []
             self.current_cell_links = []
 
         elif tag == "tr":
             if self.current_row:
-                if all(cell["is_header"] for cell in self.current_row):
-                    self.headers = [cell["text"] for cell in self.current_row]
-                else:
-                    self.rows.append(self.current_row)
+                self.tables[self.current_section].append(self.current_row)
 
             self.current_row = []
+            self.in_row = False
 
         elif tag == "table":
-            self._table_depth -= 1
-            if self._table_depth <= 0:
-                self.in_statistics_table = False
+            self.in_table = False
 
 
 def fetch_with_progress(url, logger, timeout_seconds=600):
@@ -196,8 +196,8 @@ def check_redump_homepage(logger):
 
     try:
         request = urllib.request.Request(
-            PRIMARY_URL.replace("/downloads/", "/"),
-            headers={"User-Agent": "dat-curator/0.1"},
+            "https://redump.info/",
+            headers={"User-Agent": f"dat-curator/{__version__}"},
         )
 
         with urllib.request.urlopen(request, timeout=30) as response:
@@ -216,7 +216,7 @@ def check_redump_homepage(logger):
 def fetch_url(url, timeout=120):
     request = urllib.request.Request(
         url,
-        headers={"User-Agent": "dat-curator/0.1"},
+        headers={"User-Agent": f"dat-curator/{__version__}"},
     )
 
     with urllib.request.urlopen(request, timeout=timeout) as response:
@@ -294,19 +294,21 @@ def parse_redump_inventory(html, base_url):
         "source": "Redump",
         "primary_url": PRIMARY_URL,
         "base_url": base_url,
-        "supported_columns": sorted(SUPPORTED_COLUMNS.values()),
-        "ignored_columns": sorted(IGNORED_COLUMNS),
+        "dat_variants": [
+            "standard",
+            "serial_version",
+        ],
+        "ignored_download_types": sorted(IGNORED_DOWNLOAD_TYPES),
         "platforms": {},
     }
 
-    headers = parser.headers
-
-    for row in parser.rows:
-        if not row:
+    for row in parser.tables["systems"]:
+        if len(row) < 2:
             continue
 
         platform = row[0]["text"]
-        if not platform:
+
+        if not platform or platform.casefold() == "system":
             continue
 
         platform_info = {
@@ -314,35 +316,86 @@ def parse_redump_inventory(html, base_url):
             "unsupported": {},
         }
 
-        for index, cell in enumerate(row[1:], start=1):
-            if index >= len(headers):
-                continue
+        for link in row[1]["links"]:
+            link_text = link["text"].strip()
+            link_url = urljoin(base_url, link["href"])
 
-            column_name = headers[index]
-
-            if not cell["links"]:
-                continue
-
-            links = [
-                {
-                    "text": link["text"],
-                    "url": urljoin(base_url, link["href"]),
+            if link_text == "Dat":
+                platform_info["available"]["datfile"] = {
+                    "standard": {
+                        "text": link_text,
+                        "url": link_url,
+                    }
                 }
-                for link in cell["links"]
-            ]
 
-            if column_name == "Cuesheets":
-                for link in links:
-                    artefact_type = classify_content_link(link)
-                    platform_info["available"].setdefault(artefact_type, []).append(link)
+            elif link_text == "Dat + Serial/Version":
+                platform_info["available"].setdefault(
+                    "datfile",
+                    {}
+                )["serial_version"] = {
+                    "text": link_text,
+                    "url": link_url,
+                }
 
-            elif column_name in SUPPORTED_COLUMNS:
-                platform_info["available"][SUPPORTED_COLUMNS[column_name]] = links
+            elif link_text == "Cuesheets":
+                platform_info["available"].setdefault(
+                    "cuesheets",
+                    []
+                ).append(
+                    {
+                        "text": link_text,
+                        "url": link_url,
+                    }
+                )
+
+            elif link_text in IGNORED_DOWNLOAD_TYPES:
+                continue
 
             else:
-                platform_info["unsupported"][column_name] = links
+                platform_info["unsupported"].setdefault(
+                    link_text,
+                    []
+                ).append(
+                    {
+                        "text": link_text,
+                        "url": link_url,
+                    }
+                )
 
         inventory["platforms"][platform] = platform_info
+
+    for row in parser.tables["bios"]:
+        if len(row) < 2:
+            continue
+
+        platform = row[0]["text"]
+
+        if not platform or platform.casefold() == "system":
+            continue
+
+        platform_info = inventory["platforms"].setdefault(
+            platform,
+            {
+                "available": {},
+                "unsupported": {},
+            },
+        )
+
+        for link in row[1]["links"]:
+            link_text = link["text"].strip()
+
+            if link_text != "Dat":
+                continue
+
+            platform_info["available"].setdefault(
+                "bios_datfile",
+                []
+            ).append(
+                {
+                    "text": link_text,
+                    "url": urljoin(base_url, link["href"]),
+                }
+            )
 
     return inventory
 
@@ -372,56 +425,46 @@ def yaml_list(items, indent=4):
 
 
 def write_first_run_redump_yaml(path, supported_platforms, unavailable_platforms):
-    content = f"""# dat-curator Redump configuration
+    data = {
+        "source": {
+            "name": "Redump",
+            "primary_url": PRIMARY_URL,
+            "generated_from": "live Redump downloads inventory",
+            "review_required": True,
+        },
+        "settings": {
+            "dat_variant": "standard",
+        },
+        "guidance": {
+            "first_run": (
+                "Move wanted platforms from skip.platforms to download.platforms. "
+                "Choose the required DAT variant in settings.dat_variant. "
+                "Then delete redump_changes.yaml and run dat-curator again."
+            ),
+            "supported_content": (
+                "Redump DAT files, BIOS DAT files, and Cuesheets."
+            ),
+            "ignored_content": (
+                "Redump SBI files."
+            ),
+        },
+        "download": {
+            "platforms": [],
+        },
+        "skip": {
+            "platforms": supported_platforms,
+        },
+        "unavailable": {
+            "platforms": unavailable_platforms,
+        },
+        "romvault": {
+            "romset_folder": "Redump",
+            "bios_folder": "BIOS",
+        },
+    }
 
-source:
-  name: "Redump"
-  primary_url: "{PRIMARY_URL}"
-
-  guidance_notes: >
-    Redump provides optical disc preservation DAT files.
-
-    This file is created during the first Redump run. All available
-    platforms are placed in the skip section by default. Move any
-    platforms you want dat-curator to obtain into the download section.
-
-    Selecting a platform means dat-curator will obtain all supported
-    Redump content for that platform.
-
-  supported_content: >
-    dat-curator currently supports Redump Datfiles, BIOS Datfiles,
-    Cuesheets, and GDI files where Redump offers them.
-
-  ignored_content: >
-    Redump Subchannels and Disc Keys are intentionally ignored.
-
-download:
-  guidance_notes: >
-    Platforms listed here will be downloaded and deployed.
-    On first run this section is empty. Move wanted platforms here
-    from the skip section.
-
-  platforms:
-{yaml_list([], indent=4)}
-
-skip:
-  guidance_notes: >
-    Platforms listed here are available from Redump but will not be
-    downloaded. Move platforms from here to download if you want them.
-
-  platforms:
-{yaml_list(supported_platforms, indent=4)}
-
-unavailable:
-  guidance_notes: >
-    Platforms listed here are shown on Redump but currently have no
-    supported downloadable content for dat-curator to obtain.
-
-  platforms:
-{yaml_list(unavailable_platforms, indent=4)}
-"""
-
-    path.write_text(content, encoding="utf-8")
+    with open(path, "w", encoding="utf-8") as file:
+        yaml.safe_dump(data, file, sort_keys=False, allow_unicode=True)
 
 
 def write_first_run_changes_yaml(path):
@@ -475,6 +518,31 @@ def parse_redump_platform_list(path, section_name):
     section = config.get(section_name, {})
 
     return section.get("platforms", [])
+
+
+def parse_redump_dat_variant(path):
+    """Return and validate the configured Redump DAT variant."""
+    if not path.exists():
+        return "standard"
+
+    with path.open("r", encoding="utf-8") as file:
+        config = yaml.safe_load(file) or {}
+
+    settings = config.get("settings", {})
+    dat_variant = settings.get("dat_variant", "standard")
+
+    valid_variants = {
+        "standard",
+        "serial_version",
+    }
+
+    if dat_variant not in valid_variants:
+        raise ValueError(
+            "Redump settings.dat_variant must be "
+            '"standard" or "serial_version".'
+        )
+
+    return dat_variant
 
 
 def get_content_disposition_filename(headers):
@@ -566,7 +634,10 @@ def latest_local_dat_file(platform_folder, artefact_type, logger=None):
                     return filename, extract_version_from_filename(filename)
 
             elif artefact_type == "bios_datfile":
-                if " BIOS Datfile " in filename:
+                if (
+                    " BIOS Datfile " in filename
+                    or " BIOS Images " in filename
+                ):
                     return filename, extract_version_from_filename(filename)
 
     return None, None
@@ -596,15 +667,27 @@ def version_folder_name(version):
 def download_file(url, destination, timeout=300):
     request = urllib.request.Request(
         url,
-        headers={"User-Agent": "dat-curator/0.1"},
+        headers={"User-Agent": f"dat-curator/{__version__}"},
     )
 
     with urllib.request.urlopen(request, timeout=timeout) as response:
         destination.write_bytes(response.read())
 
 
-def get_single_url(platform_info, artefact_type):
-    links = platform_info["available"].get(artefact_type, [])
+def get_single_url(platform_info, artefact_type, dat_variant="standard"):
+    available = platform_info["available"]
+
+    if artefact_type == "datfile":
+        variants = available.get("datfile", {})
+        selected = variants.get(dat_variant)
+
+        if not selected:
+            return None
+
+        return selected["url"]
+
+    links = available.get(artefact_type, [])
+
     if not links:
         return None
 
@@ -614,7 +697,7 @@ def get_single_url(platform_info, artefact_type):
 def get_all_related_artefacts(platform_info):
     artefacts = []
 
-    for artefact_type in ("datfile", "bios_datfile", "cuesheets", "gdi"):
+    for artefact_type in ("bios_datfile", "cuesheets"):
         for link in platform_info["available"].get(artefact_type, []):
             artefacts.append(
                 {
@@ -633,8 +716,13 @@ def process_redump_dat_type(
     artefact_type,
     label,
     logger,
+    dat_variant="standard",
 ):
-    url = get_single_url(platform_info, artefact_type)
+    url = get_single_url(
+        platform_info,
+        artefact_type,
+        dat_variant=dat_variant,
+    )
 
     if not url:
         return None, False, False
@@ -655,7 +743,13 @@ def process_redump_dat_type(
     online_filename = head["filename"]
     online_version = extract_version_from_filename(online_filename)
 
-    platform_folder = archive_root / redump_archive_folder_name(platform, artefact_type)
+    platform_folder = archive_root / redump_archive_folder_name(
+        platform,
+        artefact_type,
+    )
+
+    if artefact_type == "datfile":
+        platform_folder = platform_folder / dat_variant
 
     local_filename, local_version = latest_local_dat_file(
         platform_folder,
@@ -705,6 +799,7 @@ def process_redump_dat_type(
 
 def process_selected_redump_platforms(redump_yaml, inventory, project_root, logger):
     selected_platforms = parse_redump_platform_list(redump_yaml, "download")
+    dat_variant = parse_redump_dat_variant(redump_yaml)
 
     if not selected_platforms:
         logger.log("No Redump platforms selected for download.")
@@ -723,6 +818,7 @@ def process_selected_redump_platforms(redump_yaml, inventory, project_root, logg
     error_outcomes = []
 
     logger.log("Loaded Redump configuration.")
+    logger.log(f"Redump DAT variant: {dat_variant}")
     logger.progress(f"Redump: {len(selected_platforms)} platforms selected.")
 
     sorted_platforms = sorted(selected_platforms, key=str.casefold)
@@ -747,6 +843,7 @@ def process_selected_redump_platforms(redump_yaml, inventory, project_root, logg
             artefact_type="datfile",
             label="DAT",
             logger=logger,
+            dat_variant=dat_variant,
         )
 
         if main_dat_error or main_version_folder is None:
@@ -859,8 +956,10 @@ def process_selected_redump_platforms(redump_yaml, inventory, project_root, logg
         deploy_selected_redump_platforms(
             project_root=project_root,
             selected_platforms=sorted_platforms,
+            dat_variant=dat_variant,
             logger=logger,
         )
+
     except DeploymentError as error:
         print()
         logger.log(f"Deployment failed: {error}")
@@ -944,6 +1043,26 @@ def platform_availability(inventory, platform):
     return "unavailable"
 
 
+def platform_supported_download_types(info):
+    """Return the supported Redump download types offered for a platform."""
+    available = info.get("available", {})
+    download_types = set()
+
+    for artefact_type, value in available.items():
+        if artefact_type == "datfile":
+            for variant in value:
+                download_types.add(f"datfile:{variant}")
+        else:
+            download_types.add(artefact_type)
+
+    return download_types
+
+
+def platform_unsupported_download_types(info):
+    """Return unsupported Redump download types offered for a platform."""
+    return set(info.get("unsupported", {}))
+
+
 def compare_redump_inventories(old_inventory, new_inventory):
     old_platforms = set(old_inventory["platforms"])
     new_platforms = set(new_inventory["platforms"])
@@ -952,8 +1071,12 @@ def compare_redump_inventories(old_inventory, new_inventory):
     removed = sorted(old_platforms - new_platforms)
 
     availability_changed = []
+    download_types_changed = []
 
     for platform in sorted(old_platforms & new_platforms):
+        old_info = old_inventory["platforms"][platform]
+        new_info = new_inventory["platforms"][platform]
+
         old_status = platform_availability(old_inventory, platform)
         new_status = platform_availability(new_inventory, platform)
 
@@ -966,10 +1089,39 @@ def compare_redump_inventories(old_inventory, new_inventory):
                 }
             )
 
+        old_supported = platform_supported_download_types(old_info)
+        new_supported = platform_supported_download_types(new_info)
+
+        old_unsupported = platform_unsupported_download_types(old_info)
+        new_unsupported = platform_unsupported_download_types(new_info)
+
+        supported_added = sorted(new_supported - old_supported)
+        supported_removed = sorted(old_supported - new_supported)
+
+        unsupported_added = sorted(new_unsupported - old_unsupported)
+        unsupported_removed = sorted(old_unsupported - new_unsupported)
+
+        if (
+            supported_added
+            or supported_removed
+            or unsupported_added
+            or unsupported_removed
+        ):
+            download_types_changed.append(
+                {
+                    "platform": platform,
+                    "supported_added": supported_added,
+                    "supported_removed": supported_removed,
+                    "unsupported_added": unsupported_added,
+                    "unsupported_removed": unsupported_removed,
+                }
+            )
+
     return {
         "added": added,
         "removed": removed,
         "availability_changed": availability_changed,
+        "download_types_changed": download_types_changed,
     }
 
 
@@ -978,6 +1130,7 @@ def redump_inventory_has_changes(changes):
         changes["added"]
         or changes["removed"]
         or changes["availability_changed"]
+        or changes["download_types_changed"]
     )
 
 
@@ -1019,6 +1172,30 @@ def write_redump_inventory_changes_gate(path, changes):
             lines.append(f'  - platform: "{escaped_platform}"\n')
             lines.append(f'    from: "{item["from"]}"\n')
             lines.append(f'    to: "{item["to"]}"\n')
+    else:
+        lines.append("  []\n")
+
+    lines.append("\ndownload_types_changed:\n")
+
+    if changes["download_types_changed"]:
+        for item in changes["download_types_changed"]:
+            escaped_platform = item["platform"].replace('"', '\\"')
+            lines.append(f'  - platform: "{escaped_platform}"\n')
+
+            for field in (
+                "supported_added",
+                "supported_removed",
+                "unsupported_added",
+                "unsupported_removed",
+            ):
+                lines.append(f"    {field}:\n")
+
+                if item[field]:
+                    for download_type in item[field]:
+                        escaped_type = download_type.replace('"', '\\"')
+                        lines.append(f'      - "{escaped_type}"\n')
+                else:
+                    lines.append("      []\n")
     else:
         lines.append("  []\n")
 

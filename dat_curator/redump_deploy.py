@@ -220,16 +220,16 @@ def ensure_folder(path):
 
 
 def classify_redump_file(filename):
-    if " BIOS Datfile " in filename:
+    if (
+        " BIOS Datfile " in filename
+        or " BIOS Images " in filename
+    ):
         return "bios_dat"
 
     if " Datfile " in filename:
         return "dat"
 
     if " Cuesheets " in filename:
-        return "artefact"
-
-    if " GDI Files " in filename:
         return "artefact"
 
     return "unknown"
@@ -425,7 +425,12 @@ def latest_version_folder(platform_archive_folder):
     return version_folders[0]
 
 
-def deploy_selected_redump_platforms(project_root, selected_platforms, logger):
+def deploy_selected_redump_platforms(
+    project_root,
+    selected_platforms,
+    dat_variant,
+    logger,
+):
     logger.progress("Redump: deploying selected platforms...")
     archive_root = project_root / "data" / "archive" / "redump"
 
@@ -448,7 +453,12 @@ def deploy_selected_redump_platforms(project_root, selected_platforms, logger):
     platforms = list(selected_platforms)
 
     for index, platform in enumerate(platforms, start=1):
-        platform_archive_folder = archive_root / redump_archive_folder_name(platform, "datfile")
+        platform_archive_folder = (
+            archive_root
+            / redump_archive_folder_name(platform, "datfile")
+            / dat_variant
+        )
+
         bios_archive_folder = archive_root / redump_archive_folder_name(platform, "bios_datfile")
 
         version_folder = latest_version_folder(platform_archive_folder)

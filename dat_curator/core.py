@@ -141,7 +141,13 @@ def _run_source_command(command, logger):
             details=[str(error)],
         )
 
-    except (yaml.YAMLError, json.JSONDecodeError, KeyError, TypeError) as error:
+    except (
+        yaml.YAMLError,
+        json.JSONDecodeError,
+        KeyError,
+        TypeError,
+        ValueError,
+    ) as error:
         return SourceResult(
             source_name=command,
             source_label=source_label,
