@@ -432,95 +432,79 @@ def deploy_selected_redump_entries(
     dat_variant,
     logger,
 ):
-    config = load_config()
-    redump_config = load_yaml(project_root / "config" / "sources" / "redump.yaml")
-
-    romvault_config = config.get("romvault", {})
-    redump_romvault = redump_config.get("romvault", {})
-
-    datroot_parent = romvault_config.get("datroot_parent")
-    tosort = romvault_config.get("tosort")
-
-    if not datroot_parent:
-        raise DeploymentError(
-            "RomVault DatRoot parent folder is not configured."
-        )
-
-    if not tosort:
-        raise DeploymentError(
-            "RomVault ToSort folder is not configured."
-        )
-
-    datroot_parent = Path(datroot_parent)
-    tosort = Path(tosort)
-
-    romset_folder = redump_romvault.get("romset_folder", "Redump")
-    bios_folder = redump_romvault.get("bios_folder", "BIOS")
-
-    redump_datroot = datroot_parent / romset_folder
-    redump_tosort = tosort / romset_folder
-
+    logger.progress("Redump: deploying selected entries...")
     archive_root = project_root / "data" / "archive" / "redump"
 
-    logger.progress("Redump: deploying selected entries.")
+    config_path = project_root / "config" / "config.yaml"
+    config = load_redump_config(config_path)
 
-    for system in sorted(selected_systems, key=str.casefold):
+    redump_root = (
+        Path(config["datroot_parent"])
+        / config["redump_folder"]
+    )
+
+    logger.log("")
+    logger.log("Deploying Redump DATs to RomVault...")
+    logger.log(f"Destination root: {redump_root}")
+
+    if config["allow_datroot_cleanup"]:
+        logger.log("Safety cleanup enabled for Redump deployment.")
+        clear_folder_contents(redump_root, logger)
+    else:
+        logger.log("Safety cleanup disabled for Redump deployment.")
+        logger.log(
+            "Existing files in the Redump DatRoot folder will not be removed."
+        )
+
+    for system in selected_systems:
         system_archive_folder = (
             archive_root
             / redump_archive_folder_name(system, "datfile")
             / dat_variant
         )
 
-        if not system_archive_folder.exists():
-            raise DeploymentError(
-                f"No Redump archive exists for selected System: {system}"
-            )
-
         version_folder = latest_version_folder(system_archive_folder)
 
-        if version_folder is None:
-            raise DeploymentError(
-                f"No Redump DAT version exists for selected System: {system}"
-            )
+        logger.log("")
+        logger.log(f"Deploying Redump System: {system}")
 
-        logger.progress(f"Redump: deploying System {system}.")
+        if version_folder is None:
+            logger.log("  Status: skipped - no archived System DAT found")
+            continue
+
+        logger.log(f"  Archive version: {version_folder.name}")
 
         deploy_redump_version_folder(
+            project_root=project_root,
             version_folder=version_folder,
-            datroot_destination=redump_datroot,
-            tosort_destination=redump_tosort,
-            bios_destination=None,
             copy_artefacts=True,
             logger=logger,
         )
 
-    for bios in sorted(selected_bios, key=str.casefold):
+    for bios in selected_bios:
         bios_archive_folder = (
             archive_root
             / redump_archive_folder_name(bios, "bios_datfile")
         )
 
-        if not bios_archive_folder.exists():
-            raise DeploymentError(
-                f"No Redump archive exists for selected BIOS: {bios}"
-            )
+        bios_version_folder = latest_version_folder(
+            bios_archive_folder
+        )
 
-        version_folder = latest_version_folder(bios_archive_folder)
+        logger.log("")
+        logger.log(f"Deploying Redump BIOS: {bios}")
 
-        if version_folder is None:
-            raise DeploymentError(
-                f"No Redump BIOS DAT version exists for selected BIOS: {bios}"
-            )
+        if bios_version_folder is None:
+            logger.log("  Status: skipped - no archived BIOS DAT found")
+            continue
 
-        logger.progress(f"Redump: deploying BIOS {bios}.")
+        logger.log(
+            f"  BIOS archive version: {bios_version_folder.name}"
+        )
 
         deploy_redump_version_folder(
-            version_folder=version_folder,
-            datroot_destination=redump_datroot,
-            tosort_destination=redump_tosort,
-            bios_destination=redump_datroot / bios_folder,
+            project_root=project_root,
+            version_folder=bios_version_folder,
             copy_artefacts=False,
             logger=logger,
         )
-
-    logger.progress("Redump: deployment complete.")

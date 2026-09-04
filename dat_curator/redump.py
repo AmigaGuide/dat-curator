@@ -528,11 +528,15 @@ def write_inventory_state(path, inventory, html_source):
     state = {
         "source": "Redump",
         "html_source": html_source,
-        "platform_count": len(inventory["platforms"]),
+        "system_count": len(inventory.get("systems", {})),
+        "bios_count": len(inventory.get("bios", {})),
         "inventory": inventory,
     }
 
-    path.write_text(json.dumps(state, indent=2, ensure_ascii=False), encoding="utf-8")
+    path.write_text(
+        json.dumps(state, indent=2, ensure_ascii=False),
+        encoding="utf-8",
+    )
 
 
 def load_inventory_state(path):
