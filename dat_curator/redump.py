@@ -5,13 +5,14 @@ import urllib.error
 import urllib.request
 import threading
 import yaml
+import shutil
 from email.message import Message
 from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import urljoin, urlparse, unquote
 from dat_curator import __version__
 
-from .redump_deploy import DeploymentError, deploy_selected_redump_platforms
+from .redump_deploy import DeploymentError, deploy_selected_redump_entries
 from .utils import redump_archive_folder_name
 from .result import (
     RESULT_COMPLETED,
@@ -299,19 +300,20 @@ def parse_redump_inventory(html, base_url):
             "serial_version",
         ],
         "ignored_download_types": sorted(IGNORED_DOWNLOAD_TYPES),
-        "platforms": {},
+        "systems": {},
+        "bios": {},
     }
 
     for row in parser.tables["systems"]:
         if len(row) < 2:
             continue
 
-        platform = row[0]["text"]
+        system = row[0]["text"]
 
-        if not platform or platform.casefold() == "system":
+        if not system or system.casefold() == "system":
             continue
 
-        platform_info = {
+        system_info = {
             "available": {},
             "unsupported": {},
         }
@@ -321,7 +323,7 @@ def parse_redump_inventory(html, base_url):
             link_url = urljoin(base_url, link["href"])
 
             if link_text == "Dat":
-                platform_info["available"]["datfile"] = {
+                system_info["available"]["datfile"] = {
                     "standard": {
                         "text": link_text,
                         "url": link_url,
@@ -329,18 +331,18 @@ def parse_redump_inventory(html, base_url):
                 }
 
             elif link_text == "Dat + Serial/Version":
-                platform_info["available"].setdefault(
+                system_info["available"].setdefault(
                     "datfile",
-                    {}
+                    {},
                 )["serial_version"] = {
                     "text": link_text,
                     "url": link_url,
                 }
 
             elif link_text == "Cuesheets":
-                platform_info["available"].setdefault(
+                system_info["available"].setdefault(
                     "cuesheets",
-                    []
+                    [],
                 ).append(
                     {
                         "text": link_text,
@@ -352,9 +354,9 @@ def parse_redump_inventory(html, base_url):
                 continue
 
             else:
-                platform_info["unsupported"].setdefault(
+                system_info["unsupported"].setdefault(
                     link_text,
-                    []
+                    [],
                 ).append(
                     {
                         "text": link_text,
@@ -362,55 +364,77 @@ def parse_redump_inventory(html, base_url):
                     }
                 )
 
-        inventory["platforms"][platform] = platform_info
+        inventory["systems"][system] = system_info
 
     for row in parser.tables["bios"]:
         if len(row) < 2:
             continue
 
-        platform = row[0]["text"]
+        bios = row[0]["text"]
 
-        if not platform or platform.casefold() == "system":
+        if not bios or bios.casefold() == "system":
             continue
 
-        platform_info = inventory["platforms"].setdefault(
-            platform,
-            {
-                "available": {},
-                "unsupported": {},
-            },
-        )
+        bios_info = {
+            "available": {},
+            "unsupported": {},
+        }
 
         for link in row[1]["links"]:
             link_text = link["text"].strip()
+            link_url = urljoin(base_url, link["href"])
 
-            if link_text != "Dat":
-                continue
+            if link_text == "Dat":
+                bios_info["available"].setdefault(
+                    "bios_datfile",
+                    [],
+                ).append(
+                    {
+                        "text": link_text,
+                        "url": link_url,
+                    }
+                )
 
-            platform_info["available"].setdefault(
-                "bios_datfile",
-                []
-            ).append(
-                {
-                    "text": link_text,
-                    "url": urljoin(base_url, link["href"]),
-                }
-            )
+            else:
+                bios_info["unsupported"].setdefault(
+                    link_text,
+                    [],
+                ).append(
+                    {
+                        "text": link_text,
+                        "url": link_url,
+                    }
+                )
+
+        inventory["bios"][bios] = bios_info
 
     return inventory
 
 
-def split_platforms(inventory):
-    supported = []
-    unavailable = []
+def split_redump_entries(inventory):
+    supported_systems = []
+    unavailable_systems = []
+    supported_bios = []
+    unavailable_bios = []
 
-    for platform, info in inventory["platforms"].items():
-        if info["available"]:
-            supported.append(platform)
+    for system, info in inventory["systems"].items():
+        if info.get("available", {}).get("datfile"):
+            supported_systems.append(system)
         else:
-            unavailable.append(platform)
+            unavailable_systems.append(system)
 
-    return sorted(supported), sorted(unavailable)
+    for bios, info in inventory["bios"].items():
+        if info.get("available", {}).get("bios_datfile"):
+            supported_bios.append(bios)
+        else:
+            unavailable_bios.append(bios)
+
+    return (
+        sorted(supported_systems, key=str.casefold),
+        sorted(unavailable_systems, key=str.casefold),
+        sorted(supported_bios, key=str.casefold),
+        sorted(unavailable_bios, key=str.casefold),
+    )
 
 
 def yaml_list(items, indent=4):
@@ -424,7 +448,13 @@ def yaml_list(items, indent=4):
     )
 
 
-def write_first_run_redump_yaml(path, supported_platforms, unavailable_platforms):
+def write_first_run_redump_yaml(
+    path,
+    supported_systems,
+    unavailable_systems,
+    supported_bios,
+    unavailable_bios,
+):
     data = {
         "source": {
             "name": "Redump",
@@ -437,25 +467,28 @@ def write_first_run_redump_yaml(path, supported_platforms, unavailable_platforms
         },
         "guidance": {
             "first_run": (
-                "Move wanted platforms from skip.platforms to download.platforms. "
-                "Choose the required DAT variant in settings.dat_variant. "
+                "Move wanted Systems and BIOS entries from skip to download. "
+                "Choose the required System DAT variant in settings.dat_variant. "
                 "Then delete redump_changes.yaml and run dat-curator again."
             ),
             "supported_content": (
-                "Redump DAT files, BIOS DAT files, and Cuesheets."
+                "Redump System DAT files, BIOS DAT files, and Cuesheets."
             ),
             "ignored_content": (
                 "Redump SBI files."
             ),
         },
         "download": {
-            "platforms": [],
+            "systems": [],
+            "bios": [],
         },
         "skip": {
-            "platforms": supported_platforms,
+            "systems": supported_systems,
+            "bios": supported_bios,
         },
         "unavailable": {
-            "platforms": unavailable_platforms,
+            "systems": unavailable_systems,
+            "bios": unavailable_bios,
         },
         "romvault": {
             "romset_folder": "Redump",
@@ -507,8 +540,8 @@ def load_inventory_state(path):
         return json.load(file)["inventory"]
 
 
-def parse_redump_platform_list(path, section_name):
-    """Return platform list from a Redump YAML section."""
+def parse_redump_entry_list(path, section_name, group_name):
+    """Return entries from a Redump YAML section and group."""
     if not path.exists():
         return []
 
@@ -517,7 +550,7 @@ def parse_redump_platform_list(path, section_name):
 
     section = config.get(section_name, {})
 
-    return section.get("platforms", [])
+    return section.get(group_name, [])
 
 
 def parse_redump_dat_variant(path):
@@ -697,7 +730,7 @@ def get_single_url(platform_info, artefact_type, dat_variant="standard"):
 def get_all_related_artefacts(platform_info):
     artefacts = []
 
-    for artefact_type in ("bios_datfile", "cuesheets"):
+    for artefact_type in ("cuesheets",):
         for link in platform_info["available"].get(artefact_type, []):
             artefacts.append(
                 {
@@ -797,86 +830,87 @@ def process_redump_dat_type(
     return version_folder, True, None
 
 
-def process_selected_redump_platforms(redump_yaml, inventory, project_root, logger):
-    selected_platforms = parse_redump_platform_list(redump_yaml, "download")
+def process_selected_redump_entries(redump_yaml, inventory, project_root, logger):
+    selected_systems = parse_redump_entry_list(
+        redump_yaml,
+        "download",
+        "systems",
+    )
+    selected_bios = parse_redump_entry_list(
+        redump_yaml,
+        "download",
+        "bios",
+    )
     dat_variant = parse_redump_dat_variant(redump_yaml)
 
-    if not selected_platforms:
-        logger.log("No Redump platforms selected for download.")
-        print("Edit config/sources/redump.yaml and move platforms into the download section.")
+    if not selected_systems and not selected_bios:
+        logger.log("No Redump Systems or BIOS entries selected for download.")
+        print(
+            "Edit config/sources/redump.yaml and move wanted Systems "
+            "or BIOS entries into the download section."
+        )
         return SourceResult(
             source_name="redump",
             source_label="Redump",
             outcome=RESULT_COMPLETED,
-            message="No Redump platforms selected for download.",
+            message="No Redump Systems or BIOS entries selected for download.",
         )
 
     archive_root = project_root / "data" / "archive" / "redump"
     archive_root.mkdir(parents=True, exist_ok=True)
 
-    changed_platforms = set()
     error_outcomes = []
 
+    sorted_systems = sorted(selected_systems, key=str.casefold)
+    sorted_bios = sorted(selected_bios, key=str.casefold)
+
     logger.log("Loaded Redump configuration.")
-    logger.log(f"Redump DAT variant: {dat_variant}")
-    logger.progress(f"Redump: {len(selected_platforms)} platforms selected.")
+    logger.log(f"Redump System DAT variant: {dat_variant}")
+    logger.progress(
+        f"Redump: {len(sorted_systems)} Systems and "
+        f"{len(sorted_bios)} BIOS entries selected."
+    )
 
-    sorted_platforms = sorted(selected_platforms, key=str.casefold)
-
-    for index, platform in enumerate(sorted_platforms, start=1):
+    for index, system in enumerate(sorted_systems, start=1):
         print()
         logger.progress(
-            f"Redump: {index}/{len(sorted_platforms)} {platform}"
+            f"Redump: System {index}/{len(sorted_systems)} {system}"
         )
-        logger.log(f"Checking Redump platform: {platform}")
+        logger.log(f"Checking Redump System: {system}")
 
-        platform_info = inventory["platforms"].get(platform)
-        if not platform_info:
-            logger.log("  Status: skipped - platform not found in Redump inventory")
+        system_info = inventory["systems"].get(system)
+
+        if not system_info:
+            logger.log(
+                "  Status: skipped - System not found in Redump inventory"
+            )
             error_outcomes.append(RESULT_METADATA_FAILURE)
             continue
 
-        main_version_folder, main_dat_changed, main_dat_error = process_redump_dat_type(
-            platform=platform,
-            platform_info=platform_info,
-            archive_root=archive_root,
-            artefact_type="datfile",
-            label="DAT",
-            logger=logger,
-            dat_variant=dat_variant,
+        main_version_folder, main_dat_changed, main_dat_error = (
+            process_redump_dat_type(
+                platform=system,
+                platform_info=system_info,
+                archive_root=archive_root,
+                artefact_type="datfile",
+                label="DAT",
+                logger=logger,
+                dat_variant=dat_variant,
+            )
         )
 
         if main_dat_error or main_version_folder is None:
-            error_outcomes.append(main_dat_error or RESULT_METADATA_FAILURE)
+            error_outcomes.append(
+                main_dat_error or RESULT_METADATA_FAILURE
+            )
             continue
-
-        if main_dat_changed:
-            changed_platforms.add(platform)
-
-        _, bios_dat_changed, bios_dat_error = process_redump_dat_type(
-            platform=platform,
-            platform_info=platform_info,
-            archive_root=archive_root,
-            artefact_type="bios_datfile",
-            label="bios_datfile",
-            logger=logger,
-        )
-
-        if bios_dat_error:
-            error_outcomes.append(bios_dat_error)
-            continue
-
-        if bios_dat_changed:
-            changed_platforms.add(platform)
 
         if not main_dat_changed:
             logger.progress(
-                f"Redump: {platform} artefacts skipped because DAT is unchanged."
+                f"Redump: {system} artefacts skipped because DAT is unchanged."
             )
-            for artefact in get_all_related_artefacts(platform_info):
-                if artefact["type"] in ("datfile", "bios_datfile"):
-                    continue
 
+            for artefact in get_all_related_artefacts(system_info):
                 logger.log(f"  {artefact['type']}:")
                 logger.log("    Status: skipped - DAT unchanged")
 
@@ -884,14 +918,11 @@ def process_selected_redump_platforms(redump_yaml, inventory, project_root, logg
 
         version_folder = main_version_folder
 
-        for artefact in get_all_related_artefacts(platform_info):
-            if artefact["type"] in ("datfile", "bios_datfile"):
-                continue
-
+        for artefact in get_all_related_artefacts(system_info):
             logger.log(f"  {artefact['type']}:")
             logger.log(f"    URL: {artefact['url']}")
             logger.progress(
-                f"Redump: checking {platform} {artefact['type']}."
+                f"Redump: checking {system} {artefact['type']}."
             )
 
             try:
@@ -904,7 +935,9 @@ def process_selected_redump_platforms(redump_yaml, inventory, project_root, logg
             artefact_filename = artefact_head["filename"]
 
             if not artefact_filename:
-                logger.log("    Status: failed - unable to determine filename")
+                logger.log(
+                    "    Status: failed - unable to determine filename"
+                )
                 error_outcomes.append(RESULT_METADATA_FAILURE)
                 continue
 
@@ -914,33 +947,79 @@ def process_selected_redump_platforms(redump_yaml, inventory, project_root, logg
                 logger.log("    Status: skipped - already obtained")
                 continue
 
-            logger.progress(f"Redump: downloading {platform} {artefact['type']}.")
+            logger.progress(
+                f"Redump: downloading {system} {artefact['type']}."
+            )
             logger.log("    Status: downloading")
 
             try:
-                download_file(artefact["url"], artefact_destination)
+                download_file(
+                    artefact["url"],
+                    artefact_destination,
+                )
             except (urllib.error.URLError, TimeoutError) as error:
                 logger.log(f"    Status: failed - {error}")
                 error_outcomes.append(RESULT_NETWORK_FAILURE)
                 continue
 
-            logger.progress(f"Redump: downloaded {platform} {artefact['type']}.")
+            logger.progress(
+                f"Redump: downloaded {system} {artefact['type']}."
+            )
             logger.log(f"    Saved to: {artefact_destination}")
+
+    for index, bios in enumerate(sorted_bios, start=1):
+        print()
+        logger.progress(
+            f"Redump: BIOS {index}/{len(sorted_bios)} {bios}"
+        )
+        logger.log(f"Checking Redump BIOS: {bios}")
+
+        bios_info = inventory["bios"].get(bios)
+
+        if not bios_info:
+            logger.log(
+                "  Status: skipped - BIOS not found in Redump inventory"
+            )
+            error_outcomes.append(RESULT_METADATA_FAILURE)
+            continue
+
+        _, _, bios_error = process_redump_dat_type(
+            platform=bios,
+            platform_info=bios_info,
+            archive_root=archive_root,
+            artefact_type="bios_datfile",
+            label="BIOS DAT",
+            logger=logger,
+        )
+
+        if bios_error:
+            error_outcomes.append(bios_error)
 
     if error_outcomes:
         print()
         logger.log("Redump processing completed with errors.")
-        logger.log("Deployment skipped to avoid updating RomVault from a partial source run.")
+        logger.log(
+            "Deployment skipped to avoid updating RomVault "
+            "from a partial source run."
+        )
 
         if RESULT_METADATA_FAILURE in error_outcomes:
             outcome = RESULT_METADATA_FAILURE
-            message = "Redump metadata could not be trusted for one or more selected platforms."
+            message = (
+                "Redump metadata could not be trusted for one or more "
+                "selected entries."
+            )
         elif RESULT_NETWORK_FAILURE in error_outcomes:
             outcome = RESULT_NETWORK_FAILURE
-            message = "Redump failed because one or more online resources were unavailable."
+            message = (
+                "Redump failed because one or more online resources "
+                "were unavailable."
+            )
         else:
             outcome = RESULT_METADATA_FAILURE
-            message = "Redump failed due to one or more source processing errors."
+            message = (
+                "Redump failed due to one or more source processing errors."
+            )
 
         return SourceResult(
             source_name="redump",
@@ -948,14 +1027,16 @@ def process_selected_redump_platforms(redump_yaml, inventory, project_root, logg
             outcome=outcome,
             message=message,
             details=[
-                "Deployment was skipped to avoid updating RomVault from a partial source run."
+                "Deployment was skipped to avoid updating RomVault "
+                "from a partial source run."
             ],
         )
 
     try:
-        deploy_selected_redump_platforms(
+        deploy_selected_redump_entries(
             project_root=project_root,
-            selected_platforms=sorted_platforms,
+            selected_systems=sorted_systems,
+            selected_bios=sorted_bios,
             dat_variant=dat_variant,
             logger=logger,
         )
@@ -979,24 +1060,42 @@ def process_selected_redump_platforms(redump_yaml, inventory, project_root, logg
     )
 
 
-def find_duplicate_platform_entries(redump_yaml):
-    sections = {
-        "download": parse_redump_platform_list(redump_yaml, "download"),
-        "skip": parse_redump_platform_list(redump_yaml, "skip"),
-        "unavailable": parse_redump_platform_list(redump_yaml, "unavailable"),
-    }
+def find_duplicate_redump_entries(redump_yaml):
+    duplicates = {}
 
-    platform_sections = {}
+    for group_name in ("systems", "bios"):
+        sections = {
+            "download": parse_redump_entry_list(
+                redump_yaml,
+                "download",
+                group_name,
+            ),
+            "skip": parse_redump_entry_list(
+                redump_yaml,
+                "skip",
+                group_name,
+            ),
+            "unavailable": parse_redump_entry_list(
+                redump_yaml,
+                "unavailable",
+                group_name,
+            ),
+        }
 
-    for section, platforms in sections.items():
-        for platform in platforms:
-            platform_sections.setdefault(platform, []).append(section)
+        entry_sections = {}
 
-    duplicates = {
-        platform: found_sections
-        for platform, found_sections in platform_sections.items()
-        if len(found_sections) > 1
-    }
+        for section, entries in sections.items():
+            for entry in entries:
+                entry_sections.setdefault(entry, []).append(section)
+
+        group_duplicates = {
+            entry: found_sections
+            for entry, found_sections in entry_sections.items()
+            if len(found_sections) > 1
+        }
+
+        if group_duplicates:
+            duplicates[group_name] = group_duplicates
 
     return duplicates
 
@@ -1010,19 +1109,24 @@ def write_redump_yaml_validation_gate(path, duplicates):
         'status: "redump_yaml_validation_failed"\n',
         "\n",
         "message: >\n",
-        "  Duplicate platform entries were found in redump.yaml.\n",
-        "  Each platform must appear in only one section: download, skip, or unavailable.\n",
+        "  Duplicate entries were found in redump.yaml.\n",
+        "  Each entry must appear in only one section within its group:\n",
+        "  download, skip, or unavailable.\n",
         "  Fix redump.yaml, then delete this file and run dat-curator again.\n",
         "\n",
         "duplicates:\n",
     ]
 
-    for platform, sections in sorted(duplicates.items()):
-        escaped_platform = platform.replace('"', '\\"')
-        lines.append(f'  - platform: "{escaped_platform}"\n')
-        lines.append("    sections:\n")
-        for section in sections:
-            lines.append(f'      - "{section}"\n')
+    for group_name, entries in sorted(duplicates.items()):
+        lines.append(f"  {group_name}:\n")
+
+        for entry, sections in sorted(entries.items(), key=lambda item: item[0].casefold()):
+            escaped_entry = entry.replace('"', '\\"')
+            lines.append(f'    - entry: "{escaped_entry}"\n')
+            lines.append("      sections:\n")
+
+            for section in sections:
+                lines.append(f'        - "{section}"\n')
 
     path.write_text("".join(lines), encoding="utf-8")
 
@@ -1031,9 +1135,7 @@ def platform_has_supported_content(info):
     return bool(info.get("available"))
 
 
-def platform_availability(inventory, platform):
-    info = inventory["platforms"].get(platform)
-
+def redump_entry_availability(info):
     if info is None:
         return "missing"
 
@@ -1063,75 +1165,128 @@ def platform_unsupported_download_types(info):
     return set(info.get("unsupported", {}))
 
 
-def compare_redump_inventories(old_inventory, new_inventory):
-    old_platforms = set(old_inventory["platforms"])
-    new_platforms = set(new_inventory["platforms"])
+def normalise_redump_inventory_groups(inventory):
+    """Return Redump inventory as independent Systems and BIOS groups."""
+    if "systems" in inventory and "bios" in inventory:
+        return {
+            "systems": inventory["systems"],
+            "bios": inventory["bios"],
+        }
 
-    added = sorted(new_platforms - old_platforms)
-    removed = sorted(old_platforms - new_platforms)
+    systems = {}
+    bios = {}
 
-    availability_changed = []
-    download_types_changed = []
+    for name, info in inventory.get("platforms", {}).items():
+        available = dict(info.get("available", {}))
+        unsupported = dict(info.get("unsupported", {}))
 
-    for platform in sorted(old_platforms & new_platforms):
-        old_info = old_inventory["platforms"][platform]
-        new_info = new_inventory["platforms"][platform]
+        bios_datfiles = available.pop("bios_datfile", None)
 
-        old_status = platform_availability(old_inventory, platform)
-        new_status = platform_availability(new_inventory, platform)
+        systems[name] = {
+            "available": available,
+            "unsupported": unsupported,
+        }
 
-        if old_status != new_status:
-            availability_changed.append(
-                {
-                    "platform": platform,
-                    "from": old_status,
-                    "to": new_status,
-                }
-            )
-
-        old_supported = platform_supported_download_types(old_info)
-        new_supported = platform_supported_download_types(new_info)
-
-        old_unsupported = platform_unsupported_download_types(old_info)
-        new_unsupported = platform_unsupported_download_types(new_info)
-
-        supported_added = sorted(new_supported - old_supported)
-        supported_removed = sorted(old_supported - new_supported)
-
-        unsupported_added = sorted(new_unsupported - old_unsupported)
-        unsupported_removed = sorted(old_unsupported - new_unsupported)
-
-        if (
-            supported_added
-            or supported_removed
-            or unsupported_added
-            or unsupported_removed
-        ):
-            download_types_changed.append(
-                {
-                    "platform": platform,
-                    "supported_added": supported_added,
-                    "supported_removed": supported_removed,
-                    "unsupported_added": unsupported_added,
-                    "unsupported_removed": unsupported_removed,
-                }
-            )
+        if bios_datfiles:
+            bios[name] = {
+                "available": {
+                    "bios_datfile": bios_datfiles,
+                },
+                "unsupported": {},
+            }
 
     return {
-        "added": added,
-        "removed": removed,
-        "availability_changed": availability_changed,
-        "download_types_changed": download_types_changed,
+        "systems": systems,
+        "bios": bios,
     }
 
 
+def compare_redump_inventories(old_inventory, new_inventory):
+    old_groups = normalise_redump_inventory_groups(old_inventory)
+    new_groups = normalise_redump_inventory_groups(new_inventory)
+
+    changes = {}
+
+    for group_name in ("systems", "bios"):
+        old_entries = old_groups[group_name]
+        new_entries = new_groups[group_name]
+
+        old_names = set(old_entries)
+        new_names = set(new_entries)
+
+        added = sorted(new_names - old_names, key=str.casefold)
+        removed = sorted(old_names - new_names, key=str.casefold)
+
+        availability_changed = []
+        download_types_changed = []
+
+        for entry in sorted(old_names & new_names, key=str.casefold):
+            old_info = old_entries[entry]
+            new_info = new_entries[entry]
+
+            old_status = redump_entry_availability(old_info)
+            new_status = redump_entry_availability(new_info)
+
+            if old_status != new_status:
+                availability_changed.append(
+                    {
+                        "entry": entry,
+                        "from": old_status,
+                        "to": new_status,
+                    }
+                )
+
+            old_supported = platform_supported_download_types(old_info)
+            new_supported = platform_supported_download_types(new_info)
+
+            old_unsupported = platform_unsupported_download_types(old_info)
+            new_unsupported = platform_unsupported_download_types(new_info)
+
+            supported_added = sorted(new_supported - old_supported)
+            supported_removed = sorted(old_supported - new_supported)
+
+            unsupported_added = sorted(new_unsupported - old_unsupported)
+            unsupported_removed = sorted(old_unsupported - new_unsupported)
+
+            if (
+                supported_added
+                or supported_removed
+                or unsupported_added
+                or unsupported_removed
+            ):
+                download_types_changed.append(
+                    {
+                        "entry": entry,
+                        "supported_added": supported_added,
+                        "supported_removed": supported_removed,
+                        "unsupported_added": unsupported_added,
+                        "unsupported_removed": unsupported_removed,
+                    }
+                )
+
+        changes[group_name] = {
+            "added": added,
+            "removed": removed,
+            "availability_changed": availability_changed,
+            "download_types_changed": download_types_changed,
+        }
+
+    return changes
+
+
 def redump_inventory_has_changes(changes):
-    return bool(
-        changes["added"]
-        or changes["removed"]
-        or changes["availability_changed"]
-        or changes["download_types_changed"]
-    )
+    for group_name in ("systems", "bios"):
+        group_changes = changes[group_name]
+
+        if (
+            group_changes["added"]
+            or group_changes["removed"]
+            or group_changes["availability_changed"]
+            or group_changes["download_types_changed"]
+        ):
+            return True
+
+    return False
 
 
 def write_redump_inventory_changes_gate(path, changes):
@@ -1144,68 +1299,438 @@ def write_redump_inventory_changes_gate(path, changes):
         "\n",
         "message: >\n",
         "  Changes were detected in the Redump downloads inventory.\n",
-        "  Review these changes, update redump.yaml if required, then delete this file\n",
-        "  and run dat-curator again.\n",
+        "  Review these changes before continuing.\n",
         "\n",
+        "changes:\n",
     ]
 
-    lines.append("added_platforms:\n")
-    if changes["added"]:
-        for platform in changes["added"]:
-            escaped = platform.replace('"', '\\"')
-            lines.append(f'  - "{escaped}"\n')
-    else:
-        lines.append("  []\n")
+    for group_name in ("systems", "bios"):
+        group_changes = changes[group_name]
 
-    lines.append("\nremoved_platforms:\n")
-    if changes["removed"]:
-        for platform in changes["removed"]:
-            escaped = platform.replace('"', '\\"')
-            lines.append(f'  - "{escaped}"\n')
-    else:
-        lines.append("  []\n")
+        lines.append(f"  {group_name}:\n")
 
-    lines.append("\navailability_changed:\n")
-    if changes["availability_changed"]:
-        for item in changes["availability_changed"]:
-            escaped_platform = item["platform"].replace('"', '\\"')
-            lines.append(f'  - platform: "{escaped_platform}"\n')
-            lines.append(f'    from: "{item["from"]}"\n')
-            lines.append(f'    to: "{item["to"]}"\n')
-    else:
-        lines.append("  []\n")
+        lines.append("    added:\n")
+        if group_changes["added"]:
+            for entry in group_changes["added"]:
+                escaped = entry.replace('"', '\\"')
+                lines.append(f'      - "{escaped}"\n')
+        else:
+            lines.append("      []\n")
 
-    lines.append("\ndownload_types_changed:\n")
+        lines.append("    removed:\n")
+        if group_changes["removed"]:
+            for entry in group_changes["removed"]:
+                escaped = entry.replace('"', '\\"')
+                lines.append(f'      - "{escaped}"\n')
+        else:
+            lines.append("      []\n")
 
-    if changes["download_types_changed"]:
-        for item in changes["download_types_changed"]:
-            escaped_platform = item["platform"].replace('"', '\\"')
-            lines.append(f'  - platform: "{escaped_platform}"\n')
+        lines.append("    availability_changed:\n")
+        if group_changes["availability_changed"]:
+            for item in group_changes["availability_changed"]:
+                escaped_entry = item["entry"].replace('"', '\\"')
+                lines.append(f'      - entry: "{escaped_entry}"\n')
+                lines.append(f'        from: "{item["from"]}"\n')
+                lines.append(f'        to: "{item["to"]}"\n')
+        else:
+            lines.append("      []\n")
 
-            for field in (
-                "supported_added",
-                "supported_removed",
-                "unsupported_added",
-                "unsupported_removed",
-            ):
-                lines.append(f"    {field}:\n")
+        lines.append("    download_types_changed:\n")
+        if group_changes["download_types_changed"]:
+            for item in group_changes["download_types_changed"]:
+                escaped_entry = item["entry"].replace('"', '\\"')
+                lines.append(f'      - entry: "{escaped_entry}"\n')
 
-                if item[field]:
-                    for download_type in item[field]:
-                        escaped_type = download_type.replace('"', '\\"')
-                        lines.append(f'      - "{escaped_type}"\n')
-                else:
-                    lines.append("      []\n")
-    else:
-        lines.append("  []\n")
+                for field in (
+                    "supported_added",
+                    "supported_removed",
+                    "unsupported_added",
+                    "unsupported_removed",
+                ):
+                    lines.append(f"        {field}:\n")
+
+                    if item[field]:
+                        for download_type in item[field]:
+                            escaped_type = download_type.replace('"', '\\"')
+                            lines.append(f'          - "{escaped_type}"\n')
+                    else:
+                        lines.append("          []\n")
+        else:
+            lines.append("      []\n")
 
     lines.append("\nrequired_action:\n")
     lines.append('  - "Review config/sources/redump_changes.yaml"\n')
-    lines.append('  - "Edit config/sources/redump.yaml if required"\n')
+    lines.append(
+        '  - "Reconcile the reported changes in config/sources/redump.yaml"\n'
+    )
     lines.append('  - "Delete config/sources/redump_changes.yaml"\n')
     lines.append('  - "Run dat-curator again"\n')
 
     path.write_text("".join(lines), encoding="utf-8")
+
+
+def migrate_legacy_redump_yaml(redump_yaml, inventory):
+    """Migrate legacy Redump platform lists to Systems and BIOS groups."""
+    if not redump_yaml.exists():
+        return False
+
+    with redump_yaml.open("r", encoding="utf-8") as file:
+        config = yaml.safe_load(file) or {}
+
+    sections = ("download", "skip", "unavailable")
+
+    uses_legacy_schema = any(
+        "platforms" in config.get(section_name, {})
+        for section_name in sections
+    )
+
+    if not uses_legacy_schema:
+        return False
+
+    guidance = config.setdefault("guidance", {})
+
+    guidance["first_run"] = (
+        "Move wanted Systems and BIOS entries from skip to download. "
+        "Choose the required System DAT variant in settings.dat_variant. "
+        "Then delete redump_changes.yaml and run dat-curator again."
+    )
+
+    guidance["supported_content"] = (
+        "Redump System DAT files, BIOS DAT files, and Cuesheets."
+    )
+
+    for section_name in sections:
+        section = config.setdefault(section_name, {})
+
+        legacy_platforms = section.pop("platforms", [])
+        section["systems"] = legacy_platforms
+
+    if "bios" in inventory:
+        bios_entries = sorted(
+            (
+                bios
+                for bios, info in inventory["bios"].items()
+                if info.get("available", {}).get("bios_datfile")
+            ),
+            key=str.casefold,
+        )
+    else:
+        bios_entries = sorted(
+            (
+                system
+                for system, info in inventory.get("platforms", {}).items()
+                if info.get("available", {}).get("bios_datfile")
+            ),
+            key=str.casefold,
+        )
+
+    config["download"]["bios"] = []
+    config["skip"]["bios"] = bios_entries
+    config["unavailable"]["bios"] = []
+
+    with redump_yaml.open("w", encoding="utf-8") as file:
+        yaml.safe_dump(
+            config,
+            file,
+            sort_keys=False,
+            allow_unicode=True,
+        )
+
+    return True
+
+
+def redump_graveyard_destination(graveyard_root, archive_folder_name):
+    """Return a non-conflicting graveyard destination folder."""
+    destination = graveyard_root / archive_folder_name
+
+    if not destination.exists():
+        return destination
+
+    timestamp = time.strftime("%Y%m%d_%H%M%S")
+    destination = graveyard_root / f"{archive_folder_name}__{timestamp}"
+
+    counter = 2
+
+    while destination.exists():
+        destination = graveyard_root / (
+            f"{archive_folder_name}__{timestamp}_{counter}"
+        )
+        counter += 1
+
+    return destination
+
+
+def reconcile_redump_added_entries(redump_yaml, redump_changes):
+    """Add newly discovered Redump entries to the appropriate skip group."""
+    if not redump_yaml.exists() or not redump_changes.exists():
+        return False
+
+    with redump_changes.open("r", encoding="utf-8") as file:
+        gate = yaml.safe_load(file) or {}
+
+    if gate.get("status") != "redump_inventory_changes_detected":
+        return False
+
+    changes = gate.get("changes", {})
+
+    with redump_yaml.open("r", encoding="utf-8") as file:
+        config = yaml.safe_load(file) or {}
+
+    changed = False
+
+    for group_name in ("systems", "bios"):
+        added_entries = (
+            changes.get(group_name, {}).get("added", []) or []
+        )
+
+        if not added_entries:
+            continue
+
+        download = config.setdefault("download", {}).setdefault(
+            group_name,
+            [],
+        )
+        skip = config.setdefault("skip", {}).setdefault(
+            group_name,
+            [],
+        )
+        unavailable = config.setdefault("unavailable", {}).setdefault(
+            group_name,
+            [],
+        )
+
+        existing_entries = set(download) | set(skip) | set(unavailable)
+
+        for entry in added_entries:
+            if entry in existing_entries:
+                continue
+
+            skip.append(entry)
+            existing_entries.add(entry)
+            changed = True
+
+        skip.sort(key=str.casefold)
+
+    if not changed:
+        return False
+
+    with redump_yaml.open("w", encoding="utf-8") as file:
+        yaml.safe_dump(
+            config,
+            file,
+            sort_keys=False,
+            allow_unicode=True,
+        )
+
+    return True
+
+
+def reconcile_redump_removed_entries(
+    project_root,
+    redump_yaml,
+    redump_changes,
+):
+    """Remove retired Redump entries and move archived content to the graveyard."""
+    if not redump_yaml.exists() or not redump_changes.exists():
+        return False
+
+    with redump_changes.open("r", encoding="utf-8") as file:
+        gate = yaml.safe_load(file) or {}
+
+    if gate.get("status") != "redump_inventory_changes_detected":
+        return False
+
+    changes = gate.get("changes", {})
+
+    with redump_yaml.open("r", encoding="utf-8") as file:
+        config = yaml.safe_load(file) or {}
+
+    archive_root = project_root / "data" / "archive" / "redump"
+    graveyard_root = (
+        project_root
+        / "data"
+        / "archive"
+        / "dat_graveyard"
+        / "redump"
+    )
+
+    changed = False
+
+    for group_name, artefact_type in (
+        ("systems", "datfile"),
+        ("bios", "bios_datfile"),
+    ):
+        removed_entries = (
+            changes.get(group_name, {}).get("removed", []) or []
+        )
+
+        for entry in removed_entries:
+            for section_name in ("download", "skip", "unavailable"):
+                section = config.setdefault(
+                    section_name,
+                    {},
+                ).setdefault(
+                    group_name,
+                    [],
+                )
+
+                if entry in section:
+                    section.remove(entry)
+                    changed = True
+
+            archive_folder_name = redump_archive_folder_name(
+                entry,
+                artefact_type,
+            )
+
+            source_folder = archive_root / archive_folder_name
+
+            if source_folder.exists():
+                graveyard_root.mkdir(
+                    parents=True,
+                    exist_ok=True,
+                )
+
+                destination = redump_graveyard_destination(
+                    graveyard_root,
+                    archive_folder_name,
+                )
+
+                shutil.move(
+                    str(source_folder),
+                    str(destination),
+                )
+
+                changed = True
+
+    if not changed:
+        return False
+
+    for section_name in ("download", "skip", "unavailable"):
+        for group_name in ("systems", "bios"):
+            entries = (
+                config
+                .setdefault(section_name, {})
+                .setdefault(group_name, [])
+            )
+            entries.sort(key=str.casefold)
+
+    with redump_yaml.open("w", encoding="utf-8") as file:
+        yaml.safe_dump(
+            config,
+            file,
+            sort_keys=False,
+            allow_unicode=True,
+        )
+
+    return True
+
+
+def complete_redump_review(
+    project_root,
+    redump_yaml,
+    redump_changes,
+):
+    """Reconcile supported Redump changes and clear the review gate."""
+    if not redump_changes.exists():
+        return False
+
+    with redump_changes.open("r", encoding="utf-8") as file:
+        gate = yaml.safe_load(file) or {}
+
+    if gate.get("status") != "redump_inventory_changes_detected":
+        return False
+
+    changes = gate.get("changes", {})
+
+    for group_name in ("systems", "bios"):
+        group_changes = changes.get(group_name, {})
+
+        if group_changes.get("availability_changed"):
+            return False
+
+        if group_changes.get("download_types_changed"):
+            return False
+
+    reconcile_redump_added_entries(
+        redump_yaml,
+        redump_changes,
+    )
+
+    reconcile_redump_removed_entries(
+        project_root,
+        redump_yaml,
+        redump_changes,
+    )
+
+    redump_changes.unlink()
+
+    return True
+
+
+def migrate_legacy_redump_changes_gate(path):
+    """Migrate an existing Redump review gate to Systems/BIOS format."""
+    if not path.exists():
+        return False
+
+    with path.open("r", encoding="utf-8") as file:
+        gate = yaml.safe_load(file) or {}
+
+    if gate.get("status") != "redump_inventory_changes_detected":
+        return False
+
+    if "changes" in gate:
+        return False
+
+    legacy_keys = {
+        "added_platforms",
+        "removed_platforms",
+        "availability_changed",
+        "download_types_changed",
+    }
+
+    if not any(key in gate for key in legacy_keys):
+        return False
+
+    system_changes = {
+        "added": gate.get("added_platforms", []) or [],
+        "removed": gate.get("removed_platforms", []) or [],
+        "availability_changed": [],
+        "download_types_changed": [],
+    }
+
+    for item in gate.get("availability_changed", []) or []:
+        system_changes["availability_changed"].append(
+            {
+                "entry": item.get("platform"),
+                "from": item.get("from"),
+                "to": item.get("to"),
+            }
+        )
+
+    for item in gate.get("download_types_changed", []) or []:
+        system_changes["download_types_changed"].append(
+            {
+                "entry": item.get("platform"),
+                "supported_added": item.get("supported_added", []) or [],
+                "supported_removed": item.get("supported_removed", []) or [],
+                "unsupported_added": item.get("unsupported_added", []) or [],
+                "unsupported_removed": item.get("unsupported_removed", []) or [],
+            }
+        )
+
+    changes = {
+        "systems": system_changes,
+        "bios": {
+            "added": [],
+            "removed": [],
+            "availability_changed": [],
+            "download_types_changed": [],
+        },
+    }
+
+    write_redump_inventory_changes_gate(path, changes)
+    return True
 
 
 def initialise_redump_first_run(sources_dir, cache_dir, state_dir, logger):
@@ -1214,6 +1739,30 @@ def initialise_redump_first_run(sources_dir, cache_dir, state_dir, logger):
     redump_yaml = sources_dir / REDUMP_YAML
     redump_changes = sources_dir / REDUMP_CHANGES_YAML
     redump_state = state_dir / REDUMP_STATE_JSON
+
+    if redump_yaml.exists() and redump_state.exists():
+        saved_inventory = load_inventory_state(redump_state)
+
+        migrated = migrate_legacy_redump_yaml(
+            redump_yaml,
+            saved_inventory,
+        )
+
+        if migrated:
+            logger.log(
+                "Migrated Redump configuration from platforms "
+                "to Systems and BIOS groups."
+            )
+
+    if redump_changes.exists():
+        migrated_gate = migrate_legacy_redump_changes_gate(
+            redump_changes,
+        )
+
+        if migrated_gate:
+            logger.log(
+                "Migrated Redump review gate to Systems and BIOS groups."
+            )
 
     if redump_changes.exists():
         logger.log("Redump changes gate detected.")
@@ -1233,12 +1782,19 @@ def initialise_redump_first_run(sources_dir, cache_dir, state_dir, logger):
         logger.log("Parsing Redump platform inventory...")
         inventory = parse_redump_inventory(html, base_url)
 
-        supported_platforms, unavailable_platforms = split_platforms(inventory)
+        (
+            supported_systems,
+            unavailable_systems,
+            supported_bios,
+            unavailable_bios,
+        ) = split_redump_entries(inventory)
 
         write_first_run_redump_yaml(
             redump_yaml,
-            supported_platforms=supported_platforms,
-            unavailable_platforms=unavailable_platforms,
+            supported_systems=supported_systems,
+            unavailable_systems=unavailable_systems,
+            supported_bios=supported_bios,
+            unavailable_bios=unavailable_bios,
         )
 
         write_first_run_changes_yaml(redump_changes)
@@ -1251,7 +1807,7 @@ def initialise_redump_first_run(sources_dir, cache_dir, state_dir, logger):
         print()
         print("Next step:")
         print("  Edit config/sources/redump.yaml")
-        print("  Move wanted platforms from skip to download")
+        print("  Move wanted Systems or BIOS entries from skip to download")
         print("  Delete config/sources/redump_changes.yaml")
         print("  Run dat-curator again")
         return SourceResult(
@@ -1266,13 +1822,13 @@ def initialise_redump_first_run(sources_dir, cache_dir, state_dir, logger):
             ],
         )
 
-    duplicates = find_duplicate_platform_entries(redump_yaml)
+    duplicates = find_duplicate_redump_entries(redump_yaml)
 
     if duplicates:
         write_redump_yaml_validation_gate(redump_changes, duplicates)
 
         print("Redump YAML validation failed.")
-        print("Duplicate platform entries were found in redump.yaml.")
+        print("Duplicate entries were found in redump.yaml.")
         print(f"Details written to: {redump_changes}")
         print()
         print("Fix redump.yaml, delete redump_changes.yaml, then run dat-curator again.")
@@ -1318,7 +1874,7 @@ def initialise_redump_first_run(sources_dir, cache_dir, state_dir, logger):
         inventory = new_inventory
         write_inventory_state(redump_state, inventory, html_source)
 
-    return process_selected_redump_platforms(
+    return process_selected_redump_entries(
         redump_yaml=redump_yaml,
         inventory=inventory,
         project_root=project_root,

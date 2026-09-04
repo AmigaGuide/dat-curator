@@ -8,6 +8,7 @@ from pathlib import Path
 
 from . import __version__
 from .paths import CONFIG_FILE, GUI_NOTES_FILE, SOURCES_DIR
+from .redump import complete_redump_review
 from .status import FAILURE_OUTCOMES, get_all_source_statuses
 from .utils import save_global_settings, set_source_enabled
 from .yaml_utils import load_yaml
@@ -1997,6 +1998,26 @@ class DatCuratorGUI:
 
         return row_number + 2
 
+    def load_source_review_changes(self, status):
+        """Load structured review-gate changes for the selected source."""
+        if not status.action_target:
+            return {}
+
+        changes_path = Path(status.action_target)
+
+        if not changes_path.exists():
+            return {}
+
+        try:
+            gate = load_yaml(changes_path)
+        except Exception:
+            return {}
+
+        if not isinstance(gate, dict):
+            return {}
+
+        return gate
+
     def create_review_gate_panel(self, parent, row_number, status):
         """Create a GUI-facing review gate panel."""
         notes = self.load_review_gate_notes()
@@ -2006,8 +2027,8 @@ class DatCuratorGUI:
             "summary",
             (
                 "This source needs your attention before it can continue.\n\n"
-                "Review the options shown in this panel, save any required "
-                "changes, then mark the review as complete."
+                "Review the changes shown below, save any required changes, "
+                "then mark the review as complete."
             ),
         )
         warning = notes.get(
@@ -2015,12 +2036,102 @@ class DatCuratorGUI:
             "The source will not run while review is required.",
         )
 
-        text = (
-            f"{summary.strip()}\n\n"
-            f"{warning.strip()}"
+        lines = [
+            summary.strip(),
+            "",
+            warning.strip(),
+        ]
+
+        if status.name == "redump":
+            gate = self.load_source_review_changes(status)
+            changes = gate.get("changes", {}) if isinstance(gate, dict) else {}
+
+            review_lines = []
+
+            for group_name, display_name in (
+                ("systems", "Systems"),
+                ("bios", "BIOS"),
+            ):
+                group_changes = changes.get(group_name, {}) or {}
+
+                added = group_changes.get("added", []) or []
+                removed = group_changes.get("removed", []) or []
+                availability_changed = (
+                    group_changes.get("availability_changed", []) or []
+                )
+                download_types_changed = (
+                    group_changes.get("download_types_changed", []) or []
+                )
+
+                if not (
+                    added
+                    or removed
+                    or availability_changed
+                    or download_types_changed
+                ):
+                    continue
+
+                review_lines.append("")
+                review_lines.append(display_name)
+
+                if added:
+                    review_lines.append(f"  Added ({len(added)}):")
+                    for entry in added:
+                        review_lines.append(f"    + {entry}")
+
+                if removed:
+                    review_lines.append(f"  Removed ({len(removed)}):")
+                    for entry in removed:
+                        review_lines.append(f"    - {entry}")
+
+                if availability_changed:
+                    review_lines.append(
+                        f"  Availability changed ({len(availability_changed)}):"
+                    )
+
+                    for item in availability_changed:
+                        entry = item.get("entry", "Unknown entry")
+                        old_value = item.get("from", "unknown")
+                        new_value = item.get("to", "unknown")
+
+                        review_lines.append(
+                            f"    {entry}: {old_value} -> {new_value}"
+                        )
+
+                if download_types_changed:
+                    review_lines.append(
+                        f"  Download types changed ({len(download_types_changed)}):"
+                    )
+
+                    for item in download_types_changed:
+                        entry = item.get("entry", "Unknown entry")
+                        review_lines.append(f"    {entry}")
+
+                        for field, label in (
+                            ("supported_added", "Supported added"),
+                            ("supported_removed", "Supported removed"),
+                            ("unsupported_added", "Unsupported added"),
+                            ("unsupported_removed", "Unsupported removed"),
+                        ):
+                            values = item.get(field, []) or []
+
+                            for value in values:
+                                review_lines.append(
+                                    f"      {label}: {value}"
+                                )
+
+            if review_lines:
+                lines.append("")
+                lines.append("Detected changes:")
+                lines.extend(review_lines)
+
+        self.create_section(
+            parent,
+            row_number,
+            title,
+            "\n".join(lines),
         )
 
-        self.create_section(parent, row_number, title, text)
         return row_number + 2
 
     def create_source_action_card(self, parent, row_number, status):
@@ -2211,8 +2322,7 @@ class DatCuratorGUI:
             "Mark review complete",
             (
                 f"Mark review complete for {status.label}?\n\n"
-                "Only continue if you have reviewed the options shown in this "
-                "panel and saved any required changes."
+                "Only continue if you have reviewed the changes shown in this panel."
             ),
         )
 
@@ -2221,20 +2331,59 @@ class DatCuratorGUI:
             return
 
         try:
-            if changes_path.exists():
-                changes_path.unlink()
-                self.logger.log(f"Review gate removed: {changes_path}")
-                self.append_activity_log(
-                    f"Marked review complete for: {status.label}."
+            if status.name == "redump":
+                redump_yaml = SOURCES_DIR / "redump.yaml"
+
+                completed = complete_redump_review(
+                    project_root=SOURCES_DIR.parents[1],
+                    redump_yaml=redump_yaml,
+                    redump_changes=changes_path,
                 )
-            else:
+
+                if not completed:
+                    self.logger.log(
+                        "Redump review could not be completed automatically."
+                    )
+                    self.append_activity_log(
+                        "Redump review remains open because it contains "
+                        "changes that require manual handling."
+                    )
+                    self.set_status(
+                        "Redump review could not be completed automatically."
+                    )
+
+                    messagebox.showwarning(
+                        "Review still required",
+                        (
+                            "This Redump review contains changes that dat-curator "
+                            "cannot safely reconcile automatically yet.\n\n"
+                            "The review gate has been left in place."
+                        ),
+                    )
+                    return
+
                 self.logger.log(
-                    f"Review gate was already absent: {changes_path}"
+                    f"Redump review reconciled and gate removed: {changes_path}"
                 )
+                self.append_activity_log(
+                    "Marked review complete for: Redump."
+                )
+
+            else:
+                if changes_path.exists():
+                    changes_path.unlink()
+                    self.logger.log(f"Review gate removed: {changes_path}")
+                    self.append_activity_log(
+                        f"Marked review complete for: {status.label}."
+                    )
+                else:
+                    self.logger.log(
+                        f"Review gate was already absent: {changes_path}"
+                    )
 
         except OSError as error:
             self.logger.log(
-                f"Failed to remove review gate for {status.label}: {error}"
+                f"Failed to complete review for {status.label}: {error}"
             )
             self.set_status(f"Failed to mark review complete for {status.label}.")
             return
