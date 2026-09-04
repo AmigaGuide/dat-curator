@@ -2,6 +2,7 @@
 
 import customtkinter as ctk
 import tkinter as tk
+import yaml
 from tkinter import filedialog, messagebox
 from datetime import datetime
 from pathlib import Path
@@ -36,6 +37,8 @@ class DatCuratorGUI:
         self.datroot_value = ""
         self.tosort_value = ""
         self.current_selection_tree = []
+        self.redump_dat_variant_var = None
+        self.saved_redump_dat_variant = None
         self.run_source_button = None
         self.source_action_labels = {}
         self.run_source_button = None
@@ -776,10 +779,14 @@ class DatCuratorGUI:
 
         row_number = 0
 
+        selection_tree = load_source_selection_tree(status.name)
+        self.current_selection_tree = selection_tree["tree"]
+
         self.create_source_action_card(
             content,
             row_number,
             status,
+            self.current_selection_tree,
         )
 
         row_number += 1
@@ -796,6 +803,12 @@ class DatCuratorGUI:
                 content,
                 row_number,
                 status,
+            )
+
+        if status.name == "redump":
+            row_number = self.create_redump_dat_variant_control(
+                content,
+                row_number,
             )
 
         config_guidance = self.load_config_source_guidance(status.name)
@@ -824,9 +837,6 @@ class DatCuratorGUI:
                 "Guidance",
                 "No additional guidance is currently available for this source.",
             )
-
-        selection_tree = load_source_selection_tree(status.name)
-        self.current_selection_tree = selection_tree["tree"]
 
         if self.current_selection_tree:
             self.create_selection_tree_widget(
@@ -1119,6 +1129,12 @@ class DatCuratorGUI:
             if not isinstance(section_data, dict):
                 continue
 
+            if section_name in {"download", "skip", "unavailable"}:
+                continue
+
+            if source_name == "redump" and section_name == "settings":
+                continue
+
             section_text = self.format_source_yaml_section(section_name, section_data)
 
             if section_text.strip():
@@ -1222,7 +1238,10 @@ class DatCuratorGUI:
         if not content:
             return []
 
-        if section_name in {"download", "skip", "unavailable", "destinations"}:
+        if section_name in {"download", "skip", "unavailable"}:
+            return []
+
+        if section_name == "destinations":
             entry_count = self.count_yaml_entries(content)
             group_count = self.count_yaml_groups(content)
 
@@ -1463,6 +1482,111 @@ class DatCuratorGUI:
 
         return "[ ]"
 
+    def create_redump_dat_variant_control(self, parent, row_number):
+        """Create the Redump System DAT variant selector."""
+        redump_yaml = SOURCES_DIR / "redump.yaml"
+
+        if not redump_yaml.exists():
+            return row_number
+
+        config = load_yaml(redump_yaml)
+        current_variant = (
+            config.get("settings", {}).get("dat_variant", "standard")
+        )
+
+        if current_variant not in {"standard", "serial_version"}:
+            current_variant = "standard"
+
+        self.saved_redump_dat_variant = current_variant
+        self.redump_dat_variant_var = ctk.StringVar(value=current_variant)
+
+        title = ctk.CTkLabel(
+            parent,
+            text="System DAT variant",
+            font=ctk.CTkFont(weight="bold"),
+            anchor="w",
+        )
+        title.grid(
+            row=row_number,
+            column=0,
+            columnspan=2,
+            sticky="ew",
+            padx=12,
+            pady=(18, 4),
+        )
+
+        control_frame = ctk.CTkFrame(
+            parent,
+            fg_color="transparent",
+        )
+        control_frame.grid(
+            row=row_number + 1,
+            column=0,
+            columnspan=2,
+            sticky="w",
+            padx=12,
+            pady=(0, 4),
+        )
+
+        standard_radio = ctk.CTkRadioButton(
+            control_frame,
+            text="Standard",
+            variable=self.redump_dat_variant_var,
+            value="standard",
+            command=self.on_redump_dat_variant_changed,
+        )
+        standard_radio.grid(
+            row=0,
+            column=0,
+            sticky="w",
+            padx=(0, 24),
+        )
+
+        serial_radio = ctk.CTkRadioButton(
+            control_frame,
+            text="Serial / Version",
+            variable=self.redump_dat_variant_var,
+            value="serial_version",
+            command=self.on_redump_dat_variant_changed,
+        )
+        serial_radio.grid(
+            row=0,
+            column=1,
+            sticky="w",
+        )
+
+        guidance = ctk.CTkLabel(
+            parent,
+            text="Applies to selected Redump System DATs. BIOS DATs are unaffected.",
+            anchor="w",
+            justify="left",
+        )
+        guidance.grid(
+            row=row_number + 2,
+            column=0,
+            columnspan=2,
+            sticky="ew",
+            padx=12,
+            pady=(2, 8),
+        )
+
+        return row_number + 3
+
+    def on_redump_dat_variant_changed(self):
+        """Mark Redump dirty when the DAT variant selection changes."""
+        if self.selected_source_name != "redump":
+            return
+
+        if self.redump_dat_variant_var is None:
+            return
+
+        current_variant = self.redump_dat_variant_var.get()
+
+        if current_variant == self.saved_redump_dat_variant:
+            return
+
+        self.mark_source_dirty("redump")
+
     def create_selection_tree_widget(self, parent, start_row, tree):
         """Create a read-only visual tree of source selections."""
         title_label = ctk.CTkLabel(
@@ -1681,27 +1805,35 @@ class DatCuratorGUI:
             self.mark_source_dirty(self.selected_source_name)
 
     def discard_source_selection_changes(self):
-        """Discard unsaved source selection changes and reload the source panel."""
+        """Discard unsaved source changes and reload the source panel."""
         if not self.source_selection_dirty or not self.dirty_source_name:
-            self.set_status("No source selection changes to discard.")
+            self.set_status("No source changes to discard.")
             return
 
         source_name = self.dirty_source_name
-        self.logger.log(f"Discarding source selection changes for: {source_name}")
+        self.logger.log(f"Discarding source changes for: {source_name}")
 
         self.source_selection_dirty = False
         self.dirty_source_name = None
 
+        self.save_source_changes_button.configure(state="disabled")
         self.discard_source_changes_button.configure(state="disabled")
 
         for status in self.source_statuses:
             if status.name == source_name:
-                self.show_source(status)
-                self.set_status(f"Discarded selection changes for {status.label}.")
-                self.append_activity_log(f"Discarded source changes for: {status.label}.")
+                self.show_source(
+                    status,
+                    force_refresh=True,
+                )
+                self.set_status(
+                    f"Discarded source changes for {status.label}."
+                )
+                self.append_activity_log(
+                    f"Discarded source changes for: {status.label}."
+                )
                 return
 
-        self.set_status("Discarded source selection changes.")
+        self.set_status("Discarded source changes.")
 
     def update_source_action_buttons(self, status=None):
         """Update source action buttons based on current selection."""
@@ -1893,6 +2025,35 @@ class DatCuratorGUI:
         self.discard_source_changes_button.configure(state="disabled")
         return True
 
+    def save_redump_dat_variant(self):
+        """Save the currently selected Redump DAT variant."""
+        if self.redump_dat_variant_var is None:
+            return True
+
+        redump_yaml = SOURCES_DIR / "redump.yaml"
+
+        if not redump_yaml.exists():
+            return False
+
+        config = load_yaml(redump_yaml)
+        variant = self.redump_dat_variant_var.get()
+
+        if variant not in {"standard", "serial_version"}:
+            return False
+
+        config.setdefault("settings", {})["dat_variant"] = variant
+
+        with redump_yaml.open("w", encoding="utf-8") as file:
+            yaml.safe_dump(
+                config,
+                file,
+                sort_keys=False,
+                allow_unicode=True,
+            )
+
+        self.saved_redump_dat_variant = variant
+        return True
+
     def save_source_selection_changes(self, source_name=None, reload_source=True):
         """Save source selection changes back to YAML."""
         if not self.source_selection_dirty:
@@ -1914,6 +2075,16 @@ class DatCuratorGUI:
                 f"Failed to save source selection changes for {source_name}."
             )
             return False
+
+        if source_name == "redump":
+            if not self.save_redump_dat_variant():
+                self.logger.log(
+                    "Failed to save Redump DAT variant."
+                )
+                self.set_status(
+                    "Failed to save Redump DAT variant."
+                )
+                return False
 
         self.logger.log(f"Saved source selection changes for: {source_name}")
         self.append_activity_log(f"Saved source changes for: {source_name}.")
@@ -2134,7 +2305,59 @@ class DatCuratorGUI:
 
         return row_number + 2
 
-    def create_source_action_card(self, parent, row_number, status):
+    def get_selection_summary(self, tree):
+        """Return selected/available group and entry counts for a selection tree."""
+        total_groups = 0
+        selected_groups = 0
+        total_entries = 0
+        selected_entries = 0
+
+        def count_entries(node):
+            nonlocal total_entries, selected_entries
+
+            if node["type"] == "item":
+                total_entries += 1
+
+                if node.get("selected"):
+                    selected_entries += 1
+
+                return bool(node.get("selected"))
+
+            group_has_selected_entry = False
+
+            for child in node.get("children", []):
+                if count_entries(child):
+                    group_has_selected_entry = True
+
+            return group_has_selected_entry
+
+        for node in tree:
+            if node["type"] == "category":
+                total_groups += 1
+
+                if count_entries(node):
+                    selected_groups += 1
+
+            elif node["type"] == "item":
+                total_entries += 1
+
+                if node.get("selected"):
+                    selected_entries += 1
+
+        return {
+            "selected_groups": selected_groups,
+            "total_groups": total_groups,
+            "selected_entries": selected_entries,
+            "total_entries": total_entries,
+        }
+
+    def create_source_action_card(
+        self,
+        parent,
+        row_number,
+        status,
+        selection_tree,
+    ):
         """Create a compact source summary and action card."""
         card = ctk.CTkFrame(parent)
         card.grid(
@@ -2145,9 +2368,81 @@ class DatCuratorGUI:
             padx=12,
             pady=(8, 12),
         )
+
         card.grid_columnconfigure(1, weight=1)
+        card.grid_columnconfigure(2, minsize=40)
+        card.grid_columnconfigure(3, weight=1)
 
         enabled_text = "Yes" if status.enabled else "No"
+        selection_summary = self.get_selection_summary(selection_tree)
+
+        selection_title = ctk.CTkLabel(
+            card,
+            text="Selection",
+            font=ctk.CTkFont(weight="bold"),
+            anchor="w",
+        )
+        selection_title.grid(
+            row=0,
+            column=3,
+            sticky="w",
+            padx=(12, 12),
+            pady=(8, 2),
+        )
+
+        selection_rows = [
+            (
+                "Groups:",
+                (
+                    f"{selection_summary['selected_groups']} "
+                    f"of {selection_summary['total_groups']}"
+                ),
+            ),
+            (
+                "Entries:",
+                (
+                    f"{selection_summary['selected_entries']} "
+                    f"of {selection_summary['total_entries']}"
+                ),
+            ),
+        ]
+
+        for index, (label_text, value_text) in enumerate(selection_rows, start=1):
+            summary_frame = ctk.CTkFrame(
+                card,
+                fg_color="transparent",
+            )
+            summary_frame.grid(
+                row=index,
+                column=3,
+                sticky="w",
+                padx=(12, 12),
+                pady=2,
+            )
+
+            summary_label = ctk.CTkLabel(
+                summary_frame,
+                text=label_text,
+                font=ctk.CTkFont(weight="bold"),
+                anchor="w",
+            )
+            summary_label.grid(
+                row=0,
+                column=0,
+                sticky="w",
+                padx=(0, 8),
+            )
+
+            summary_value = ctk.CTkLabel(
+                summary_frame,
+                text=value_text,
+                anchor="w",
+            )
+            summary_value.grid(
+                row=0,
+                column=1,
+                sticky="w",
+            )
 
         self.source_action_labels = {}
 
@@ -2197,7 +2492,7 @@ class DatCuratorGUI:
         button_row.grid(
             row=len(summary_rows),
             column=0,
-            columnspan=2,
+            columnspan=4,
             sticky="w",
             padx=12,
             pady=(12, 10),
