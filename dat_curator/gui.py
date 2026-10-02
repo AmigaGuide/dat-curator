@@ -39,6 +39,7 @@ class DatCuratorGUI:
         self.current_selection_tree = []
         self.redump_dat_variant_var = None
         self.saved_redump_dat_variant = None
+        self.redump_review_addition_vars = {}
         self.run_source_button = None
         self.source_action_labels = {}
         self.run_source_button = None
@@ -2213,6 +2214,9 @@ class DatCuratorGUI:
             warning.strip(),
         ]
 
+        gate = {}
+        changes = {}
+
         if status.name == "redump":
             gate = self.load_source_review_changes(status)
             changes = gate.get("changes", {}) if isinstance(gate, dict) else {}
@@ -2225,7 +2229,6 @@ class DatCuratorGUI:
             ):
                 group_changes = changes.get(group_name, {}) or {}
 
-                added = group_changes.get("added", []) or []
                 removed = group_changes.get("removed", []) or []
                 availability_changed = (
                     group_changes.get("availability_changed", []) or []
@@ -2235,8 +2238,7 @@ class DatCuratorGUI:
                 )
 
                 if not (
-                    added
-                    or removed
+                    removed
                     or availability_changed
                     or download_types_changed
                 ):
@@ -2244,11 +2246,6 @@ class DatCuratorGUI:
 
                 review_lines.append("")
                 review_lines.append(display_name)
-
-                if added:
-                    review_lines.append(f"  Added ({len(added)}):")
-                    for entry in added:
-                        review_lines.append(f"    + {entry}")
 
                 if removed:
                     review_lines.append(f"  Removed ({len(removed)}):")
@@ -2303,7 +2300,127 @@ class DatCuratorGUI:
             "\n".join(lines),
         )
 
-        return row_number + 2
+        row_number += 2
+
+        if status.name != "redump":
+            return row_number
+
+        self.redump_review_addition_vars = {}
+
+        additions_present = any(
+            (changes.get(group_name, {}) or {}).get("added", [])
+            for group_name in ("systems", "bios")
+        )
+
+        if not additions_present:
+            return row_number
+
+        additions_title = ctk.CTkLabel(
+            parent,
+            text="New Redump entries",
+            font=ctk.CTkFont(weight="bold"),
+            anchor="w",
+        )
+        additions_title.grid(
+            row=row_number,
+            column=0,
+            columnspan=2,
+            sticky="ew",
+            padx=12,
+            pady=(18, 4),
+        )
+
+        row_number += 1
+
+        guidance = ctk.CTkLabel(
+            parent,
+            text=(
+                "Select any new entries you want to download. "
+                "Unselected entries will be added to Skip when the review is completed."
+            ),
+            anchor="w",
+            justify="left",
+            wraplength=700,
+        )
+        guidance.grid(
+            row=row_number,
+            column=0,
+            columnspan=2,
+            sticky="ew",
+            padx=12,
+            pady=(0, 8),
+        )
+
+        row_number += 1
+
+        for group_name, display_name in (
+            ("systems", "Systems"),
+            ("bios", "BIOS"),
+        ):
+            added = (
+                (changes.get(group_name, {}) or {}).get("added", []) or []
+            )
+
+            if not added:
+                continue
+
+            group_label = ctk.CTkLabel(
+                parent,
+                text=f"{display_name} ({len(added)})",
+                font=ctk.CTkFont(weight="bold"),
+                anchor="w",
+            )
+            group_label.grid(
+                row=row_number,
+                column=0,
+                columnspan=2,
+                sticky="ew",
+                padx=12,
+                pady=(8, 4),
+            )
+
+            row_number += 1
+
+            self.redump_review_addition_vars[group_name] = {}
+
+            for entry in added:
+                selected_var = ctk.BooleanVar(value=False)
+
+                checkbox = ctk.CTkCheckBox(
+                    parent,
+                    text=entry,
+                    variable=selected_var,
+                )
+                checkbox.grid(
+                    row=row_number,
+                    column=0,
+                    columnspan=2,
+                    sticky="w",
+                    padx=(28, 12),
+                    pady=2,
+                )
+
+                self.redump_review_addition_vars[group_name][entry] = selected_var
+
+                row_number += 1
+
+        return row_number
+
+
+    def get_selected_redump_review_additions(self):
+        """Return new Redump review entries selected for download."""
+        selected_additions = {
+            "systems": [],
+            "bios": [],
+        }
+
+        for group_name, entries in self.redump_review_addition_vars.items():
+            for entry, selected_var in entries.items():
+                if selected_var.get():
+                    selected_additions.setdefault(group_name, []).append(entry)
+
+        return selected_additions
+
 
     def get_selection_summary(self, tree):
         """Return selected/available group and entry counts for a selection tree."""
@@ -2629,10 +2746,13 @@ class DatCuratorGUI:
             if status.name == "redump":
                 redump_yaml = SOURCES_DIR / "redump.yaml"
 
+                selected_additions = self.get_selected_redump_review_additions()
+
                 completed = complete_redump_review(
                     project_root=SOURCES_DIR.parents[1],
                     redump_yaml=redump_yaml,
                     redump_changes=changes_path,
+                    selected_additions=selected_additions,
                 )
 
                 if not completed:

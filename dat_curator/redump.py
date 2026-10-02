@@ -1464,10 +1464,16 @@ def redump_graveyard_destination(graveyard_root, archive_folder_name):
     return destination
 
 
-def reconcile_redump_added_entries(redump_yaml, redump_changes):
-    """Add newly discovered Redump entries to the appropriate skip group."""
+def reconcile_redump_added_entries(
+    redump_yaml,
+    redump_changes,
+    selected_additions=None,
+):
+    """Reconcile newly discovered Redump entries into download or skip."""
     if not redump_yaml.exists() or not redump_changes.exists():
         return False
+
+    selected_additions = selected_additions or {}
 
     with redump_changes.open("r", encoding="utf-8") as file:
         gate = yaml.safe_load(file) or {}
@@ -1503,16 +1509,22 @@ def reconcile_redump_added_entries(redump_yaml, redump_changes):
             [],
         )
 
+        selected = set(selected_additions.get(group_name, []))
         existing_entries = set(download) | set(skip) | set(unavailable)
 
         for entry in added_entries:
             if entry in existing_entries:
                 continue
 
-            skip.append(entry)
+            if entry in selected:
+                download.append(entry)
+            else:
+                skip.append(entry)
+
             existing_entries.add(entry)
             changed = True
 
+        download.sort(key=str.casefold)
         skip.sort(key=str.casefold)
 
     if not changed:
@@ -1634,6 +1646,7 @@ def complete_redump_review(
     project_root,
     redump_yaml,
     redump_changes,
+    selected_additions=None,
 ):
     """Reconcile supported Redump changes and clear the review gate."""
     if not redump_changes.exists():
@@ -1659,6 +1672,7 @@ def complete_redump_review(
     reconcile_redump_added_entries(
         redump_yaml,
         redump_changes,
+        selected_additions=selected_additions,
     )
 
     reconcile_redump_removed_entries(
