@@ -42,6 +42,7 @@ class DatCuratorGUI:
         self.source_result_queue = queue.Queue()
         self.source_running = False
         self.source_worker = None
+        self.running_locked_controls = {}
         self.redump_review_addition_vars = {}
         self.run_source_button = None
         self.source_action_labels = {}
@@ -1730,6 +1731,28 @@ class DatCuratorGUI:
 
         self.set_status("Discarded source changes.")
 
+    def set_running_controls_locked(self, locked):
+        """Disable GUI controls during a source run and restore their states."""
+        if locked:
+            self.running_locked_controls = {}
+
+            def lock_widget(widget):
+                if isinstance(widget, (ctk.CTkButton, ctk.CTkCheckBox, ctk.CTkRadioButton)):
+                    self.running_locked_controls[widget] = widget.cget("state")
+                    widget.configure(state="disabled")
+
+                for child in widget.winfo_children():
+                    lock_widget(child)
+
+            lock_widget(self.root)
+
+        else:
+            for widget, previous_state in self.running_locked_controls.items():
+                if widget.winfo_exists():
+                    widget.configure(state=previous_state)
+
+            self.running_locked_controls = {}
+
     def update_source_action_buttons(self, status=None):
         """Update source action buttons based on current selection."""
         if status is None:
@@ -2537,6 +2560,7 @@ class DatCuratorGUI:
 
         self.source_running = False
         self.source_worker = None
+        self.set_running_controls_locked(False)
 
         source_label = self.running_source_label
 
@@ -2607,6 +2631,7 @@ class DatCuratorGUI:
             daemon=False,
         )
 
+        self.set_running_controls_locked(True)
         self.source_worker.start()
 
     def review_source_changes_placeholder(self):
