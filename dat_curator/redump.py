@@ -34,6 +34,7 @@ REDUMP_CHANGES_YAML = "redump_changes.yaml"
 REDUMP_CACHE_HTML = "redump_downloads.html"
 REDUMP_CACHE_META_JSON = "redump_downloads_cache.json"
 REDUMP_STATE_JSON = "redump_inventory.json"
+REDUMP_PENDING_STATE_JSON = "redump_inventory_pending.json"
 
 IGNORED_DOWNLOAD_TYPES = {
     "SBI",
@@ -295,17 +296,13 @@ def parse_redump_inventory(html, base_url):
         "source": "Redump",
         "primary_url": PRIMARY_URL,
         "base_url": base_url,
-        "dat_variants": [
-            "standard",
-            "serial_version",
-        ],
         "ignored_download_types": sorted(IGNORED_DOWNLOAD_TYPES),
         "systems": {},
         "bios": {},
     }
 
     for row in parser.tables["systems"]:
-        if len(row) < 2:
+        if len(row) < 3:
             continue
 
         system = row[0]["text"]
@@ -318,23 +315,12 @@ def parse_redump_inventory(html, base_url):
             "unsupported": {},
         }
 
-        for link in row[1]["links"]:
+        for link in row[2]["links"]:
             link_text = link["text"].strip()
             link_url = urljoin(base_url, link["href"])
 
-            if link_text == "Dat":
+            if link_text == "Datfile":
                 system_info["available"]["datfile"] = {
-                    "standard": {
-                        "text": link_text,
-                        "url": link_url,
-                    }
-                }
-
-            elif link_text == "Dat + Serial/Version":
-                system_info["available"].setdefault(
-                    "datfile",
-                    {},
-                )["serial_version"] = {
                     "text": link_text,
                     "url": link_url,
                 }
@@ -367,7 +353,7 @@ def parse_redump_inventory(html, base_url):
         inventory["systems"][system] = system_info
 
     for row in parser.tables["bios"]:
-        if len(row) < 2:
+        if len(row) < 3:
             continue
 
         bios = row[0]["text"]
@@ -380,20 +366,15 @@ def parse_redump_inventory(html, base_url):
             "unsupported": {},
         }
 
-        for link in row[1]["links"]:
+        for link in row[2]["links"]:
             link_text = link["text"].strip()
             link_url = urljoin(base_url, link["href"])
 
-            if link_text == "Dat":
-                bios_info["available"].setdefault(
-                    "bios_datfile",
-                    [],
-                ).append(
-                    {
-                        "text": link_text,
-                        "url": link_url,
-                    }
-                )
+            if link_text == "Datfile":
+                bios_info["available"]["bios_datfile"] = {
+                    "text": link_text,
+                    "url": link_url,
+                }
 
             else:
                 bios_info["unsupported"].setdefault(
@@ -409,6 +390,88 @@ def parse_redump_inventory(html, base_url):
         inventory["bios"][bios] = bios_info
 
     return inventory
+
+
+def validate_redump_inventory(inventory):
+    """Reject a Redump inventory with missing or unusable download data."""
+    systems = inventory.get("systems", {})
+    bios = inventory.get("bios", {})
+
+    system_dat_count = sum(
+        bool(info.get("available", {}).get("datfile"))
+        for info in systems.values()
+    )
+
+    bios_dat_count = sum(
+        bool(info.get("available", {}).get("bios_datfile"))
+        for info in bios.values()
+    )
+
+    if not systems:
+        raise ValueError(
+            "Redump inventory validation failed: no Systems were discovered."
+        )
+
+    if not bios:
+        raise ValueError(
+            "Redump inventory validation failed: no BIOS entries were discovered."
+        )
+
+    if system_dat_count == 0:
+        raise ValueError(
+            "Redump inventory validation failed: no System DAT links were found."
+        )
+
+    if bios_dat_count == 0:
+        raise ValueError(
+            "Redump inventory validation failed: no BIOS DAT links were found."
+        )
+
+    return True
+
+
+def validate_redump_inventory_changes(old_inventory, new_inventory):
+    """Reject suspiciously large losses of previously available DAT links."""
+    for group_name, dat_type in (
+        ("systems", "datfile"),
+        ("bios", "bios_datfile"),
+    ):
+        old_entries = old_inventory.get(group_name, {})
+        new_entries = new_inventory.get(group_name, {})
+
+        previously_available = {
+            name
+            for name, info in old_entries.items()
+            if info.get("available", {}).get(dat_type)
+        }
+
+        if not previously_available:
+            continue
+
+        still_available = {
+            name
+            for name in previously_available
+            if new_entries.get(name, {}).get("available", {}).get(dat_type)
+        }
+
+        lost_count = len(previously_available - still_available)
+        previous_count = len(previously_available)
+        loss_percentage = (lost_count / previous_count) * 100
+
+        if group_name == "systems":
+            suspicious = lost_count >= 10 and loss_percentage >= 20
+        else:
+            suspicious = lost_count >= 3 and loss_percentage >= 50
+
+        if suspicious:
+            raise ValueError(
+                "Redump inventory validation failed: "
+                f"{group_name} lost {lost_count} of {previous_count} "
+                f"previously available DAT links ({loss_percentage:.1f}%). "
+                "Possible downloads page parsing failure."
+            )
+
+    return True
 
 
 def split_redump_entries(inventory):
@@ -462,13 +525,9 @@ def write_first_run_redump_yaml(
             "generated_from": "live Redump downloads inventory",
             "review_required": True,
         },
-        "settings": {
-            "dat_variant": "standard",
-        },
         "guidance": {
             "first_run": (
                 "Move wanted Systems and BIOS entries from skip to download. "
-                "Choose the required System DAT variant in settings.dat_variant. "
                 "Then delete redump_changes.yaml and run dat-curator again."
             ),
             "supported_content": (
@@ -555,31 +614,6 @@ def parse_redump_entry_list(path, section_name, group_name):
     section = config.get(section_name, {})
 
     return section.get(group_name, [])
-
-
-def parse_redump_dat_variant(path):
-    """Return and validate the configured Redump DAT variant."""
-    if not path.exists():
-        return "standard"
-
-    with path.open("r", encoding="utf-8") as file:
-        config = yaml.safe_load(file) or {}
-
-    settings = config.get("settings", {})
-    dat_variant = settings.get("dat_variant", "standard")
-
-    valid_variants = {
-        "standard",
-        "serial_version",
-    }
-
-    if dat_variant not in valid_variants:
-        raise ValueError(
-            "Redump settings.dat_variant must be "
-            '"standard" or "serial_version".'
-        )
-
-    return dat_variant
 
 
 def get_content_disposition_filename(headers):
@@ -711,24 +745,14 @@ def download_file(url, destination, timeout=300):
         destination.write_bytes(response.read())
 
 
-def get_single_url(platform_info, artefact_type, dat_variant="standard"):
-    available = platform_info["available"]
+def get_single_url(platform_info, artefact_type):
+    """Return the URL for a single Redump download offering."""
+    link = platform_info.get("available", {}).get(artefact_type)
 
-    if artefact_type == "datfile":
-        variants = available.get("datfile", {})
-        selected = variants.get(dat_variant)
-
-        if not selected:
-            return None
-
-        return selected["url"]
-
-    links = available.get(artefact_type, [])
-
-    if not links:
+    if not link:
         return None
 
-    return links[0]["url"]
+    return link.get("url")
 
 
 def get_all_related_artefacts(platform_info):
@@ -753,13 +777,8 @@ def process_redump_dat_type(
     artefact_type,
     label,
     logger,
-    dat_variant="standard",
 ):
-    url = get_single_url(
-        platform_info,
-        artefact_type,
-        dat_variant=dat_variant,
-    )
+    url = get_single_url(platform_info, artefact_type)
 
     if not url:
         return None, False, False
@@ -784,9 +803,6 @@ def process_redump_dat_type(
         platform,
         artefact_type,
     )
-
-    if artefact_type == "datfile":
-        platform_folder = platform_folder / dat_variant
 
     local_filename, local_version = latest_local_dat_file(
         platform_folder,
@@ -845,7 +861,6 @@ def process_selected_redump_entries(redump_yaml, inventory, project_root, logger
         "download",
         "bios",
     )
-    dat_variant = parse_redump_dat_variant(redump_yaml)
 
     if not selected_systems and not selected_bios:
         logger.log("No Redump Systems or BIOS entries selected for download.")
@@ -869,7 +884,6 @@ def process_selected_redump_entries(redump_yaml, inventory, project_root, logger
     sorted_bios = sorted(selected_bios, key=str.casefold)
 
     logger.log("Loaded Redump configuration.")
-    logger.log(f"Redump System DAT variant: {dat_variant}")
     logger.progress(
         f"Redump: {len(sorted_systems)} Systems and "
         f"{len(sorted_bios)} BIOS entries selected."
@@ -899,7 +913,6 @@ def process_selected_redump_entries(redump_yaml, inventory, project_root, logger
                 artefact_type="datfile",
                 label="DAT",
                 logger=logger,
-                dat_variant=dat_variant,
             )
         )
 
@@ -1041,7 +1054,6 @@ def process_selected_redump_entries(redump_yaml, inventory, project_root, logger
             project_root=project_root,
             selected_systems=sorted_systems,
             selected_bios=sorted_bios,
-            dat_variant=dat_variant,
             logger=logger,
         )
 
@@ -1152,16 +1164,8 @@ def redump_entry_availability(info):
 def platform_supported_download_types(info):
     """Return the supported Redump download types offered for a platform."""
     available = info.get("available", {})
-    download_types = set()
 
-    for artefact_type, value in available.items():
-        if artefact_type == "datfile":
-            for variant in value:
-                download_types.add(f"datfile:{variant}")
-        else:
-            download_types.add(artefact_type)
-
-    return download_types
+    return set(available)
 
 
 def platform_unsupported_download_types(info):
@@ -1395,7 +1399,6 @@ def migrate_legacy_redump_yaml(redump_yaml, inventory):
 
     guidance["first_run"] = (
         "Move wanted Systems and BIOS entries from skip to download. "
-        "Choose the required System DAT variant in settings.dat_variant. "
         "Then delete redump_changes.yaml and run dat-curator again."
     )
 
@@ -1652,6 +1655,13 @@ def complete_redump_review(
     if not redump_changes.exists():
         return False
 
+    state_dir = project_root / "data" / "state"
+    redump_state = state_dir / REDUMP_STATE_JSON
+    redump_pending_state = state_dir / REDUMP_PENDING_STATE_JSON
+
+    if not redump_state.exists() or not redump_pending_state.exists():
+        return False
+
     with redump_changes.open("r", encoding="utf-8") as file:
         gate = yaml.safe_load(file) or {}
 
@@ -1659,6 +1669,27 @@ def complete_redump_review(
         return False
 
     changes = gate.get("changes", {})
+
+    try:
+        accepted_inventory = load_inventory_state(redump_state)
+        pending_inventory = load_inventory_state(redump_pending_state)
+
+        validate_redump_inventory(pending_inventory)
+        validate_redump_inventory_changes(
+            accepted_inventory,
+            pending_inventory,
+        )
+
+        expected_changes = compare_redump_inventories(
+            accepted_inventory,
+            pending_inventory,
+        )
+
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+
+    if changes != expected_changes:
+        return False
 
     for group_name in ("systems", "bios"):
         group_changes = changes.get(group_name, {})
@@ -1681,6 +1712,7 @@ def complete_redump_review(
         redump_changes,
     )
 
+    redump_pending_state.replace(redump_state)
     redump_changes.unlink()
 
     return True
@@ -1757,6 +1789,7 @@ def initialise_redump_first_run(sources_dir, cache_dir, state_dir, logger):
     redump_yaml = sources_dir / REDUMP_YAML
     redump_changes = sources_dir / REDUMP_CHANGES_YAML
     redump_state = state_dir / REDUMP_STATE_JSON
+    redump_pending_state = state_dir / REDUMP_PENDING_STATE_JSON
 
     if redump_yaml.exists() and redump_state.exists():
         saved_inventory = load_inventory_state(redump_state)
@@ -1799,6 +1832,20 @@ def initialise_redump_first_run(sources_dir, cache_dir, state_dir, logger):
 
         logger.log("Parsing Redump platform inventory...")
         inventory = parse_redump_inventory(html, base_url)
+
+        try:
+            validate_redump_inventory(inventory)
+
+        except ValueError as error:
+            logger.log(f"Redump inventory validation failed: {error}")
+
+            return SourceResult(
+                source_name="redump",
+                source_label="Redump",
+                outcome=RESULT_METADATA_FAILURE,
+                message="Redump downloads inventory could not be trusted.",
+                details=[str(error)],
+            )
 
         (
             supported_systems,
@@ -1862,6 +1909,21 @@ def initialise_redump_first_run(sources_dir, cache_dir, state_dir, logger):
         logger.log("Redump state missing. Rebuilding from downloads page...")
         html, html_source, base_url = get_cached_or_fetch_html(cache_dir, logger)
         inventory = parse_redump_inventory(html, base_url)
+
+        try:
+            validate_redump_inventory(inventory)
+
+        except ValueError as error:
+            logger.log(f"Redump inventory validation failed: {error}")
+
+            return SourceResult(
+                source_name="redump",
+                source_label="Redump",
+                outcome=RESULT_METADATA_FAILURE,
+                message="Redump downloads inventory could not be trusted.",
+                details=[str(error)],
+            )
+
         write_inventory_state(redump_state, inventory, html_source)
     else:
         old_inventory = load_inventory_state(redump_state)
@@ -1870,11 +1932,26 @@ def initialise_redump_first_run(sources_dir, cache_dir, state_dir, logger):
         html, html_source, base_url = get_cached_or_fetch_html(cache_dir, logger)
         new_inventory = parse_redump_inventory(html, base_url)
 
+        try:
+            validate_redump_inventory(new_inventory)
+            validate_redump_inventory_changes(old_inventory, new_inventory)
+
+        except ValueError as error:
+            logger.log(f"Redump inventory validation failed: {error}")
+
+            return SourceResult(
+                source_name="redump",
+                source_label="Redump",
+                outcome=RESULT_METADATA_FAILURE,
+                message="Redump downloads inventory could not be trusted.",
+                details=[str(error)],
+            )
+
         changes = compare_redump_inventories(old_inventory, new_inventory)
 
         if redump_inventory_has_changes(changes):
             write_redump_inventory_changes_gate(redump_changes, changes)
-            write_inventory_state(redump_state, new_inventory, html_source)
+            write_inventory_state(redump_pending_state, new_inventory, html_source)
 
             print("Redump inventory changes detected.")
             print(f"Details written to: {redump_changes}")

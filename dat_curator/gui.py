@@ -2,7 +2,6 @@
 
 import customtkinter as ctk
 import tkinter as tk
-import yaml
 from tkinter import filedialog, messagebox
 from datetime import datetime
 from pathlib import Path
@@ -37,8 +36,6 @@ class DatCuratorGUI:
         self.datroot_value = ""
         self.tosort_value = ""
         self.current_selection_tree = []
-        self.redump_dat_variant_var = None
-        self.saved_redump_dat_variant = None
         self.redump_review_addition_vars = {}
         self.run_source_button = None
         self.source_action_labels = {}
@@ -806,12 +803,6 @@ class DatCuratorGUI:
                 status,
             )
 
-        if status.name == "redump":
-            row_number = self.create_redump_dat_variant_control(
-                content,
-                row_number,
-            )
-
         config_guidance = self.load_config_source_guidance(status.name)
 
         if config_guidance:
@@ -1483,111 +1474,6 @@ class DatCuratorGUI:
 
         return "[ ]"
 
-    def create_redump_dat_variant_control(self, parent, row_number):
-        """Create the Redump System DAT variant selector."""
-        redump_yaml = SOURCES_DIR / "redump.yaml"
-
-        if not redump_yaml.exists():
-            return row_number
-
-        config = load_yaml(redump_yaml)
-        current_variant = (
-            config.get("settings", {}).get("dat_variant", "standard")
-        )
-
-        if current_variant not in {"standard", "serial_version"}:
-            current_variant = "standard"
-
-        self.saved_redump_dat_variant = current_variant
-        self.redump_dat_variant_var = ctk.StringVar(value=current_variant)
-
-        title = ctk.CTkLabel(
-            parent,
-            text="System DAT variant",
-            font=ctk.CTkFont(weight="bold"),
-            anchor="w",
-        )
-        title.grid(
-            row=row_number,
-            column=0,
-            columnspan=2,
-            sticky="ew",
-            padx=12,
-            pady=(18, 4),
-        )
-
-        control_frame = ctk.CTkFrame(
-            parent,
-            fg_color="transparent",
-        )
-        control_frame.grid(
-            row=row_number + 1,
-            column=0,
-            columnspan=2,
-            sticky="w",
-            padx=12,
-            pady=(0, 4),
-        )
-
-        standard_radio = ctk.CTkRadioButton(
-            control_frame,
-            text="Standard",
-            variable=self.redump_dat_variant_var,
-            value="standard",
-            command=self.on_redump_dat_variant_changed,
-        )
-        standard_radio.grid(
-            row=0,
-            column=0,
-            sticky="w",
-            padx=(0, 24),
-        )
-
-        serial_radio = ctk.CTkRadioButton(
-            control_frame,
-            text="Serial / Version",
-            variable=self.redump_dat_variant_var,
-            value="serial_version",
-            command=self.on_redump_dat_variant_changed,
-        )
-        serial_radio.grid(
-            row=0,
-            column=1,
-            sticky="w",
-        )
-
-        guidance = ctk.CTkLabel(
-            parent,
-            text="Applies to selected Redump System DATs. BIOS DATs are unaffected.",
-            anchor="w",
-            justify="left",
-        )
-        guidance.grid(
-            row=row_number + 2,
-            column=0,
-            columnspan=2,
-            sticky="ew",
-            padx=12,
-            pady=(2, 8),
-        )
-
-        return row_number + 3
-
-    def on_redump_dat_variant_changed(self):
-        """Mark Redump dirty when the DAT variant selection changes."""
-        if self.selected_source_name != "redump":
-            return
-
-        if self.redump_dat_variant_var is None:
-            return
-
-        current_variant = self.redump_dat_variant_var.get()
-
-        if current_variant == self.saved_redump_dat_variant:
-            return
-
-        self.mark_source_dirty("redump")
-
     def create_selection_tree_widget(self, parent, start_row, tree):
         """Create a read-only visual tree of source selections."""
         title_label = ctk.CTkLabel(
@@ -2026,35 +1912,6 @@ class DatCuratorGUI:
         self.discard_source_changes_button.configure(state="disabled")
         return True
 
-    def save_redump_dat_variant(self):
-        """Save the currently selected Redump DAT variant."""
-        if self.redump_dat_variant_var is None:
-            return True
-
-        redump_yaml = SOURCES_DIR / "redump.yaml"
-
-        if not redump_yaml.exists():
-            return False
-
-        config = load_yaml(redump_yaml)
-        variant = self.redump_dat_variant_var.get()
-
-        if variant not in {"standard", "serial_version"}:
-            return False
-
-        config.setdefault("settings", {})["dat_variant"] = variant
-
-        with redump_yaml.open("w", encoding="utf-8") as file:
-            yaml.safe_dump(
-                config,
-                file,
-                sort_keys=False,
-                allow_unicode=True,
-            )
-
-        self.saved_redump_dat_variant = variant
-        return True
-
     def save_source_selection_changes(self, source_name=None, reload_source=True):
         """Save source selection changes back to YAML."""
         if not self.source_selection_dirty:
@@ -2076,16 +1933,6 @@ class DatCuratorGUI:
                 f"Failed to save source selection changes for {source_name}."
             )
             return False
-
-        if source_name == "redump":
-            if not self.save_redump_dat_variant():
-                self.logger.log(
-                    "Failed to save Redump DAT variant."
-                )
-                self.set_status(
-                    "Failed to save Redump DAT variant."
-                )
-                return False
 
         self.logger.log(f"Saved source selection changes for: {source_name}")
         self.append_activity_log(f"Saved source changes for: {source_name}.")

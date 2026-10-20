@@ -429,7 +429,6 @@ def deploy_selected_redump_entries(
     project_root,
     selected_systems,
     selected_bios,
-    dat_variant,
     logger,
 ):
     logger.progress("Redump: deploying selected entries...")
@@ -460,7 +459,6 @@ def deploy_selected_redump_entries(
         system_archive_folder = (
             archive_root
             / redump_archive_folder_name(system, "datfile")
-            / dat_variant
         )
 
         version_folder = latest_version_folder(system_archive_folder)
