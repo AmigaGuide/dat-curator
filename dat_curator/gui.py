@@ -2,6 +2,8 @@
 
 import customtkinter as ctk
 import tkinter as tk
+import queue
+import threading
 from tkinter import filedialog, messagebox
 from datetime import datetime
 from pathlib import Path
@@ -36,6 +38,10 @@ class DatCuratorGUI:
         self.datroot_value = ""
         self.tosort_value = ""
         self.current_selection_tree = []
+        self.logger_queue = queue.Queue()
+        self.source_result_queue = queue.Queue()
+        self.source_running = False
+        self.source_worker = None
         self.redump_review_addition_vars = {}
         self.run_source_button = None
         self.source_action_labels = {}
@@ -52,6 +58,8 @@ class DatCuratorGUI:
 
         self.create_widgets()
         self.logger.add_listener(self.append_logger_message)
+        self.root.after(100, self.process_logger_queue)
+        self.root.after(100, self.process_source_result_queue)
         self.set_status("Loading source statuses...")
         self.refresh_statuses()
 
@@ -1832,6 +1840,14 @@ class DatCuratorGUI:
 
     def on_window_close(self):
         """Handle GUI window close event."""
+        if self.source_running:
+            messagebox.showwarning(
+                "Source running",
+                "A source is currently processing.\n\n"
+                "Please wait for it to finish before closing dat-curator.",
+            )
+            return
+
         if self.source_selection_dirty:
             source_name = self.dirty_source_name or "current source"
 
@@ -1952,16 +1968,20 @@ class DatCuratorGUI:
         return True
 
     def append_logger_message(self, message):
-        """Append a backend logger message to the GUI activity log."""
+        """Queue backend logger messages for display on the GUI thread."""
+        self.logger_queue.put(message)
+
+    def process_logger_queue(self):
+        """Display queued logger messages on the GUI thread."""
         try:
-            if not self.activity_log_text.winfo_exists():
-                return
+            while True:
+                message = self.logger_queue.get_nowait()
+                self.append_activity_log(message)
 
-            self.append_activity_log(message)
-            self.root.update_idletasks()
+        except queue.Empty:
+            pass
 
-        except tk.TclError:
-            return
+        self.root.after(100, self.process_logger_queue)
 
     def append_activity_log(self, message):
         """Append a timestamped message to the GUI activity log."""
@@ -2488,10 +2508,73 @@ class DatCuratorGUI:
         )
         review_button.grid(row=0, column=1, padx=(0, 10))
 
+
+    def run_source_worker(self, source_name):
+        """Execute a source in a background thread."""
+        try:
+            from .core import run_source_command
+
+            result = run_source_command(source_name, self.logger)
+
+            self.source_result_queue.put(
+                ("completed", result)
+            )
+
+        except Exception as error:
+            self.source_result_queue.put(
+                ("failed", error)
+            )
+
+
+    def process_source_result_queue(self):
+        """Handle completed source operations on the GUI thread."""
+        try:
+            status, payload = self.source_result_queue.get_nowait()
+
+        except queue.Empty:
+            self.root.after(100, self.process_source_result_queue)
+            return
+
+        self.source_running = False
+        self.source_worker = None
+
+        source_label = self.running_source_label
+
+        if status == "completed":
+            from .result import log_source_result
+
+            log_source_result(self.logger, payload)
+
+            self.append_activity_log(
+                f"Source finished: {source_label} - {payload.outcome}."
+            )
+
+            self.set_status(
+                f"{source_label} finished: {payload.outcome}."
+            )
+
+        else:
+            self.logger.log(
+                f"GUI source run failed for {source_label}: {payload}"
+            )
+
+            self.append_activity_log(
+                f"Source failed: {source_label} - {payload}."
+            )
+
+            self.set_status(f"{source_label} failed.")
+
+        self.refresh_statuses()
+        self.root.after(100, self.process_source_result_queue)
+
     def run_selected_source_placeholder(self):
-        """Run the currently selected source from the GUI."""
+        """Start the selected source in a background worker thread."""
         if not self.selected_source_name:
             self.set_status("No source selected.")
+            return
+
+        if self.source_running:
+            self.set_status("A source is already running.")
             return
 
         if self.source_selection_dirty:
@@ -2504,6 +2587,9 @@ class DatCuratorGUI:
         source_name = self.selected_source_name
         source_label = self.selected_source_label
 
+        self.source_running = True
+        self.running_source_label = source_label
+
         if self.run_source_button is not None:
             self.run_source_button.configure(state="disabled")
 
@@ -2515,30 +2601,13 @@ class DatCuratorGUI:
         self.set_status(f"Running {source_label}...")
         self.append_activity_log(f"Running source: {source_label}.")
 
-        self.root.update()
+        self.source_worker = threading.Thread(
+            target=self.run_source_worker,
+            args=(source_name,),
+            daemon=False,
+        )
 
-        try:
-            from .core import run_source_command
-            from .result import log_source_result
-
-            result = run_source_command(source_name, self.logger)
-            log_source_result(self.logger, result)
-
-            self.append_activity_log(
-                f"Source finished: {source_label} - {result.outcome}."
-            )
-
-            self.set_status(f"{source_label} finished: {result.outcome}.")
-
-        except Exception as error:
-            self.logger.log(f"GUI source run failed for {source_label}: {error}")
-            self.append_activity_log(
-                f"Source failed: {source_label} - {error}."
-            )
-            self.set_status(f"{source_label} failed.")
-
-        finally:
-            self.refresh_statuses()
+        self.source_worker.start()
 
     def review_source_changes_placeholder(self):
         """Mark the selected source review gate as complete."""
