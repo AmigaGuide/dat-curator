@@ -5,16 +5,33 @@ from html.parser import HTMLParser
 from urllib.parse import parse_qs, urljoin, urlparse
 import zipfile
 from pathlib import Path
+from datetime import datetime
 
-from .result import RESULT_REVIEW_REQUIRED, SourceResult
+from .result import (
+    RESULT_METADATA_FAILURE,
+    RESULT_REVIEW_REQUIRED,
+    SourceResult,
+)
 from .nointro_deploy import deploy_selected_nointro_platforms, load_nointro_config
-from .yaml_utils import yaml_quote
+from .yaml_utils import yaml_quote, load_yaml
+from .nointro_archive import (
+    NointroArchiveError,
+    find_archived_love_packs,
+    ingest_love_pack,
+    prune_archived_love_packs,
+)
 
 
 NOINTRO_DAILY_URL = "https://datomatic.no-intro.org/index.php?page=download&s=64&op=daily"
 NOINTRO_DOWNLOAD_URL = "https://datomatic.no-intro.org/index.php?page=download&s=64"
 SPECIAL_DATABASE_SECTION = "DATs not part of the database"
 LOVE_PACK_PATTERN = "No-Intro Love Pack*.zip"
+LOVE_PACK_FILENAME_PATTERN = re.compile(
+    r"No-Intro Love Pack "
+    r"(?:\(Standard\)|\(DAT\)(?: \(Aftermarket\))?)"
+    r" \((\d{4}-\d{2}-\d{2})\)\.zip$",
+    re.IGNORECASE,
+)
 SPECIAL_TO_LOVE_PACK_CATEGORY = {
     "Old discontinued DATs": "Old discontinued DATs",
     "Redump Custom DATs": "Redump Custom",
@@ -47,18 +64,30 @@ class NointroDownloadParser(HTMLParser):
         if tag == "tr":
             class_name = attrs.get("class", "")
 
+            if class_name == "table-title":
+                self.in_row = False
+                self.current_row = None
+                return
+
             if class_name == "titlef":
                 self.in_row = False
                 self.current_row = None
                 return
 
-            if class_name == "discussion_section":
+            if class_name in ("discussion_section", "table-title section-title"):
                 self.in_row = True
                 self.current_row = {"heading_candidate": True, "text": []}
                 return
 
             if (
-                class_name in ("alternate1", "alternate2", "grey")
+                class_name in (
+                    "alternate1",
+                    "alternate2",
+                    "grey",
+                    "row-alt-1",
+                    "row-alt-2",
+                    "row-selected",
+                )
                 or self.current_section == SPECIAL_DATABASE_SECTION
             ):
                 self.in_row = True
@@ -163,52 +192,29 @@ class NointroDownloadParser(HTMLParser):
                 self.bold_text.append(data)
 
 
+class NointroArchiveSelectionError(Exception):
+    """Raised when a Love Pack cannot be selected unambiguously."""
+    pass
+
+
 def extract_love_pack_date(path):
-    match = re.search(r"\((\d{4}-\d{2}-\d{2})\)\.zip$", path.name)
+    """Return the validated date from a recognised Love Pack filename."""
+    match = LOVE_PACK_FILENAME_PATTERN.fullmatch(path.name)
 
-    if match:
-        return match.group(1)
+    if not match:
+        return None
 
-    return None
+    date_text = match.group(1)
 
+    try:
+        parsed_date = datetime.strptime(date_text, "%Y-%m-%d")
+    except ValueError:
+        return None
 
-def love_pack_sort_key(path):
-    love_pack_date = extract_love_pack_date(path)
+    if parsed_date.strftime("%Y-%m-%d") != date_text:
+        return None
 
-    if love_pack_date:
-        return love_pack_date
-
-    return path.stat().st_mtime
-
-
-def prune_love_pack_archives(incoming_dir, keep_versions, logger):
-    love_packs = sorted(
-        incoming_dir.glob(LOVE_PACK_PATTERN),
-        key=love_pack_sort_key,
-        reverse=True,
-    )
-
-    if keep_versions < 0:
-        logger.log("No-Intro Love Pack pruning: disabled")
-        return
-
-    if keep_versions == 0:
-        logger.log("No-Intro Love Pack pruning: keep_versions is 0")
-        logger.log("All Love Pack ZIP archives will be removed after this run.")
-    else:
-        logger.log(
-            f"No-Intro Love Pack pruning: keeping newest {keep_versions} archive(s)."
-        )
-
-    to_remove = love_packs[keep_versions:]
-
-    if not to_remove:
-        logger.log("No-Intro Love Pack pruning: no old archives to remove")
-        return
-
-    for path in to_remove:
-        path.unlink()
-        logger.log(f"No-Intro Love Pack pruning: removed {path}")
+    return date_text
 
 
 def write_nointro_first_run_changes_yaml(changes_yaml, love_pack_name, entries):
@@ -421,14 +427,35 @@ def filter_special_entries_not_in_love_pack(special_entries, love_pack_entries):
     ]
 
 
-def find_latest_love_pack(incoming_dir):
-    love_packs = sorted(
-        incoming_dir.glob(LOVE_PACK_PATTERN),
-        key=lambda path: path.stat().st_mtime,
-        reverse=True,
-    )
+def find_latest_love_pack(archive_root):
+    """Find the newest archived Love Pack, rejecting ambiguous dates."""
+    love_packs = find_archived_love_packs(archive_root)
 
-    return love_packs[0] if love_packs else None
+    if not love_packs:
+        return None
+
+    latest_date = extract_love_pack_date(love_packs[0])
+
+    latest_packs = [
+        path
+        for path in love_packs
+        if extract_love_pack_date(path) == latest_date
+    ]
+
+    if len(latest_packs) > 1:
+        filenames = "\n".join(
+            f"  {path.name}"
+            for path in sorted(latest_packs)
+        )
+
+        raise NointroArchiveSelectionError(
+            f"Multiple No-Intro Love Packs share the latest date "
+            f"({latest_date}):\n{filenames}\n"
+            "Please resolve the ambiguity in the Love Pack archive "
+            "before continuing."
+        )
+
+    return latest_packs[0]
 
 
 def extract_version_from_love_pack_filename(filename):
@@ -859,6 +886,46 @@ def print_nointro_inventory(entries, logger):
             logger.log(f"  - {entry['system_name']} {detail}")
 
 
+def protected_love_pack_names(*inventory_paths):
+    """Find Love Pack filenames referenced by inventory files."""
+    protected = set()
+
+    for inventory_path in inventory_paths:
+        if not inventory_path.exists():
+            continue
+
+        inventory = json.loads(
+            inventory_path.read_text(encoding="utf-8")
+        )
+
+        entries = inventory.get("entries")
+
+        if not isinstance(entries, list):
+            raise ValueError(
+                f"Invalid No-Intro inventory entries: {inventory_path}"
+            )
+
+        for entry in entries:
+            if not isinstance(entry, dict):
+                raise ValueError(
+                    f"Invalid No-Intro inventory entry: {inventory_path}"
+                )
+
+            if entry.get("source") != "love_pack":
+                continue
+
+            name = entry.get("love_pack")
+
+            if not isinstance(name, str) or not name:
+                raise ValueError(
+                    f"Love Pack filename missing from: {inventory_path}"
+                )
+
+            protected.add(name)
+
+    return protected
+
+
 def run_nointro(logger, sources_dir, state_dir, project_root):
     changes_yaml = sources_dir / "nointro_changes.yaml"
     nointro_yaml = sources_dir / "nointro.yaml"
@@ -866,6 +933,27 @@ def run_nointro(logger, sources_dir, state_dir, project_root):
     inventory_json = state_dir / "nointro_inventory.json"
     incoming_dir = project_root / "data" / "incoming" / "nointro"
     incoming_dir.mkdir(parents=True, exist_ok=True)
+    archive_root = (
+        project_root / "data" / "archive" / "nointro" / "love-packs"
+    )
+    config_path = project_root / "config" / "config.yaml"
+    config_data = load_yaml(config_path)
+
+    check_supplemental_dats = config_data.get(
+        "sources", {}
+    ).get("nointro", {}).get(
+        "check_supplemental_dats", False
+    )
+
+    if not isinstance(check_supplemental_dats, bool):
+        raise ValueError(
+            "sources.nointro.check_supplemental_dats must be true or false."
+        )
+
+    logger.log(
+        "No-Intro supplemental DAT checking: "
+        f"{'enabled' if check_supplemental_dats else 'disabled'}"
+    )
 
     if changes_yaml.exists():
         message = f"Review and delete this file before running again: {changes_yaml}"
@@ -884,8 +972,52 @@ def run_nointro(logger, sources_dir, state_dir, project_root):
         pending_inventory_json.replace(inventory_json)
         logger.log(f"Accepted pending No-Intro inventory: {inventory_json}")
 
-    logger.progress("No-Intro: checking for local Love Pack...")
-    latest_love_pack = find_latest_love_pack(incoming_dir)
+    logger.progress("No-Intro: checking for new Love Packs...")
+
+    incoming_love_packs = sorted(
+        incoming_dir.glob(LOVE_PACK_PATTERN)
+    )
+
+    for incoming_path in incoming_love_packs:
+        logger.log(f"Ingesting No-Intro Love Pack: {incoming_path.name}")
+
+        try:
+            archived_path = ingest_love_pack(
+                incoming_path,
+                archive_root,
+            )
+        except NointroArchiveError as error:
+            message = str(error)
+
+            logger.log(f"No-Intro archive ingestion failed: {message}")
+            logger.progress("No-Intro: archive review required.")
+
+            return SourceResult(
+                source_name="nointro",
+                source_label="No-Intro",
+                outcome=RESULT_REVIEW_REQUIRED,
+                message=message,
+            )
+
+        logger.log(f"Archived No-Intro Love Pack: {archived_path}")
+
+    logger.progress("No-Intro: selecting archived Love Pack...")
+
+    try:
+        latest_love_pack = find_latest_love_pack(archive_root)
+    except NointroArchiveSelectionError as error:
+        message = str(error)
+
+        logger.log("No-Intro archive selection requires review.")
+        logger.log(message)
+        logger.progress("No-Intro: review required.")
+
+        return SourceResult(
+            source_name="nointro",
+            source_label="No-Intro",
+            outcome=RESULT_REVIEW_REQUIRED,
+            message=message,
+        )
 
     if latest_love_pack:
         logger.log(f"Using No-Intro Love Pack: {latest_love_pack}")
@@ -912,23 +1044,69 @@ def run_nointro(logger, sources_dir, state_dir, project_root):
         logger.log("  python -m dat_curator nointro")
         return
 
-    logger.progress("No-Intro: fetching DAT-o-MATIC inventory...")
-    logger.log("Fetching No-Intro DAT-o-MATIC download page...")
-    html = fetch_nointro_download_page()
+    datomatic_entries = []
+    special_entries = []
+    missing_special_entries = []
 
-    logger.progress("No-Intro: parsing DAT-o-MATIC inventory...")
-    logger.log("Parsing No-Intro platform inventory...")
-    datomatic_entries = parse_nointro_inventory(html)
+    if check_supplemental_dats:
+        logger.progress("No-Intro: fetching DAT-o-MATIC inventory...")
+        logger.log("Fetching No-Intro DAT-o-MATIC download page...")
+        html = fetch_nointro_download_page()
 
-    logger.progress("No-Intro: comparing Love Pack with DAT-o-MATIC...")
-    special_entries = datomatic_special_entries(datomatic_entries)
-    missing_special_entries = filter_special_entries_not_in_love_pack(
-        special_entries,
-        love_pack_entries,
-    )
+        logger.progress("No-Intro: parsing DAT-o-MATIC inventory...")
+        logger.log("Parsing No-Intro platform inventory...")
+        datomatic_entries = parse_nointro_inventory(html)
+
+        special_entries = datomatic_special_entries(datomatic_entries)
+
+        if not special_entries:
+            message = (
+                "DAT-o-MATIC returned no supplemental DAT entries. "
+                "The downloads page may be unavailable, require "
+                "Terms and Conditions acceptance, or have changed format. "
+                "No-Intro processing has been stopped to protect "
+                "the existing inventory."
+            )
+
+            logger.log(f"Error: {message}")
+            logger.progress("No-Intro: inventory validation failed.")
+
+            return SourceResult(
+                source_name="nointro",
+                source_label="No-Intro",
+                outcome=RESULT_METADATA_FAILURE,
+                message="DAT-o-MATIC inventory validation failed.",
+                details=[message],
+            )
+
+        logger.progress("No-Intro: comparing Love Pack with DAT-o-MATIC...")
+        missing_special_entries = filter_special_entries_not_in_love_pack(
+            special_entries,
+            love_pack_entries,
+        )
+
+    else:
+        logger.log("No-Intro supplemental checking disabled.")
+        logger.log("Skipping DAT-o-MATIC website request.")
+
+        if inventory_json.exists():
+            previous_inventory = json.loads(
+                inventory_json.read_text(encoding="utf-8")
+            )
+
+            missing_special_entries = [
+                entry
+                for entry in previous_inventory.get("entries", [])
+                if entry.get("section") == SPECIAL_DATABASE_SECTION
+            ]
+
+            if missing_special_entries:
+                logger.log(
+                    "Preserving previously recorded supplemental DATs: "
+                    f"{len(missing_special_entries)}"
+                )
 
     combined_entries = love_pack_entries + missing_special_entries
-
     love_pack_name = latest_love_pack.name
     current_summary = inventory_summary(combined_entries, love_pack_name)
 
@@ -1020,19 +1198,39 @@ def run_nointro(logger, sources_dir, state_dir, project_root):
 
     logger.progress("No-Intro: deploying selected DATs...")
 
-    deploy_selected_nointro_platforms(
+    deployment_completed = deploy_selected_nointro_platforms(
         project_root=project_root,
         sources_dir=sources_dir,
         state_dir=state_dir,
         logger=logger,
     )
 
-    config_path = project_root / "config" / "config.yaml"
+    if deployment_completed is not True:
+        logger.log(
+            "No-Intro archive pruning skipped: "
+            "deployment did not complete."
+        )
+        return
+
+    if changes_yaml.exists() or pending_inventory_json.exists():
+        logger.log(
+            "No-Intro archive pruning skipped: "
+            "inventory review is outstanding."
+        )
+        return
+
+    protected_names = protected_love_pack_names(
+        inventory_json,
+        pending_inventory_json,
+    )
+
     config = load_nointro_config(config_path)
 
     logger.progress("No-Intro: applying Love Pack retention policy...")
-    prune_love_pack_archives(
-        incoming_dir=incoming_dir,
+
+    prune_archived_love_packs(
+        archive_root=archive_root,
         keep_versions=config["keep_versions"],
+        protected_names=protected_names,
         logger=logger,
     )

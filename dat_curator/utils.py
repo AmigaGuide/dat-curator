@@ -17,6 +17,7 @@ USER_EDITABLE_PATHS = {
     ("sources", "redump", "bios_folder"),
 
     ("sources", "nointro", "enabled"),
+    ("sources", "nointro", "check_supplemental_dats"),
     ("sources", "nointro", "romset_folder"),
 
     ("sources", "mame", "enabled"),

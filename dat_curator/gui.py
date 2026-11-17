@@ -2573,6 +2573,19 @@ class DatCuratorGUI:
                 f"Source finished: {source_label} - {payload.outcome}."
             )
 
+            if (
+                payload.source_name == "nointro"
+                and payload.outcome == "review_required"
+                and payload.message.startswith(
+                    "Multiple No-Intro Love Packs share the latest date"
+                )
+            ):
+                messagebox.showwarning(
+                    "No-Intro — Love Pack selection",
+                    payload.message,
+                    parent=self.root,
+                )
+
             self.set_status(
                 f"{source_label} finished: {payload.outcome}."
             )

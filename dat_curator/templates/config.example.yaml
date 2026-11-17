@@ -53,6 +53,7 @@ sources:
 
   nointro:
     enabled: false
+    check_supplemental_dats: false
     romset_folder: No-Intro
     guidance_notes: >
       No-Intro currently relies on a manually obtained Love Pack archive.

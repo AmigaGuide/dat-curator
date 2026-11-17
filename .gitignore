@@ -211,6 +211,7 @@ config/*
 !config/config.example.yaml
 data/
 logs/
+research/
 *.zip
 *.dat
 *.xml

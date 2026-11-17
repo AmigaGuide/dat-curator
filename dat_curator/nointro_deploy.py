@@ -7,6 +7,7 @@ from io import BytesIO
 from urllib.parse import quote
 
 from .yaml_utils import METADATA_KEYS, load_yaml, remove_metadata_keys
+from .nointro_archive import love_pack_archive_date, NointroArchiveError
 
 
 class NointroDeploymentError(Exception):
@@ -35,6 +36,7 @@ def load_nointro_config(path):
     nointro_folder = None
     allow_datroot_cleanup = None
     keep_versions = None
+    check_supplemental_dats = False
     current_section = []
 
     with path.open("r", encoding="utf-8") as file:
@@ -78,6 +80,15 @@ def load_nointro_config(path):
             elif path_key == ("archive", "keep_versions"):
                 keep_versions = int(value)
 
+            elif path_key == ("sources", "nointro", "check_supplemental_dats"):
+                if value.casefold() not in ("true", "false"):
+                    raise NointroDeploymentError(
+                        "sources.nointro.check_supplemental_dats "
+                        "must be true or false."
+                    )
+
+                check_supplemental_dats = value.casefold() == "true"
+
     if not datroot_parent:
         raise NointroDeploymentError(
             "Unable to determine romvault.DatRoot_parent from config.yaml"
@@ -103,6 +114,7 @@ def load_nointro_config(path):
         "nointro_folder": nointro_folder,
         "allow_datroot_cleanup": allow_datroot_cleanup,
         "keep_versions": keep_versions,
+        "check_supplemental_dats": check_supplemental_dats,
     }
 
 
@@ -308,6 +320,7 @@ def filename_for_entry(entry):
 
 
 def latest_love_pack_from_inventory(entries, project_root):
+    """Find the Love Pack referenced by the current inventory."""
     love_pack_names = {
         entry.get("love_pack")
         for entry in entries
@@ -318,17 +331,41 @@ def latest_love_pack_from_inventory(entries, project_root):
         return None
 
     incoming_dir = project_root / "data" / "incoming" / "nointro"
+    archive_root = (
+        project_root / "data" / "archive" / "nointro" / "love-packs"
+    )
 
-    candidates = [
-        incoming_dir / name
-        for name in love_pack_names
-        if (incoming_dir / name).exists()
-    ]
+    candidates = []
+
+    for name in love_pack_names:
+        # Existing location, retained for backward compatibility.
+        incoming_path = incoming_dir / name
+
+        if incoming_path.is_file():
+            candidates.append(incoming_path)
+
+        # New permanent archive location.
+        try:
+            version = love_pack_archive_date(Path(name))
+        except NointroArchiveError:
+            continue
+
+        archived_path = archive_root / version / name
+
+        if archived_path.is_file():
+            candidates.append(archived_path)
 
     if not candidates:
         return None
 
-    candidates.sort(key=lambda path: path.stat().st_mtime, reverse=True)
+    candidates.sort(
+        key=lambda path: (
+            love_pack_archive_date(path),
+            path.name.casefold(),
+        ),
+        reverse=True,
+    )
+
     return candidates[0]
 
 
@@ -396,11 +433,11 @@ def deploy_selected_nointro_platforms(project_root, sources_dir, state_dir, logg
 
     if not nointro_yaml.exists():
         logger.log("No-Intro deployment skipped: nointro.yaml does not exist.")
-        return
+        return False
 
     if not inventory_json.exists():
         logger.log("No-Intro deployment skipped: nointro_inventory.json does not exist.")
-        return
+        return False
 
     downloads = parse_simple_nested_yaml(nointro_yaml, "download")
     destinations = parse_destinations_yaml(nointro_yaml)
@@ -408,7 +445,7 @@ def deploy_selected_nointro_platforms(project_root, sources_dir, state_dir, logg
 
     if not selections:
         logger.log("No No-Intro platforms selected for deployment.")
-        return
+        return False
 
     inventory = load_json(inventory_json)
     entries = inventory.get("entries", [])
@@ -436,13 +473,76 @@ def deploy_selected_nointro_platforms(project_root, sources_dir, state_dir, logg
                 f"  Missing: {selection['section']} / "
                 f"{selection.get('subcategory') or '-'} / {selection['system_name']}"
             )
-        return
+        return False
 
     logger.progress(f"No-Intro: {len(selected_entries)} selected DATs ready for deployment.")
     love_pack_path = latest_love_pack_from_inventory(entries, project_root)
 
     config_path = project_root / "config" / "config.yaml"
     config = load_nointro_config(config_path)
+
+    if not config["check_supplemental_dats"]:
+        supplemental_selected = [
+            entry
+            for entry in selected_entries
+            if entry.get("source") != "love_pack"
+        ]
+
+        if supplemental_selected:
+            names = ", ".join(
+                entry.get("system_name", "Unknown")
+                for entry in supplemental_selected
+            )
+
+            raise NointroDeploymentError(
+                "Supplemental DAT deployment is disabled, but "
+                f"the following supplemental DATs are selected: {names}. "
+                "Enable supplemental checking or remove these "
+                "selections before deployment."
+            )
+
+    love_pack_entries = [
+        entry
+        for entry in selected_entries
+        if entry.get("source") == "love_pack"
+    ]
+
+    if love_pack_entries:
+        if not love_pack_path or not love_pack_path.is_file():
+            raise NointroDeploymentError(
+                "The Love Pack required for deployment could not be found. "
+                "RomVault cleanup has been cancelled."
+            )
+
+        try:
+            with zipfile.ZipFile(love_pack_path) as archive:
+                members = set(archive.namelist())
+
+                for entry in love_pack_entries:
+                    member = entry.get("zip_member")
+
+                    if not member or member not in members:
+                        raise NointroDeploymentError(
+                            "Selected DAT is missing from the Love Pack: "
+                            f"{entry.get('system_name')}"
+                        )
+
+                damaged_member = archive.testzip()
+
+                if damaged_member:
+                    raise NointroDeploymentError(
+                        "Love Pack integrity check failed: "
+                        f"{damaged_member}"
+                    )
+
+        except (zipfile.BadZipFile, OSError, RuntimeError) as error:
+            raise NointroDeploymentError(
+                f"Unable to validate Love Pack before deployment: {error}"
+            ) from error
+
+        logger.log(
+            "No-Intro Love Pack pre-deployment validation passed."
+        )
 
     datroot_parent = Path(config["datroot_parent"])
     nointro_folder = config["nointro_folder"]
@@ -490,3 +590,6 @@ def deploy_selected_nointro_platforms(project_root, sources_dir, state_dir, logg
                 destination_folder=destination_folder,
                 logger=logger,
             )
+
+    logger.log("No-Intro deployment completed successfully.")
+    return True
