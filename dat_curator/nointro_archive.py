@@ -4,7 +4,7 @@ import shutil
 import zipfile
 import os
 import tempfile
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 
 
@@ -210,6 +210,53 @@ def prune_archived_love_packs(
     return removed
 
 
+def normalise_supplemental_version(version: str) -> str:
+    """Normalise a supplemental release version for archive storage.
+
+    Supports date-only and timestamped releases without combining
+    distinct releases published on the same day.
+    """
+    if not isinstance(version, str):
+        raise NointroArchiveError(
+            "Supplemental version must be a string."
+        )
+
+    if re.fullmatch(r"\d{8}", version):
+        version = (
+            f"{version[:4]}-{version[4:6]}-{version[6:]}"
+        )
+
+    if re.fullmatch(r"\d{4}-\d{2}-\d{2}", version):
+        try:
+            return date.fromisoformat(version).isoformat()
+        except ValueError as error:
+            raise NointroArchiveError(
+                f"Invalid supplemental date: {version}"
+            ) from error
+
+    timestamp = version.replace("_", " ", 1)
+
+    if re.fullmatch(
+        r"\d{4}-\d{2}-\d{2} \d{2}-\d{2}-\d{2}",
+        timestamp,
+    ):
+        try:
+            parsed = datetime.strptime(
+                timestamp,
+                "%Y-%m-%d %H-%M-%S",
+            )
+        except ValueError as error:
+            raise NointroArchiveError(
+                f"Invalid supplemental timestamp: {version}"
+            ) from error
+
+        return parsed.strftime("%Y-%m-%d_%H-%M-%S")
+
+    raise NointroArchiveError(
+        f"Unrecognised supplemental version: {version}"
+    )
+
+
 def supplemental_archive_folder(
     archive_root: Path,
     entry: dict,
@@ -228,18 +275,7 @@ def supplemental_archive_folder(
             "system name and version."
         )
 
-    # Support DAT-o-MATIC's compact YYYYMMDD dates.
-    if re.fullmatch(r"\d{8}", version):
-        version = (
-            f"{version[:4]}-{version[4:6]}-{version[6:]}"
-        )
-
-    try:
-        date.fromisoformat(version)
-    except ValueError as error:
-        raise NointroArchiveError(
-            f"Invalid supplemental DAT version: {version}"
-        ) from error
+    version = normalise_supplemental_version(version)
 
     for value in (subcategory, system_name):
         if (
@@ -467,3 +503,149 @@ def acquire_supplemental(
     finally:
         if temporary is not None:
             temporary.unlink(missing_ok=True)
+
+
+def plan_supplemental_pruning(
+    archive_root: Path,
+    keep_versions: int,
+    protected_paths: set[Path],
+) -> list[Path]:
+    """Identify older supplemental archives eligible for removal.
+
+    Retention is calculated independently for each
+    (subcategory, system_name) pair.
+
+    This function is read-only and never deletes files.
+    """
+    if (
+        not isinstance(keep_versions, int)
+        or isinstance(keep_versions, bool)
+    ):
+        raise ValueError("keep_versions must be an integer.")
+
+    if keep_versions == 0 or keep_versions < -1:
+        raise ValueError(
+            "keep_versions must be -1 or a positive integer."
+        )
+
+    if keep_versions == -1 or not archive_root.is_dir():
+        return []
+
+    candidates = []
+
+    for subcategory_dir in sorted(archive_root.iterdir()):
+        if not subcategory_dir.is_dir():
+            continue
+
+        for system_dir in sorted(subcategory_dir.iterdir()):
+            if not system_dir.is_dir():
+                continue
+
+            archives_by_version = {}
+
+            for version_dir in system_dir.iterdir():
+                if not version_dir.is_dir():
+                    continue
+
+                version = version_dir.name
+
+                try:
+                    if normalise_supplemental_version(version) != version:
+                        continue
+                except NointroArchiveError:
+                    continue
+
+                files = sorted(
+                    path
+                    for path in version_dir.iterdir()
+                    if path.is_file()
+                    and path.suffix.casefold()
+                    in (".zip", ".dat", ".xml")
+                )
+
+                if len(files) > 1:
+                    raise NointroArchiveError(
+                        "Multiple supplemental archives found for "
+                        f"{system_dir.name} ({version})."
+                    )
+
+                if files:
+                    archives_by_version[version] = files[0]
+
+            retained = set(
+                sorted(archives_by_version, reverse=True)[
+                    :keep_versions
+                ]
+            )
+
+            for version, path in archives_by_version.items():
+                if version in retained:
+                    continue
+
+                if path in protected_paths:
+                    continue
+
+                candidates.append(path)
+
+    return sorted(candidates)
+
+
+def prune_archived_supplementals(
+    archive_root: Path,
+    keep_versions: int,
+    protected_paths: set[Path],
+    logger,
+) -> list[Path]:
+    """Remove eligible older supplemental DAT archives.
+
+    Retention is calculated independently per system.
+    The caller must ensure deployment and inventory review
+    have completed successfully before invoking this function.
+    """
+    candidates = plan_supplemental_pruning(
+        archive_root=archive_root,
+        keep_versions=keep_versions,
+        protected_paths=protected_paths,
+    )
+
+    if not candidates:
+        logger.log(
+            "No-Intro supplemental pruning: nothing to remove."
+        )
+        return []
+
+    removed = []
+
+    for path in candidates:
+        logger.log(
+            f"No-Intro supplemental pruning: removing {path}"
+        )
+
+        path.unlink()
+        removed.append(path)
+
+        # Remove the version folder only when empty.
+        try:
+            path.parent.rmdir()
+        except OSError:
+            # Preserve directories containing other files.
+            pass
+
+        # Remove the system folder only when empty.
+        try:
+            path.parent.parent.rmdir()
+        except OSError:
+            pass
+
+        # Remove the subcategory folder only when empty.
+        try:
+            path.parent.parent.parent.rmdir()
+        except OSError:
+            pass
+
+    logger.log(
+        "No-Intro supplemental pruning: removed "
+        f"{len(removed)} archive(s)."
+    )
+
+    return removed

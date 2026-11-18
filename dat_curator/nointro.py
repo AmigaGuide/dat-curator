@@ -19,8 +19,12 @@ from .yaml_utils import yaml_quote, load_yaml
 from .nointro_archive import (
     NointroArchiveError,
     find_archived_love_packs,
+    find_archived_supplemental,
     ingest_love_pack,
     prune_archived_love_packs,
+    plan_supplemental_pruning,
+    prune_archived_supplementals,
+    plan_love_pack_pruning,
 )
 from .nointro_session import (
     DATOMATIC_TERMS_URL,
@@ -1002,6 +1006,46 @@ def protected_love_pack_names(*inventory_paths):
     return protected
 
 
+def protected_supplemental_paths(
+    archive_root: Path,
+    *inventory_paths: Path,
+) -> set[Path]:
+    """Find supplemental archives referenced by current or pending inventories.
+
+    This function is read-only. Unrecognised inventory versions
+    stop protection planning rather than risk unsafe pruning.
+    """
+    protected = set()
+
+    for inventory_path in inventory_paths:
+        if not inventory_path.exists():
+            continue
+
+        inventory = json.loads(
+            inventory_path.read_text(encoding="utf-8")
+        )
+
+        for entry in inventory.get("entries", []):
+            if entry.get("source") == "love_pack":
+                continue
+
+            try:
+                archived_path = find_archived_supplemental(
+                    archive_root,
+                    entry,
+                )
+            except NointroArchiveError as error:
+                raise NointroArchiveError(
+                    "Cannot determine supplemental archive protection "
+                    f"from {inventory_path.name}: {error}"
+                ) from error
+
+            if archived_path is not None:
+                protected.add(archived_path)
+
+    return protected
+
+
 def nointro_terms_required_result(logger) -> SourceResult:
     """Report required DAT-o-MATIC consent without accepting it."""
     message = (
@@ -1361,6 +1405,8 @@ def run_nointro(logger, sources_dir, state_dir, project_root):
         )
         return
 
+    # Inventory review and deployment must both have completed
+    # before either archive collection is eligible for pruning.
     protected_names = protected_love_pack_names(
         inventory_json,
         pending_inventory_json,
@@ -1368,11 +1414,62 @@ def run_nointro(logger, sources_dir, state_dir, project_root):
 
     config = load_nointro_config(config_path)
 
-    logger.progress("No-Intro: applying Love Pack retention policy...")
+    supplemental_archive_root = (
+        project_root
+        / "data"
+        / "archive"
+        / "nointro"
+        / "supplemental"
+    )
+
+    # Establish supplemental archive protection before deleting
+    # anything, including old Love Packs.
+    protected_supplementals = protected_supplemental_paths(
+        supplemental_archive_root,
+        inventory_json,
+        pending_inventory_json,
+    )
+
+    # Preflight both retention plans. Any unrecognised inventory
+    # version or ambiguous supplemental archive must stop pruning
+    # before either collection is modified.
+    love_pack_candidates = plan_love_pack_pruning(
+        archive_root=archive_root,
+        keep_versions=config["keep_versions"],
+        protected_names=protected_names,
+    )
+
+    supplemental_candidates = plan_supplemental_pruning(
+        archive_root=supplemental_archive_root,
+        keep_versions=config["keep_versions"],
+        protected_paths=protected_supplementals,
+    )
+
+    logger.log(
+        "No-Intro retention preflight completed: "
+        f"{len(love_pack_candidates)} Love Pack archive(s) and "
+        f"{len(supplemental_candidates)} supplemental archive(s) "
+        "eligible for pruning."
+    )
+
+    logger.progress(
+        "No-Intro: applying Love Pack retention policy..."
+    )
 
     prune_archived_love_packs(
         archive_root=archive_root,
         keep_versions=config["keep_versions"],
         protected_names=protected_names,
+        logger=logger,
+    )
+
+    logger.progress(
+        "No-Intro: applying supplemental DAT retention policy..."
+    )
+
+    prune_archived_supplementals(
+        archive_root=supplemental_archive_root,
+        keep_versions=config["keep_versions"],
+        protected_paths=protected_supplementals,
         logger=logger,
     )
