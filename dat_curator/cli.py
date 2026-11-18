@@ -25,6 +25,11 @@ def build_parser():
     )
 
     subparsers.add_parser(
+        "nointro-terms",
+        help="Explicitly accept DAT-o-MATIC Terms for No-Intro access.",
+    )
+
+    subparsers.add_parser(
         "mame",
         help="Check/import MAME DAT content. Deployment is not implemented yet.",
     )

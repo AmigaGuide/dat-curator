@@ -9,6 +9,9 @@ from urllib.request import (
     build_opener,
 )
 from urllib.parse import urlencode, urljoin, urlparse
+from io import BytesIO
+from urllib.parse import quote, urlsplit, urlunsplit
+from zipfile import is_zipfile
 
 
 DATOMATIC_URL = "https://datomatic.no-intro.org/"
@@ -21,6 +24,8 @@ DATOMATIC_DOWNLOADS_URL = (
 class NointroTermsRequired(Exception):
     """DAT-o-MATIC requires explicit Terms acceptance."""
 
+class NointroDownloadError(Exception):
+    """A supplemental DAT could not be downloaded safely."""
 
 class TermsFormParser(HTMLParser):
     """Identify the Terms acceptance form."""
@@ -201,3 +206,104 @@ class NointroSession:
             )
 
         return True
+
+
+    def download_supplemental(self, entry: dict) -> tuple[str, bytes]:
+        """Download a supplemental DAT using the persistent session.
+
+        Returns (filename, payload). Does not write files or
+        modify the archive or RomVault destination.
+        """
+        dat_url = entry.get("dat_url")
+        system_name = entry.get("system_name")
+
+        if not isinstance(dat_url, str) or not dat_url.strip():
+            raise NointroDownloadError(
+                "Supplemental entry has no download URL."
+            )
+
+        if not isinstance(system_name, str) or not system_name.strip():
+            raise NointroDownloadError(
+                "Supplemental entry has no system name."
+            )
+
+        expected = urlsplit(DATOMATIC_URL)
+        parsed = urlsplit(dat_url)
+
+        if (
+            parsed.scheme != expected.scheme
+            or parsed.netloc != expected.netloc
+            or parsed.username is not None
+            or parsed.password is not None
+        ):
+            raise NointroDownloadError(
+                "Supplemental download URL has an unexpected origin."
+            )
+
+        # Preserve existing percent escapes while encoding spaces
+        # and other unsafe characters in the URL path.
+        encoded_url = urlunsplit((
+            parsed.scheme,
+            parsed.netloc,
+            quote(parsed.path, safe="/%:@+"),
+            parsed.query,
+            "",
+        ))
+
+        request = Request(
+            encoded_url,
+            headers={"User-Agent": "dat-curator/0.1"},
+        )
+
+        with self.opener.open(request, timeout=120) as response:
+            payload = response.read()
+            final_url = response.geturl()
+
+        self.save_cookies()
+
+        # Reject unexpected cross-origin redirects.
+        final = urlsplit(final_url)
+
+        if (
+            final.scheme != expected.scheme
+            or final.netloc != expected.netloc
+        ):
+            raise NointroDownloadError(
+                "Supplemental download redirected to "
+                "an unexpected origin."
+            )
+
+        if not payload:
+            raise NointroDownloadError(
+                f"Empty supplemental download: {system_name}"
+            )
+
+        # Detect a Terms form before the archive validator sees it.
+        sample = payload[:8192].decode(
+            "utf-8", errors="replace"
+        )
+
+        if find_terms_form(sample) is not None:
+            raise NointroTermsRequired(
+                "DAT-o-MATIC requires Terms acceptance "
+                "before this DAT can be downloaded."
+            )
+
+        header = sample.lstrip("\ufeff \t\r\n").lower()
+
+        if (
+            header.startswith("<!doctype html")
+            or header.startswith("<html")
+        ):
+            raise NointroDownloadError(
+                f"DAT-o-MATIC returned HTML instead of "
+                f"a supplemental DAT: {system_name}"
+            )
+
+        # Use a predictable, archive-safe filename rather than
+        # trusting filenames supplied by the HTTP response.
+        extension = (
+            ".zip" if is_zipfile(BytesIO(payload)) else ".dat"
+        )
+
+        return f"{system_name}{extension}", payload

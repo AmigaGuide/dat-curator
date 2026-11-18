@@ -1,9 +1,11 @@
 import json
 import re
 import urllib.request
+import zipfile
+import tempfile
+import time
 from html.parser import HTMLParser
 from urllib.parse import parse_qs, urljoin, urlparse
-import zipfile
 from pathlib import Path
 from datetime import datetime
 
@@ -19,6 +21,11 @@ from .nointro_archive import (
     find_archived_love_packs,
     ingest_love_pack,
     prune_archived_love_packs,
+)
+from .nointro_session import (
+    DATOMATIC_TERMS_URL,
+    NointroSession,
+    NointroTermsRequired,
 )
 
 
@@ -631,6 +638,75 @@ def enrich_entry(entry):
         entry["version"] = entry.get("timestamp")
 
 
+def fetch_nointro_download_page_cached(
+    session,
+    cache_path: Path,
+    max_age_seconds: int = 86400,
+) -> tuple[str, bool]:
+    """Retrieve a validated Downloads page, using a fresh cache.
+
+    Returns (html, cache_hit).
+    An invalid response is never written to the cache.
+    """
+    now = time.time()
+
+    if cache_path.is_file():
+        try:
+            age = now - cache_path.stat().st_mtime
+
+            if 0 <= age < max_age_seconds:
+                cached_html = cache_path.read_text(
+                    encoding="utf-8"
+                )
+
+                entries = parse_nointro_inventory(cached_html)
+
+                if datomatic_special_entries(entries):
+                    return cached_html, True
+
+        except (OSError, UnicodeError):
+            # Unreadable cache: attempt a fresh request.
+            pass
+
+    # A fresh request may raise NointroTermsRequired.
+    # Do not hide that exception or accept Terms here.
+    html = session.get_html(NOINTRO_DOWNLOAD_URL)
+
+    entries = parse_nointro_inventory(html)
+
+    if not datomatic_special_entries(entries):
+        # Let the caller's existing inventory validation
+        # report the problem. Never cache this response.
+        return html, False
+
+    cache_path.parent.mkdir(parents=True, exist_ok=True)
+
+    temporary = None
+
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            suffix=".tmp",
+            prefix=".downloads-",
+            dir=cache_path.parent,
+            delete=False,
+        ) as target:
+            temporary = Path(target.name)
+            target.write(html)
+
+        # Replace the old cache only after the new file
+        # has been written successfully.
+        temporary.replace(cache_path)
+        temporary = None
+
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+
+    return html, False
+
+
 def fetch_nointro_download_page():
     request = urllib.request.Request(
         NOINTRO_DOWNLOAD_URL,
@@ -926,6 +1002,30 @@ def protected_love_pack_names(*inventory_paths):
     return protected
 
 
+def nointro_terms_required_result(logger) -> SourceResult:
+    """Report required DAT-o-MATIC consent without accepting it."""
+    message = (
+        "DAT-o-MATIC requires Terms and Conditions acceptance. "
+        "No-Intro processing has stopped without proceeding to deployment."
+    )
+
+    logger.log(message)
+    logger.log(f"Review the Terms at: {DATOMATIC_TERMS_URL}")
+    logger.progress("No-Intro: DAT-o-MATIC Terms acceptance required.")
+
+    return SourceResult(
+        source_name="nointro",
+        source_label="No-Intro",
+        outcome=RESULT_REVIEW_REQUIRED,
+        message=message,
+        details=[
+            f"Terms: {DATOMATIC_TERMS_URL}",
+            "Acceptance must be explicitly confirmed by the user.",
+            "No automatic acceptance was attempted.",
+        ],
+    )
+
+
 def run_nointro(logger, sources_dir, state_dir, project_root):
     changes_yaml = sources_dir / "nointro_changes.yaml"
     nointro_yaml = sources_dir / "nointro.yaml"
@@ -1047,11 +1147,45 @@ def run_nointro(logger, sources_dir, state_dir, project_root):
     datomatic_entries = []
     special_entries = []
     missing_special_entries = []
+    datomatic_session = None
 
     if check_supplemental_dats:
+        cookie_path = (
+            project_root
+            / "data"
+            / "cache"
+            / "nointro"
+            / "datomatic_cookies.txt"
+        )
+
+        datomatic_session = NointroSession(cookie_path)
         logger.progress("No-Intro: fetching DAT-o-MATIC inventory...")
         logger.log("Fetching No-Intro DAT-o-MATIC download page...")
-        html = fetch_nointro_download_page()
+        cache_path = (
+            project_root
+            / "data"
+            / "cache"
+            / "nointro"
+            / "downloads.html"
+        )
+
+        try:
+            html, cache_hit = fetch_nointro_download_page_cached(
+                datomatic_session,
+                cache_path,
+            )
+        except NointroTermsRequired:
+            return nointro_terms_required_result(logger)
+
+        if cache_hit:
+            logger.log(
+                "Using cached DAT-o-MATIC Downloads page "
+                "(less than 24 hours old)."
+            )
+        else:
+            logger.log(
+                "Retrieved fresh DAT-o-MATIC Downloads page."
+            )
 
         logger.progress("No-Intro: parsing DAT-o-MATIC inventory...")
         logger.log("Parsing No-Intro platform inventory...")
@@ -1198,12 +1332,20 @@ def run_nointro(logger, sources_dir, state_dir, project_root):
 
     logger.progress("No-Intro: deploying selected DATs...")
 
-    deployment_completed = deploy_selected_nointro_platforms(
-        project_root=project_root,
-        sources_dir=sources_dir,
-        state_dir=state_dir,
-        logger=logger,
-    )
+    try:
+        deployment_completed = deploy_selected_nointro_platforms(
+            project_root=project_root,
+            sources_dir=sources_dir,
+            state_dir=state_dir,
+            logger=logger,
+            supplemental_download=(
+                datomatic_session.download_supplemental
+                if datomatic_session is not None
+                else None
+            ),
+        )
+    except NointroTermsRequired:
+        return nointro_terms_required_result(logger)
 
     if deployment_completed is not True:
         logger.log(

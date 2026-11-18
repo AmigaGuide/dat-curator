@@ -8,6 +8,14 @@ from .hbmame import run_hbmame
 from .mame import run_mame
 from .mameref import run_mameref
 from .nointro import run_nointro
+from .nointro_session import (
+    DATOMATIC_TERMS_URL,
+    NointroSession,
+    NointroTermsRequired,
+)
+from .nointro_archive import NointroArchiveError
+from .nointro_deploy import NointroDeploymentError
+from .nointro_session import NointroDownloadError
 from .nonmame import run_nonmame
 from .paths import (
     CACHE_DIR,
@@ -189,6 +197,35 @@ def _run_source_command(command, logger):
             message=message,
         )
 
+
+    except NointroDownloadError as error:
+        return SourceResult(
+            source_name=command,
+            source_label=source_label,
+            outcome=RESULT_METADATA_FAILURE,
+            message="No-Intro supplemental download was rejected.",
+            details=[str(error)],
+        )
+
+    except NointroArchiveError as error:
+        return SourceResult(
+            source_name=command,
+            source_label=source_label,
+            outcome=RESULT_ARCHIVE_FAILURE,
+            message="No-Intro archive validation or acquisition failed.",
+            details=[str(error)],
+        )
+
+    except NointroDeploymentError as error:
+        return SourceResult(
+            source_name=command,
+            source_label=source_label,
+            outcome=RESULT_DEPLOYMENT_FAILURE,
+            message="No-Intro deployment could not be completed.",
+            details=[str(error)],
+        )
+
+
     except RuntimeError as error:
         message = str(error)
 
@@ -238,9 +275,55 @@ def run_all_sources(logger):
     log_run_summary(logger, results)
 
 
+def run_nointro_terms_command(logger, input_fn=input):
+    """Handle explicit DAT-o-MATIC consent from the CLI.
+
+    This function must never be invoked automatically by
+    normal No-Intro source execution or the GUI.
+    """
+    logger.log("DAT-o-MATIC Terms and Conditions")
+    logger.log(f"Review the Terms at: {DATOMATIC_TERMS_URL}")
+    logger.log("")
+    logger.log(
+        "Type ACCEPT to explicitly accept these Terms, "
+        "or press Enter to cancel."
+    )
+
+    answer = input_fn("Your choice: ").strip()
+
+    if answer != "ACCEPT":
+        logger.log("Terms acceptance cancelled. No request was made.")
+        return False
+
+    cookie_path = (
+        CACHE_DIR / "nointro" / "datomatic_cookies.txt"
+    )
+
+    session = NointroSession(cookie_path)
+
+    try:
+        accepted = session.accept_terms(confirmed=True)
+    except (NointroTermsRequired, ValueError) as error:
+        logger.log(f"Terms acceptance failed: {error}")
+        return False
+
+    if accepted:
+        logger.log(
+            "DAT-o-MATIC Terms accepted and Downloads access verified."
+        )
+        return True
+
+    logger.log("DAT-o-MATIC Terms acceptance was not completed.")
+    return False
+
+
 def run_command(command, logger):
     if command == "gui":
         run_gui(logger)
+        return
+
+    if command == "nointro-terms":
+        run_nointro_terms_command(logger)
         return
 
     if command in SOURCE_LABELS:
