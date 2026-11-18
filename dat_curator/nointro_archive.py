@@ -4,6 +4,7 @@ import shutil
 import zipfile
 import os
 import tempfile
+import stat
 from datetime import date, datetime
 from pathlib import Path
 
@@ -102,23 +103,44 @@ def ingest_love_pack(path: Path, archive_root: Path) -> Path:
 
 
 def find_archived_love_packs(archive_root: Path) -> list[Path]:
-    """Return archived Love Packs, newest publication date first."""
+    """Find Love Packs without following linked archive paths."""
+    if not archive_root.exists() and not archive_root.is_symlink():
+        return []
+
+    reject_linked_archive_path(archive_root)
+
+    if not archive_root.is_dir():
+        return []
+
     love_packs = []
 
-    if not archive_root.exists():
-        return love_packs
+    for version_dir in sorted(archive_root.iterdir()):
+        reject_linked_archive_path(version_dir)
 
-    for path in archive_root.glob("*/No-Intro Love Pack*.zip"):
-        try:
-            version = love_pack_archive_date(path)
-        except NointroArchiveError:
+        if not version_dir.is_dir():
             continue
 
-        # Only accept archives in their correctly dated directory.
-        if path.parent.name != version:
-            continue
+        for path in sorted(version_dir.iterdir()):
+            reject_linked_archive_path(path)
 
-        love_packs.append(path)
+            if not path.is_file():
+                continue
+
+            if not (
+                path.name.startswith("No-Intro Love Pack")
+                and path.suffix.casefold() == ".zip"
+            ):
+                continue
+
+            try:
+                version = love_pack_archive_date(path)
+            except NointroArchiveError:
+                continue
+
+            if version_dir.name != version:
+                continue
+
+            love_packs.append(path)
 
     return sorted(
         love_packs,
@@ -174,10 +196,7 @@ def prune_archived_love_packs(
     protected_names: set[str],
     logger,
 ) -> list[Path]:
-    """Prune unprotected older Love Packs.
-
-    The caller must ensure inventory review is complete before pruning.
-    """
+    """Remove eligible Love Packs after filesystem safety checks."""
     candidates = plan_love_pack_pruning(
         archive_root=archive_root,
         keep_versions=keep_versions,
@@ -188,19 +207,61 @@ def prune_archived_love_packs(
         logger.log("No-Intro Love Pack pruning: nothing to remove.")
         return []
 
+    root_absolute = Path(os.path.abspath(archive_root))
+
+    # Validate all candidates before deleting any archive.
+    for path in candidates:
+        candidate_absolute = Path(os.path.abspath(path))
+
+        try:
+            relative = candidate_absolute.relative_to(root_absolute)
+        except ValueError as error:
+            raise NointroArchiveError(
+                f"Love Pack path escapes archive root: {path}"
+            ) from error
+
+        if len(relative.parts) != 2:
+            raise NointroArchiveError(
+                f"Unexpected Love Pack archive structure: {path}"
+            )
+
+        if (
+            path.name in protected_names
+            or love_pack_archive_date(path) != path.parent.name
+        ):
+            raise NointroArchiveError(
+                f"Love Pack is protected or incorrectly located: {path}"
+            )
+
+        for checked_path in (archive_root, path.parent, path):
+            reject_linked_archive_path(checked_path)
+
+        if not path.is_file():
+            raise NointroArchiveError(
+                f"Love Pack pruning candidate is missing: {path}"
+            )
+
     removed = []
 
     for path in candidates:
+        # Check again immediately before removing the file.
+        for checked_path in (archive_root, path.parent, path):
+            reject_linked_archive_path(checked_path)
+
+        if not path.is_file():
+            raise NointroArchiveError(
+                f"Love Pack pruning candidate disappeared: {path}"
+            )
+
         logger.log(f"No-Intro Love Pack pruning: removing {path}")
 
         path.unlink()
         removed.append(path)
 
-        # Remove the dated directory if it is now empty.
         try:
             path.parent.rmdir()
         except OSError:
-            # Another archive may still exist in this directory.
+            # Preserve directories containing other files.
             pass
 
     logger.log(
@@ -505,6 +566,37 @@ def acquire_supplemental(
             temporary.unlink(missing_ok=True)
 
 
+def reject_linked_archive_path(path: Path) -> None:
+    """Reject symbolic links and Windows reparse points.
+
+    Archive pruning must not traverse linked directories or
+    accept linked files as pruning candidates.
+    """
+    if path.is_symlink():
+        raise NointroArchiveError(
+            f"Linked archive path is not permitted: {path}"
+        )
+
+    # On Windows, junctions and other reparse points may
+    # not be reported by Path.is_symlink().
+    attributes = getattr(
+        path.lstat(),
+        "st_file_attributes",
+        0,
+    )
+
+    reparse_flag = getattr(
+        stat,
+        "FILE_ATTRIBUTE_REPARSE_POINT",
+        0,
+    )
+
+    if reparse_flag and attributes & reparse_flag:
+        raise NointroArchiveError(
+            f"Windows reparse point in archive: {path}"
+        )
+
+
 def plan_supplemental_pruning(
     archive_root: Path,
     keep_versions: int,
@@ -515,7 +607,7 @@ def plan_supplemental_pruning(
     Retention is calculated independently for each
     (subcategory, system_name) pair.
 
-    This function is read-only and never deletes files.
+    Rejects linked archive paths and never deletes files.
     """
     if (
         not isinstance(keep_versions, int)
@@ -528,22 +620,38 @@ def plan_supplemental_pruning(
             "keep_versions must be -1 or a positive integer."
         )
 
-    if keep_versions == -1 or not archive_root.is_dir():
+    if keep_versions == -1:
+        return []
+
+    # A missing archive root is normal on first use.
+    # A broken symbolic link must not be mistaken for one.
+    if not archive_root.exists() and not archive_root.is_symlink():
+        return []
+
+    reject_linked_archive_path(archive_root)
+
+    if not archive_root.is_dir():
         return []
 
     candidates = []
 
     for subcategory_dir in sorted(archive_root.iterdir()):
+        reject_linked_archive_path(subcategory_dir)
+
         if not subcategory_dir.is_dir():
             continue
 
         for system_dir in sorted(subcategory_dir.iterdir()):
+            reject_linked_archive_path(system_dir)
+
             if not system_dir.is_dir():
                 continue
 
             archives_by_version = {}
 
-            for version_dir in system_dir.iterdir():
+            for version_dir in sorted(system_dir.iterdir()):
+                reject_linked_archive_path(version_dir)
+
                 if not version_dir.is_dir():
                     continue
 
@@ -555,13 +663,19 @@ def plan_supplemental_pruning(
                 except NointroArchiveError:
                     continue
 
-                files = sorted(
-                    path
-                    for path in version_dir.iterdir()
-                    if path.is_file()
-                    and path.suffix.casefold()
-                    in (".zip", ".dat", ".xml")
-                )
+                files = []
+
+                for path in version_dir.iterdir():
+                    reject_linked_archive_path(path)
+
+                    if (
+                        path.is_file()
+                        and path.suffix.casefold()
+                        in (".zip", ".dat", ".xml")
+                    ):
+                        files.append(path)
+
+                files.sort()
 
                 if len(files) > 1:
                     raise NointroArchiveError(
@@ -572,6 +686,7 @@ def plan_supplemental_pruning(
                 if files:
                     archives_by_version[version] = files[0]
 
+            # Each supplemental system has its own retention limit.
             retained = set(
                 sorted(archives_by_version, reverse=True)[
                     :keep_versions
@@ -599,8 +714,10 @@ def prune_archived_supplementals(
     """Remove eligible older supplemental DAT archives.
 
     Retention is calculated independently per system.
+    Archive paths are checked again immediately before deletion.
+
     The caller must ensure deployment and inventory review
-    have completed successfully before invoking this function.
+    have completed successfully.
     """
     candidates = plan_supplemental_pruning(
         archive_root=archive_root,
@@ -614,9 +731,63 @@ def prune_archived_supplementals(
         )
         return []
 
+    # Confirm every candidate has the expected location:
+    # archive_root / subcategory / system / version / filename.
+    # Validate all candidates before removing the first file.
+    root_absolute = Path(os.path.abspath(archive_root))
+
+    for path in candidates:
+        candidate_absolute = Path(os.path.abspath(path))
+
+        try:
+            relative = candidate_absolute.relative_to(root_absolute)
+        except ValueError as error:
+            raise NointroArchiveError(
+                f"Supplemental pruning path escapes archive root: {path}"
+            ) from error
+
+        if len(relative.parts) != 4:
+            raise NointroArchiveError(
+                f"Unexpected supplemental archive structure: {path}"
+            )
+
+        if path in protected_paths:
+            raise NointroArchiveError(
+                f"Protected supplemental archive selected for pruning: {path}"
+            )
+
+        for checked_path in (
+            archive_root,
+            path.parent.parent.parent,
+            path.parent.parent,
+            path.parent,
+            path,
+        ):
+            reject_linked_archive_path(checked_path)
+
+        if not path.is_file():
+            raise NointroArchiveError(
+                f"Supplemental pruning candidate is missing: {path}"
+            )
+
     removed = []
 
     for path in candidates:
+        # Repeat the link checks immediately before deletion.
+        for checked_path in (
+            archive_root,
+            path.parent.parent.parent,
+            path.parent.parent,
+            path.parent,
+            path,
+        ):
+            reject_linked_archive_path(checked_path)
+
+        if not path.is_file():
+            raise NointroArchiveError(
+                f"Supplemental pruning candidate disappeared: {path}"
+            )
+
         logger.log(
             f"No-Intro supplemental pruning: removing {path}"
         )
@@ -624,24 +795,17 @@ def prune_archived_supplementals(
         path.unlink()
         removed.append(path)
 
-        # Remove the version folder only when empty.
-        try:
-            path.parent.rmdir()
-        except OSError:
-            # Preserve directories containing other files.
-            pass
-
-        # Remove the system folder only when empty.
-        try:
-            path.parent.parent.rmdir()
-        except OSError:
-            pass
-
-        # Remove the subcategory folder only when empty.
-        try:
-            path.parent.parent.parent.rmdir()
-        except OSError:
-            pass
+        # Only remove directories which are now empty.
+        for directory in (
+            path.parent,
+            path.parent.parent,
+            path.parent.parent.parent,
+        ):
+            try:
+                directory.rmdir()
+            except OSError:
+                # Directory contains other files or folders.
+                pass
 
     logger.log(
         "No-Intro supplemental pruning: removed "

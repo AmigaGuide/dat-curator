@@ -4,6 +4,7 @@ import http.cookiejar
 from html.parser import HTMLParser
 from pathlib import Path
 from urllib.request import (
+    HTTPRedirectHandler,
     HTTPCookieProcessor,
     Request,
     build_opener,
@@ -82,6 +83,34 @@ def find_terms_form(html):
     return matches[0] if len(matches) == 1 else None
 
 
+class SameOriginRedirectHandler(HTTPRedirectHandler):
+    """Prevent HTTP redirects to a different origin."""
+
+    def __init__(self, allowed_url: str):
+        super().__init__()
+        self.allowed = urlsplit(allowed_url)
+
+    def redirect_request(
+        self, request, fp, code, msg, headers, newurl
+    ):
+        target = urlsplit(newurl)
+
+        if (
+            target.scheme != self.allowed.scheme
+            or target.netloc != self.allowed.netloc
+            or target.username is not None
+            or target.password is not None
+        ):
+            raise NointroDownloadError(
+                "DAT-o-MATIC attempted a redirect to "
+                f"an unexpected origin: {newurl}"
+            )
+
+        return super().redirect_request(
+            request, fp, code, msg, headers, newurl
+        )
+
+
 class NointroSession:
     """Maintain a persistent cookie session with DAT-o-MATIC."""
 
@@ -96,7 +125,8 @@ class NointroSession:
             self.cookies.clear_expired_cookies()
 
         self.opener = build_opener(
-            HTTPCookieProcessor(self.cookies)
+            HTTPCookieProcessor(self.cookies),
+            SameOriginRedirectHandler(DATOMATIC_URL),
         )
 
     def save_cookies(self):
