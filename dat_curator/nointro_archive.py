@@ -2,6 +2,8 @@ import hashlib
 import re
 import shutil
 import zipfile
+import os
+import tempfile
 from datetime import date
 from pathlib import Path
 
@@ -206,3 +208,262 @@ def prune_archived_love_packs(
     )
 
     return removed
+
+
+def supplemental_archive_folder(
+    archive_root: Path,
+    entry: dict,
+) -> Path:
+    """Determine the archive folder for a supplemental DAT."""
+    subcategory = entry.get("subcategory")
+    system_name = entry.get("system_name")
+    version = entry.get("version")
+
+    if not all(
+        isinstance(value, str) and value.strip()
+        for value in (subcategory, system_name, version)
+    ):
+        raise NointroArchiveError(
+            "Supplemental DAT requires a subcategory, "
+            "system name and version."
+        )
+
+    # Support DAT-o-MATIC's compact YYYYMMDD dates.
+    if re.fullmatch(r"\d{8}", version):
+        version = (
+            f"{version[:4]}-{version[4:6]}-{version[6:]}"
+        )
+
+    try:
+        date.fromisoformat(version)
+    except ValueError as error:
+        raise NointroArchiveError(
+            f"Invalid supplemental DAT version: {version}"
+        ) from error
+
+    for value in (subcategory, system_name):
+        if (
+            value in (".", "..")
+            or any(char in value for char in '<>:"/\\|?*')
+            or value.endswith((".", " "))
+        ):
+            raise NointroArchiveError(
+                f"Unsafe supplemental archive path component: {value}"
+            )
+
+    return (
+        archive_root
+        / subcategory
+        / system_name
+        / version
+    )
+
+
+def find_archived_supplemental(
+    archive_root: Path,
+    entry: dict,
+) -> Path | None:
+    """Locate a previously archived supplemental DAT version.
+
+    This function is read-only and performs no network requests.
+    """
+    version_folder = supplemental_archive_folder(
+        archive_root,
+        entry,
+    )
+
+    if not version_folder.is_dir():
+        return None
+
+    candidates = sorted(
+        path
+        for path in version_folder.iterdir()
+        if path.is_file()
+        and path.suffix.casefold() in (".zip", ".dat", ".xml")
+    )
+
+    if not candidates:
+        return None
+
+    if len(candidates) > 1:
+        filenames = ", ".join(path.name for path in candidates)
+
+        raise NointroArchiveError(
+            "Multiple supplemental archive files found for "
+            f"{entry.get('system_name')} "
+            f"({entry.get('version')}): {filenames}"
+        )
+
+    return candidates[0]
+
+
+def validate_archived_supplemental(path: Path) -> None:
+    """Validate a supplemental DAT or ZIP before reuse.
+
+    Raises NointroArchiveError if the file is unusable.
+    Does not modify the archive.
+    """
+    if not path.is_file():
+        raise NointroArchiveError(
+            f"Supplemental archive does not exist: {path}"
+        )
+
+    suffix = path.suffix.casefold()
+
+    if suffix == ".zip":
+        try:
+            with zipfile.ZipFile(path) as archive:
+                dat_members = [
+                    member
+                    for member in archive.infolist()
+                    if not member.is_dir()
+                    and Path(member.filename).suffix.casefold()
+                    in (".dat", ".xml")
+                ]
+
+                if len(dat_members) != 1:
+                    raise NointroArchiveError(
+                        "Supplemental ZIP must contain exactly "
+                        f"one DAT/XML file: {path.name}"
+                    )
+
+                if dat_members[0].file_size == 0:
+                    raise NointroArchiveError(
+                        f"Supplemental ZIP contains an empty DAT: {path.name}"
+                    )
+
+                with archive.open(dat_members[0]) as source:
+                    header = source.read(4096)
+
+                header = header.removeprefix(b"\xef\xbb\xbf").lstrip().lower()
+
+                if (
+                    header.startswith(b"<!doctype html")
+                    or header.startswith(b"<html")
+                ):
+                    raise NointroArchiveError(
+                        "Supplemental ZIP contains an HTML page "
+                        f"instead of DAT/XML content: {path.name}"
+                    )
+
+                damaged_member = archive.testzip()
+
+                if damaged_member:
+                    raise NointroArchiveError(
+                        "Supplemental ZIP integrity check failed: "
+                        f"{damaged_member}"
+                    )
+
+        except (zipfile.BadZipFile, OSError, RuntimeError) as error:
+            raise NointroArchiveError(
+                f"Unable to validate supplemental ZIP: {path.name}"
+            ) from error
+
+    elif suffix in (".dat", ".xml"):
+        if path.stat().st_size == 0:
+            raise NointroArchiveError(
+                f"Supplemental DAT/XML is empty: {path.name}"
+            )
+
+        # A server may return an HTML Terms or error page
+        # instead of the requested DAT.
+        with path.open("rb") as source:
+            header = source.read(4096)
+
+        # Ignore a UTF-8 BOM and leading whitespace.
+        header = header.removeprefix(b"\xef\xbb\xbf").lstrip()
+        header = header.lower()
+
+        if (
+            header.startswith(b"<!doctype html")
+            or header.startswith(b"<html")
+        ):
+            raise NointroArchiveError(
+                "Supplemental download appears to contain "
+                f"an HTML page rather than DAT/XML content: {path.name}"
+            )
+
+    else:
+        raise NointroArchiveError(
+            f"Unsupported supplemental archive format: {path.name}"
+        )
+
+
+def acquire_supplemental(
+    archive_root: Path,
+    entry: dict,
+    download,
+) -> tuple[Path, bool]:
+    """Obtain a supplemental DAT, reusing a valid archived version.
+
+    download is a callable returning (filename, payload_bytes).
+
+    Returns:
+        (archive_path, downloaded_now)
+    """
+    existing = find_archived_supplemental(archive_root, entry)
+
+    if existing is not None:
+        validate_archived_supplemental(existing)
+        return existing, False
+
+    # Only request a download when this version is absent.
+    filename, payload = download(entry)
+
+    if not isinstance(filename, str) or not filename:
+        raise NointroArchiveError(
+            "Supplemental download has no valid filename."
+        )
+
+    if (
+        filename in (".", "..")
+        or any(char in filename for char in '<>:"/\\|?*')
+        or filename.endswith((".", " "))
+        or Path(filename).suffix.casefold()
+        not in (".zip", ".dat", ".xml")
+    ):
+        raise NointroArchiveError(
+            f"Unsafe supplemental download filename: {filename}"
+        )
+
+    if not isinstance(payload, bytes) or not payload:
+        raise NointroArchiveError(
+            "Supplemental download returned no valid content."
+        )
+
+    folder = supplemental_archive_folder(archive_root, entry)
+    folder.mkdir(parents=True, exist_ok=True)
+
+    destination = folder / filename
+    temporary = None
+
+    try:
+        # Use the correct extension so the existing validator
+        # recognises the temporary file's format.
+        with tempfile.NamedTemporaryFile(
+            mode="wb",
+            suffix=Path(filename).suffix,
+            prefix=".download-",
+            dir=folder,
+            delete=False,
+        ) as target:
+            temporary = Path(target.name)
+            target.write(payload)
+
+        validate_archived_supplemental(temporary)
+
+        # Never overwrite a previously archived file.
+        if destination.exists():
+            raise NointroArchiveError(
+                f"Supplemental archive destination already exists: {destination}"
+            )
+
+        # Move the validated file into its permanent location.
+        os.rename(temporary, destination)
+        temporary = None
+
+        return destination, True
+
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)

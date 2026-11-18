@@ -7,7 +7,12 @@ from io import BytesIO
 from urllib.parse import quote
 
 from .yaml_utils import METADATA_KEYS, load_yaml, remove_metadata_keys
-from .nointro_archive import love_pack_archive_date, NointroArchiveError
+from .nointro_archive import (
+    NointroArchiveError,
+    acquire_supplemental,
+    love_pack_archive_date,
+    validate_archived_supplemental,
+)
 
 
 class NointroDeploymentError(Exception):
@@ -387,6 +392,52 @@ def deploy_love_pack_entry(entry, love_pack_path, destination_folder, logger):
     logger.log(f"    DAT deployed to: {destination_path}")
 
 
+def deploy_archived_supplemental(
+    archive_path: Path,
+    entry: dict,
+    destination_folder: Path,
+    logger,
+) -> Path:
+    """Deploy a supplemental DAT from its local archive.
+
+    No network requests are performed.
+    """
+    # Validate before modifying the destination folder.
+    validate_archived_supplemental(archive_path)
+
+    if archive_path.suffix.casefold() == ".zip":
+        with zipfile.ZipFile(archive_path, "r") as archive:
+            dat_members = [
+                member
+                for member in archive.infolist()
+                if not member.is_dir()
+                and Path(member.filename).suffix.casefold()
+                in (".dat", ".xml")
+            ]
+
+            # The validator has already verified there is one.
+            member = dat_members[0]
+            destination = destination_folder / Path(member.filename).name
+
+            destination_folder.mkdir(parents=True, exist_ok=True)
+
+            with archive.open(member) as source:
+                with destination.open("wb") as target:
+                    shutil.copyfileobj(source, target)
+
+    else:
+        destination = destination_folder / archive_path.name
+
+        destination_folder.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(archive_path, destination)
+
+    logger.log(
+        f"    Supplemental DAT deployed from archive: {destination}"
+    )
+
+    return destination
+
+
 def download_datomatic_entry(entry, destination_folder, logger):
     dat_url = entry.get("dat_url")
 
@@ -427,7 +478,59 @@ def download_datomatic_entry(entry, destination_folder, logger):
     logger.log(f"    DAT downloaded to: {destination_path}")
 
 
-def deploy_selected_nointro_platforms(project_root, sources_dir, state_dir, logger):
+def prepare_supplemental_archives(
+    selected_entries,
+    archive_root,
+    download,
+    logger,
+):
+    """Acquire and validate selected supplemental DATs.
+
+    Returns a mapping from inventory keys to archive paths.
+    Does not modify RomVault or deploy any DAT files.
+    """
+    prepared = {}
+
+    for entry in selected_entries:
+        if entry.get("source") == "love_pack":
+            continue
+
+        system_name = entry.get("system_name", "Unknown")
+        version = entry.get("version") or "unknown"
+
+        logger.log(
+            f"Preparing supplemental DAT: {system_name} ({version})"
+        )
+
+        try:
+            archive_path, downloaded = acquire_supplemental(
+                archive_root=archive_root,
+                entry=entry,
+                download=download,
+            )
+        except NointroArchiveError as error:
+            raise NointroDeploymentError(
+                f"Unable to prepare supplemental DAT "
+                f"{system_name}: {error}"
+            ) from error
+
+        prepared[inventory_key(entry)] = archive_path
+
+        if downloaded:
+            logger.log(f"  Downloaded and archived: {archive_path}")
+        else:
+            logger.log(f"  Reusing existing archive: {archive_path}")
+
+    return prepared
+
+
+def deploy_selected_nointro_platforms(
+    project_root,
+    sources_dir,
+    state_dir,
+    logger,
+    supplemental_download=None,
+):
     nointro_yaml = sources_dir / "nointro.yaml"
     inventory_json = state_dir / "nointro_inventory.json"
 
@@ -544,6 +647,46 @@ def deploy_selected_nointro_platforms(project_root, sources_dir, state_dir, logg
             "No-Intro Love Pack pre-deployment validation passed."
         )
 
+
+    supplemental_entries = [
+        entry
+        for entry in selected_entries
+        if entry.get("source") != "love_pack"
+    ]
+
+    prepared_supplementals = {}
+
+    if supplemental_entries:
+        if supplemental_download is None:
+            raise NointroDeploymentError(
+                "Supplemental archive acquisition is not yet "
+                "configured. RomVault deployment has been cancelled."
+            )
+
+        supplemental_archive_root = (
+            project_root
+            / "data"
+            / "archive"
+            / "nointro"
+            / "supplemental"
+        )
+
+        logger.progress(
+            "No-Intro: preparing supplemental archives..."
+        )
+
+        prepared_supplementals = prepare_supplemental_archives(
+            selected_entries=selected_entries,
+            archive_root=supplemental_archive_root,
+            download=supplemental_download,
+            logger=logger,
+        )
+
+        logger.log(
+            "No-Intro supplemental archive preparation completed."
+        )
+
+
     datroot_parent = Path(config["datroot_parent"])
     nointro_folder = config["nointro_folder"]
 
@@ -585,7 +728,12 @@ def deploy_selected_nointro_platforms(project_root, sources_dir, state_dir, logg
             )
 
         else:
-            download_datomatic_entry(
+            archive_path = prepared_supplementals[
+                inventory_key(entry)
+            ]
+
+            deploy_archived_supplemental(
+                archive_path=archive_path,
                 entry=entry,
                 destination_folder=destination_folder,
                 logger=logger,
