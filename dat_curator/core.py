@@ -14,6 +14,12 @@ from .nointro_session import (
     NointroTermsRequired,
 )
 from .nointro_archive import NointroArchiveError
+from .nointro_terms import (
+    TermsDocumentError,
+    TermsReviewRequired,
+    accept_current_terms,
+    check_terms_review_required,
+)
 from .nointro_deploy import NointroDeploymentError
 from .nointro_session import NointroDownloadError
 from .nonmame import run_nonmame
@@ -276,44 +282,120 @@ def run_all_sources(logger):
 
 
 def run_nointro_terms_command(logger, input_fn=input):
-    """Handle explicit DAT-o-MATIC consent from the CLI.
-
-    This function must never be invoked automatically by
-    normal No-Intro source execution or the GUI.
-    """
+    """Handle version-aware, explicit DAT-o-MATIC consent."""
     logger.log("DAT-o-MATIC Terms and Conditions")
-    logger.log(f"Review the Terms at: {DATOMATIC_TERMS_URL}")
+    logger.log(f"Terms: {DATOMATIC_TERMS_URL}")
     logger.log("")
-    logger.log(
-        "Type ACCEPT to explicitly accept these Terms, "
-        "or press Enter to cancel."
-    )
 
-    answer = input_fn("Your choice: ").strip()
+    # Offer a cancellation opportunity before network access.
+    answer = input_fn(
+        "Check the current Terms before acceptance? [y/N]: "
+    ).strip().lower()
 
-    if answer != "ACCEPT":
+    if answer != "y":
         logger.log("Terms acceptance cancelled. No request was made.")
         return False
 
     cookie_path = (
         CACHE_DIR / "nointro" / "datomatic_cookies.txt"
     )
-
-    session = NointroSession(cookie_path)
+    acceptance_path = (
+        CACHE_DIR / "nointro" / "terms_acceptance.json"
+    )
 
     try:
-        accepted = session.accept_terms(confirmed=True)
-    except (NointroTermsRequired, ValueError) as error:
+        session = NointroSession(cookie_path)
+
+        fingerprint, review_required = (
+            check_terms_review_required(
+                session,
+                acceptance_path,
+            )
+        )
+
+        reviewed_fingerprint = None
+
+        if review_required:
+            logger.log("")
+            logger.log(
+                "First-time acceptance or changed Terms detected."
+            )
+            logger.log(
+                "Open the following page in your browser "
+                "and review the Terms:"
+            )
+            logger.log(DATOMATIC_TERMS_URL)
+            logger.log("")
+            logger.log(
+                "After reviewing the document, type REVIEWED "
+                "to acknowledge that you have reviewed it."
+            )
+
+            answer = input_fn(
+                "Review acknowledgement: "
+            ).strip()
+
+            if answer != "REVIEWED":
+                logger.log(
+                    "Terms review not acknowledged. "
+                    "Acceptance cancelled."
+                )
+                return False
+
+            reviewed_fingerprint = fingerprint
+
+        else:
+            logger.log(
+                "The Terms match the previously accepted version."
+            )
+            logger.log(
+                "Another review is not required."
+            )
+
+        logger.log("")
+        logger.log(
+            "Type ACCEPT to explicitly accept the current "
+            "DAT-o-MATIC Terms, or press Enter to cancel."
+        )
+
+        answer = input_fn("Your choice: ").strip()
+
+        if answer != "ACCEPT":
+            logger.log(
+                "Terms acceptance cancelled. "
+                "No acceptance was submitted."
+            )
+            return False
+
+        accepted = accept_current_terms(
+            session,
+            acceptance_path,
+            confirmed=True,
+            reviewed_fingerprint=reviewed_fingerprint,
+        )
+
+    except (
+        TermsDocumentError,
+        NointroTermsRequired,
+        OSError,
+        ValueError,
+    ) as error:
         logger.log(f"Terms acceptance failed: {error}")
         return False
 
     if accepted:
         logger.log(
-            "DAT-o-MATIC Terms accepted and Downloads access verified."
+            "DAT-o-MATIC Terms accepted and Downloads "
+            "access verified."
+        )
+        logger.log(
+            "The accepted Terms fingerprint has been recorded."
         )
         return True
 
-    logger.log("DAT-o-MATIC Terms acceptance was not completed.")
+    logger.log(
+        "DAT-o-MATIC Terms acceptance was not completed."
+    )
     return False
 
 

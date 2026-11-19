@@ -111,6 +111,34 @@ def set_source_enabled(config_path, source_name, enabled):
     save_yaml(config_path, config)
 
 
+def set_nointro_supplemental_checking(config_path, enabled):
+    """Enable or disable No-Intro supplemental DAT checking."""
+    if not isinstance(enabled, bool):
+        raise ValueError(
+            "No-Intro supplemental checking must be true or false."
+        )
+
+    user_config = load_yaml(config_path)
+    template_config = load_yaml(CONFIG_EXAMPLE_FILE)
+
+    config = merge_user_values_into_template(
+        user_config=user_config,
+        template_config=template_config,
+    )
+
+    sources = config.get("sources", {})
+    nointro = sources.get("nointro")
+
+    if not isinstance(nointro, dict):
+        raise ValueError(
+            "config.yaml has no valid sources.nointro section."
+        )
+
+    nointro["check_supplemental_dats"] = enabled
+
+    save_yaml(config_path, config)
+
+
 def save_global_settings(
     config_path,
     datroot_parent,

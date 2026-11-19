@@ -7,12 +7,26 @@ import threading
 from tkinter import filedialog, messagebox
 from datetime import datetime
 from pathlib import Path
+import webbrowser
 
 from . import __version__
-from .paths import CONFIG_FILE, GUI_NOTES_FILE, SOURCES_DIR
+from .paths import CACHE_DIR, CONFIG_FILE, GUI_NOTES_FILE, SOURCES_DIR
+from .nointro_session import (
+    DATOMATIC_TERMS_URL,
+    NointroSession,
+)
+from .nointro_terms import (
+    TermsReviewRequired,
+    accept_current_terms,
+    fetch_current_terms_fingerprint,
+)
 from .redump import complete_redump_review
 from .status import FAILURE_OUTCOMES, get_all_source_statuses
-from .utils import save_global_settings, set_source_enabled
+from .utils import (
+    save_global_settings,
+    set_source_enabled,
+    set_nointro_supplemental_checking,
+)
 from .yaml_utils import load_yaml
 from .source_selection_utils import (
     load_source_selection_tree,
@@ -40,6 +54,7 @@ class DatCuratorGUI:
         self.current_selection_tree = []
         self.logger_queue = queue.Queue()
         self.source_result_queue = queue.Queue()
+        self.nointro_reviewed_fingerprint = None
         self.source_running = False
         self.source_worker = None
         self.running_locked_controls = {}
@@ -823,6 +838,12 @@ class DatCuratorGUI:
             )
             row_number += 2
 
+        if status.name == "nointro":
+            row_number = self.create_nointro_options_panel(
+                content,
+                row_number,
+            )
+
         source_sections = self.load_source_sections(status.name)
 
         if source_sections:
@@ -849,6 +870,398 @@ class DatCuratorGUI:
         self.set_status(f"Selected {status.label} - {status.status}.")
         self.append_activity_log(f"Selected source: {status.label}.")
         content.update_idletasks()
+
+    def create_nointro_options_panel(self, parent, row_number):
+        """Display No-Intro-specific configuration options."""
+        config = load_yaml(CONFIG_FILE)
+
+        enabled = (
+            config.get("sources", {})
+            .get("nointro", {})
+            .get("check_supplemental_dats", False)
+        )
+
+        if not isinstance(enabled, bool):
+            raise ValueError(
+                "Invalid No-Intro supplemental checking setting."
+            )
+
+        frame = ctk.CTkFrame(parent)
+        frame.grid(
+            row=row_number,
+            column=0,
+            columnspan=2,
+            sticky="ew",
+            padx=12,
+            pady=(12, 8),
+        )
+
+        frame.grid_columnconfigure(0, weight=1, uniform="nointro")
+        frame.grid_columnconfigure(1, weight=1, uniform="nointro")
+
+        title = ctk.CTkLabel(
+            frame,
+            text="No-Intro options",
+            font=ctk.CTkFont(weight="bold"),
+            anchor="w",
+        )
+        title.grid(
+            row=0,
+            column=0,
+            columnspan=2,
+            sticky="ew",
+            padx=12,
+            pady=(10, 8),
+        )
+
+        # LEFT COLUMN: Supplemental DAT checking.
+        supplemental_frame = ctk.CTkFrame(
+            frame,
+            fg_color="transparent",
+        )
+        supplemental_frame.grid(
+            row=1,
+            column=0,
+            sticky="nsew",
+            padx=(12, 16),
+            pady=(0, 12),
+        )
+        supplemental_frame.grid_columnconfigure(0, weight=1)
+
+        supplemental_title = ctk.CTkLabel(
+            supplemental_frame,
+            text="Supplemental DATs",
+            font=ctk.CTkFont(weight="bold"),
+            anchor="w",
+        )
+        supplemental_title.grid(
+            row=0,
+            column=0,
+            sticky="ew",
+            pady=(0, 8),
+        )
+
+        self.nointro_supplemental_var = ctk.BooleanVar(
+            value=enabled
+        )
+
+        checkbox = ctk.CTkCheckBox(
+            supplemental_frame,
+            text="Check for supplemental DATs",
+            variable=self.nointro_supplemental_var,
+            command=self.on_nointro_supplemental_changed,
+        )
+        checkbox.grid(
+            row=1,
+            column=0,
+            sticky="w",
+            pady=(0, 8),
+        )
+
+        supplemental_description = ctk.CTkLabel(
+            supplemental_frame,
+            text=(
+                "Check DAT-o-MATIC for DATs not included "
+                "in the standard Love Pack.\n"
+                "Changes are saved immediately."
+            ),
+            anchor="nw",
+            justify="left",
+            wraplength=330,
+        )
+        supplemental_description.grid(
+            row=2,
+            column=0,
+            sticky="ew",
+        )
+
+        # RIGHT COLUMN: DAT-o-MATIC Terms.
+        terms_frame = ctk.CTkFrame(
+            frame,
+            fg_color="transparent",
+        )
+        terms_frame.grid(
+            row=1,
+            column=1,
+            sticky="nsew",
+            padx=(16, 12),
+            pady=(0, 12),
+        )
+        terms_frame.grid_columnconfigure(0, weight=1)
+
+        terms_title = ctk.CTkLabel(
+            terms_frame,
+            text="DAT-o-MATIC Terms and Conditions",
+            font=ctk.CTkFont(weight="bold"),
+            anchor="w",
+        )
+        terms_title.grid(
+            row=0,
+            column=0,
+            sticky="ew",
+            pady=(0, 8),
+        )
+
+        terms_description = ctk.CTkLabel(
+            terms_frame,
+            text=(
+                "Review and explicitly accept the Terms "
+                "when required by DAT-o-MATIC."
+            ),
+            anchor="nw",
+            justify="left",
+            wraplength=330,
+        )
+        terms_description.grid(
+            row=1,
+            column=0,
+            sticky="ew",
+            pady=(0, 8),
+        )
+
+        terms_buttons = ctk.CTkFrame(
+            terms_frame,
+            fg_color="transparent",
+        )
+        terms_buttons.grid(
+            row=2,
+            column=0,
+            sticky="w",
+        )
+
+        self.nointro_terms_review_button = ctk.CTkButton(
+            terms_buttons,
+            text="Review Terms",
+            width=130,
+            command=self.open_nointro_terms,
+        )
+        self.nointro_terms_review_button.grid(
+            row=0,
+            column=0,
+            padx=(0, 8),
+        )
+
+        self.nointro_terms_accept_button = ctk.CTkButton(
+            terms_buttons,
+            text="Accept Terms",
+            width=130,
+            command=self.on_nointro_accept_terms,
+        )
+        self.nointro_terms_accept_button.grid(
+            row=0,
+            column=1,
+        )
+
+        self.update_nointro_terms_controls()
+
+        return row_number + 1
+
+    def update_nointro_terms_controls(self):
+        """Enable Terms controls only when supplemental checking is on."""
+        enabled = (
+            self.nointro_supplemental_var.get()
+            and not self.source_running
+        )
+
+        state = "normal" if enabled else "disabled"
+
+        self.nointro_terms_review_button.configure(state=state)
+        self.nointro_terms_accept_button.configure(state=state)
+
+
+    def open_nointro_terms(self):
+        """Begin reviewing the current DAT-o-MATIC Terms."""
+        if (
+            not self.nointro_supplemental_var.get()
+            or self.source_running
+        ):
+            return
+
+        # A previous acknowledgement cannot authorise a new review.
+        self.nointro_reviewed_fingerprint = None
+
+        self.source_running = True
+        self.running_source_label = "DAT-o-MATIC Terms review"
+
+        self.set_status("Checking the current DAT-o-MATIC Terms...")
+        self.append_activity_log(
+            "Checking DAT-o-MATIC Terms for review."
+        )
+
+        self.source_worker = threading.Thread(
+            target=self.run_nointro_terms_review_worker,
+            daemon=False,
+        )
+
+        self.set_running_controls_locked(True)
+        self.source_worker.start()
+
+    def run_nointro_terms_review_worker(self):
+        """Retrieve the Terms fingerprint without accepting anything."""
+        try:
+            cookie_path = (
+                CACHE_DIR
+                / "nointro"
+                / "datomatic_cookies.txt"
+            )
+
+            session = NointroSession(cookie_path)
+
+            fingerprint = fetch_current_terms_fingerprint(
+                session
+            )
+
+            self.source_result_queue.put(
+                ("terms_review_ready", fingerprint)
+            )
+
+        except Exception as error:
+            self.source_result_queue.put(
+                ("terms_review_failed", error)
+            )
+
+
+    def on_nointro_accept_terms(self):
+        """Request explicit consent before submitting Terms."""
+        if not self.nointro_supplemental_var.get():
+            self.set_status(
+                "Enable supplemental DAT checking first."
+            )
+            return
+
+        if self.source_running:
+            self.set_status(
+                "Wait for the current operation to finish."
+            )
+            return
+
+        confirmed = messagebox.askyesno(
+            "Accept DAT-o-MATIC Terms",
+            (
+                "Do you agree to the current DAT-o-MATIC "
+                "Terms and Conditions?\n\n"
+                f"{DATOMATIC_TERMS_URL}\n\n"
+                "If these Terms are new or have changed, "
+                "you must review and acknowledge them first.\n\n"
+                "Submit your acceptance now?"
+            ),
+            parent=self.root,
+        )
+
+        if not confirmed:
+            self.set_status(
+                "DAT-o-MATIC Terms acceptance cancelled."
+            )
+            self.append_activity_log(
+                "DAT-o-MATIC Terms acceptance cancelled."
+            )
+            return
+
+        # Capture the acknowledged version before starting the worker.
+        reviewed_fingerprint = self.nointro_reviewed_fingerprint
+
+        self.source_running = True
+        self.running_source_label = "DAT-o-MATIC Terms"
+
+        self.set_status(
+            "Submitting DAT-o-MATIC Terms acceptance..."
+        )
+        self.append_activity_log(
+            "Submitting DAT-o-MATIC Terms acceptance."
+        )
+
+        self.source_worker = threading.Thread(
+            target=self.run_nointro_terms_worker,
+            args=(reviewed_fingerprint,),
+            daemon=False,
+        )
+
+        self.set_running_controls_locked(True)
+        self.source_worker.start()
+
+    def run_nointro_terms_worker(self, reviewed_fingerprint=None):
+        """Submit Terms using the shared acceptance safeguards."""
+        try:
+            cookie_path = (
+                CACHE_DIR
+                / "nointro"
+                / "datomatic_cookies.txt"
+            )
+
+            acceptance_path = (
+                CACHE_DIR
+                / "nointro"
+                / "terms_acceptance.json"
+            )
+
+            session = NointroSession(cookie_path)
+
+            accepted = accept_current_terms(
+                session,
+                acceptance_path,
+                confirmed=True,
+                reviewed_fingerprint=reviewed_fingerprint,
+            )
+
+            if accepted is not True:
+                raise RuntimeError(
+                    "DAT-o-MATIC Terms acceptance "
+                    "could not be verified."
+                )
+
+            self.source_result_queue.put(
+                ("terms_completed", True)
+            )
+
+        except Exception as error:
+            self.source_result_queue.put(
+                ("terms_failed", error)
+            )
+
+
+    def on_nointro_supplemental_changed(self):
+        """Save the No-Intro supplemental checking preference."""
+        enabled = self.nointro_supplemental_var.get()
+
+        try:
+            set_nointro_supplemental_checking(
+                CONFIG_FILE,
+                enabled,
+            )
+
+        except Exception as error:
+            # Restore the previous checkbox state on failure.
+            self.nointro_supplemental_var.set(not enabled)
+            self.update_nointro_terms_controls()
+
+            self.logger.log(
+                f"Failed to save No-Intro supplemental setting: {error}"
+            )
+            self.set_status(
+                "Failed to save No-Intro supplemental setting."
+            )
+
+            messagebox.showerror(
+                "No-Intro configuration",
+                f"Could not save the setting:\n\n{error}",
+                parent=self.root,
+            )
+            return
+
+        # Enable or disable the Terms actions immediately.
+        self.update_nointro_terms_controls()
+
+        state = "enabled" if enabled else "disabled"
+
+        self.logger.log(
+            f"No-Intro supplemental DAT checking {state}."
+        )
+        self.append_activity_log(
+            f"No-Intro supplemental DAT checking {state}."
+        )
+        self.set_status(
+            f"No-Intro supplemental DAT checking {state}."
+        )
 
     def create_key_value_row(self, parent, row_number, label_text, value_text):
         """Create a two-column label/value row."""
@@ -2549,6 +2962,120 @@ class DatCuratorGUI:
             )
 
 
+    def handle_nointro_terms_result(self, status, payload):
+        """Process Terms operations on the GUI thread."""
+        if status == "terms_review_ready":
+            try:
+                opened = webbrowser.open(DATOMATIC_TERMS_URL)
+            except Exception:
+                opened = False
+
+            if not opened:
+                messagebox.showinfo(
+                    "DAT-o-MATIC Terms",
+                    (
+                        "Open this address in your browser "
+                        "to review the Terms:\n\n"
+                        f"{DATOMATIC_TERMS_URL}"
+                    ),
+                    parent=self.root,
+                )
+
+            acknowledged = messagebox.askyesno(
+                "DAT-o-MATIC Terms review",
+                (
+                    "Please review the DAT-o-MATIC Terms "
+                    "in your browser.\n\n"
+                    "Have you reviewed the current Terms "
+                    "and Conditions?\n\n"
+                    "Select Yes only after reviewing them."
+                ),
+                parent=self.root,
+            )
+
+            if acknowledged:
+                self.nointro_reviewed_fingerprint = payload
+                self.set_status(
+                    "DAT-o-MATIC Terms review acknowledged."
+                )
+                self.append_activity_log(
+                    "DAT-o-MATIC Terms review acknowledged."
+                )
+            else:
+                self.nointro_reviewed_fingerprint = None
+                self.set_status(
+                    "DAT-o-MATIC Terms review not acknowledged."
+                )
+                self.append_activity_log(
+                    "DAT-o-MATIC Terms review not acknowledged."
+                )
+
+        elif status == "terms_review_failed":
+            message = f"Could not retrieve DAT-o-MATIC Terms: {payload}"
+            self.logger.log(message)
+            self.set_status("DAT-o-MATIC Terms review failed.")
+
+            messagebox.showerror(
+                "DAT-o-MATIC Terms",
+                message,
+                parent=self.root,
+            )
+
+        elif status == "terms_completed":
+            self.nointro_reviewed_fingerprint = None
+
+            message = (
+                "DAT-o-MATIC Terms accepted and "
+                "Downloads access verified."
+            )
+
+            self.logger.log(message)
+            self.append_activity_log(message)
+            self.set_status(message)
+
+            messagebox.showinfo(
+                "DAT-o-MATIC Terms",
+                (
+                    "Terms acceptance completed successfully.\n\n"
+                    "You may now run No-Intro."
+                ),
+                parent=self.root,
+            )
+
+        elif status == "terms_failed":
+            message = f"DAT-o-MATIC Terms acceptance failed: {payload}"
+
+            self.logger.log(message)
+            self.append_activity_log(message)
+
+            if isinstance(payload, TermsReviewRequired):
+                self.nointro_reviewed_fingerprint = None
+
+                self.set_status(
+                    "Review the current DAT-o-MATIC Terms first."
+                )
+
+                messagebox.showwarning(
+                    "DAT-o-MATIC Terms review required",
+                    (
+                        f"{payload}\n\n"
+                        "Select Review Terms before "
+                        "attempting acceptance again."
+                    ),
+                    parent=self.root,
+                )
+            else:
+                self.set_status(
+                    "DAT-o-MATIC Terms acceptance failed."
+                )
+
+                messagebox.showerror(
+                    "DAT-o-MATIC Terms",
+                    message,
+                    parent=self.root,
+                )
+
+
     def process_source_result_queue(self):
         """Handle completed source operations on the GUI thread."""
         try:
@@ -2561,6 +3088,20 @@ class DatCuratorGUI:
         self.source_running = False
         self.source_worker = None
         self.set_running_controls_locked(False)
+
+        if status in (
+            "terms_review_ready",
+            "terms_review_failed",
+            "terms_completed",
+            "terms_failed",
+        ):
+            self.handle_nointro_terms_result(status, payload)
+
+            self.root.after(
+                100,
+                self.process_source_result_queue,
+            )
+            return
 
         source_label = self.running_source_label
 

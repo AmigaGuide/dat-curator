@@ -409,11 +409,18 @@ def normalise_nointro_name(value):
 
 
 def comparable_nointro_category(entry):
+    """Return a comparable category for Love Pack and DAT-o-MATIC entries."""
     section = entry.get("section")
     subcategory = entry.get("subcategory")
 
     if section == SPECIAL_DATABASE_SECTION and subcategory:
-        return SPECIAL_TO_LOVE_PACK_CATEGORY.get(subcategory, subcategory)
+        for special_category, love_pack_category in (
+            SPECIAL_TO_LOVE_PACK_CATEGORY.items()
+        ):
+            if subcategory.casefold() == special_category.casefold():
+                return love_pack_category
+
+        return subcategory
 
     return section
 
@@ -533,7 +540,7 @@ def parse_love_pack_zip(love_pack_path):
             if len(parts) < 2:
                 category = "Unknown"
             else:
-                category = parts[0]
+                category = " - ".join(parts[:-1])
 
             filename = member_path.name
             display_name = filename.removesuffix(".dat")
@@ -842,11 +849,13 @@ def write_first_run_nointro_yaml(nointro_yaml, entries):
         "    DAT-o-MATIC and Love Pack organisation.",
         "",
         "  supported_content: >",
-        "    dat-curator currently supports standard DAT downloads only.",
+        "    dat-curator supports DAT files from the selected Love Pack",
+        "    and supplemental DATs available through DAT-o-MATIC.",
         "",
-        "  ignored_content: >",
-        "    Parent/Clone DATs, Numbered DATs and database exports are",
-        "    intentionally ignored.",
+        "  content_selection: >",
+        "    The DATs available for selection depend on the options",
+        "    chosen when generating the Love Pack.",
+        "    Only platforms listed under download will be deployed.",
         "",
         "  warning: >",
         "    Platforms under 'DATs not part of the database' may use",
@@ -873,9 +882,10 @@ def write_first_run_nointro_yaml(nointro_yaml, entries):
         "",
         "download:",
         "  guidance_notes: >",
-        "    Platforms listed here will be downloaded and deployed.",
-        "    On first run this section is empty. Move wanted platforms",
-        "    here from skip.",
+        "    Platforms listed here will be deployed to RomVault.",
+        "    Categories are provided as empty placeholders.",
+        "    Empty categories are ignored during deployment.",
+        "    Move wanted platforms from skip into the matching category.",
         "",
         "    Categories mirror the Love Pack ZIP structure where possible.",
         "    DAT-o-MATIC-only entries appear under their original",
