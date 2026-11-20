@@ -789,13 +789,41 @@ class DatCuratorGUI:
 
         self.clear_right_panel()
 
+        heading = ctk.CTkFrame(self.right_panel, fg_color="transparent")
+        heading.grid(row=0, column=0, sticky="ew", padx=16, pady=(16, 8))
+        heading.grid_columnconfigure(0, weight=1)
+
         title = ctk.CTkLabel(
-            self.right_panel,
+            heading,
             text=status.label,
             font=ctk.CTkFont(size=20, weight="bold"),
             anchor="w",
         )
-        title.grid(row=0, column=0, sticky="ew", padx=16, pady=(16, 8))
+        title.grid(row=0, column=0, sticky="w")
+
+        actions = ctk.CTkFrame(heading, fg_color="transparent")
+        actions.grid(row=0, column=1, sticky="e")
+
+        review_required = str(status.status).lower() == "review required"
+        run_state = "normal" if status.enabled and not review_required else "disabled"
+
+        self.run_source_button = ctk.CTkButton(
+            actions,
+            text="Run source",
+            width=130,
+            state=run_state,
+            command=self.run_selected_source_placeholder,
+        )
+        self.run_source_button.grid(row=0, column=0, padx=(0, 10))
+
+        review_button = ctk.CTkButton(
+            actions,
+            text="Mark review complete",
+            width=170,
+            state="normal" if review_required else "disabled",
+            command=self.review_source_changes_placeholder,
+        )
+        review_button.grid(row=0, column=1)
 
         content_outer, content = self.create_scrollable_content_panel(self.right_panel)
         content_outer.grid(row=1, column=0, sticky="nsew", padx=16, pady=(0, 16))
@@ -3174,41 +3202,6 @@ class DatCuratorGUI:
 
             self.source_action_labels[label_text.rstrip(":").lower()] = value
 
-        button_row = ctk.CTkFrame(card, fg_color="transparent")
-        button_row.grid(
-            row=len(summary_rows),
-            column=0,
-            columnspan=4,
-            sticky="w",
-            padx=12,
-            pady=(12, 10),
-        )
-
-        review_required = str(status.status).lower() == "review required"
-
-        run_state = (
-            "normal"
-            if status.enabled and not review_required
-            else "disabled"
-        )
-
-        self.run_source_button = ctk.CTkButton(
-            button_row,
-            text="Run source",
-            width=130,
-            state=run_state,
-            command=self.run_selected_source_placeholder,
-        )
-        self.run_source_button.grid(row=0, column=0, padx=(0, 10))
-
-        review_button = ctk.CTkButton(
-            button_row,
-            text="Mark review complete",
-            width=170,
-            state="normal" if review_required else "disabled",
-            command=self.review_source_changes_placeholder,
-        )
-        review_button.grid(row=0, column=1, padx=(0, 10))
 
 
     def run_source_worker(self, source_name):
