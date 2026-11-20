@@ -20,6 +20,7 @@ from .nointro_terms import (
     accept_current_terms,
     fetch_current_terms_fingerprint,
 )
+from .nointro_review import complete_nointro_review
 from .redump import complete_redump_review
 from .status import FAILURE_OUTCOMES, get_all_source_statuses
 from .utils import (
@@ -59,6 +60,7 @@ class DatCuratorGUI:
         self.source_worker = None
         self.running_locked_controls = {}
         self.redump_review_addition_vars = {}
+        self.nointro_review_addition_vars = {}
         self.run_source_button = None
         self.source_action_labels = {}
         self.run_source_button = None
@@ -2473,6 +2475,48 @@ class DatCuratorGUI:
 
         return row_number + 2
 
+
+    @staticmethod
+    def format_grouped_review_changes(changes, heading):
+        """Format category-grouped review changes for the GUI."""
+        if not isinstance(changes, dict):
+            return []
+
+        review_lines = []
+        total = 0
+
+        for category, value in changes.items():
+            if isinstance(value, dict):
+                groups = [
+                    (f"{category} / {subcategory}", entries)
+                    for subcategory, entries in value.items()
+                ]
+            else:
+                groups = [(category, value)]
+
+            for group_name, entries in groups:
+                if not isinstance(entries, list) or not entries:
+                    continue
+
+                total += len(entries)
+
+                review_lines.append("")
+                review_lines.append(
+                    f"  {group_name} ({len(entries)}):"
+                )
+
+                for entry in entries:
+                    review_lines.append(f"    - {entry}")
+
+        if not total:
+            return [f"{heading}: None"]
+
+        return [
+            f"{heading}: {total}",
+            *review_lines,
+        ]
+
+
     def load_source_review_changes(self, status):
         """Load structured review-gate changes for the selected source."""
         if not status.action_target:
@@ -2519,6 +2563,57 @@ class DatCuratorGUI:
 
         gate = {}
         changes = {}
+
+        if status.name == "nointro":
+            gate = self.load_source_review_changes(status)
+
+            if gate:
+                previous_pack = gate.get(
+                    "previous_love_pack", "Unknown"
+                )
+                current_pack = gate.get(
+                    "current_love_pack", "Unknown"
+                )
+
+                previous_count = gate.get(
+                    "previous_dat_count", "Unknown"
+                )
+                current_count = gate.get(
+                    "current_dat_count", "Unknown"
+                )
+
+                lines.extend([
+                    "",
+                    "Love Pack comparison:",
+                    f"  Previous: {previous_pack}",
+                    f"    DATs: {previous_count}",
+                    f"  Current: {current_pack}",
+                    f"    DATs: {current_count}",
+                    "",
+                    "Detected changes:",
+                    "",
+                ])
+
+                added_lines = self.format_grouped_review_changes(
+                    gate.get("added_platforms"),
+                    "Added platforms",
+                )
+
+                removed_lines = self.format_grouped_review_changes(
+                    gate.get("removed_platforms"),
+                    "Removed platforms",
+                )
+
+                lines.extend(added_lines)
+                lines.append("")
+                lines.extend(removed_lines)
+
+            else:
+                lines.extend([
+                    "",
+                    "Unable to load the No-Intro review details.",
+                    "Check nointro_changes.yaml before completing review.",
+                ])
 
         if status.name == "redump":
             gate = self.load_source_review_changes(status)
@@ -2604,6 +2699,116 @@ class DatCuratorGUI:
         )
 
         row_number += 2
+
+        if status.name == "nointro":
+            self.nointro_review_addition_vars = {}
+
+            additions = gate.get("added_platforms") or {}
+
+            if not isinstance(additions, dict):
+                return row_number
+
+            grouped_additions = []
+
+            for category, value in additions.items():
+                if isinstance(value, dict):
+                    for subcategory, entries in value.items():
+                        if isinstance(entries, list):
+                            grouped_additions.append(
+                                (category, subcategory, entries)
+                            )
+                elif isinstance(value, list):
+                    grouped_additions.append(
+                        (category, None, value)
+                    )
+
+            if not any(entries for _, _, entries in grouped_additions):
+                return row_number
+
+            heading = ctk.CTkLabel(
+                parent,
+                text="New No-Intro platforms",
+                font=ctk.CTkFont(weight="bold"),
+                anchor="w",
+            )
+            heading.grid(
+                row=row_number,
+                column=0,
+                columnspan=2,
+                sticky="ew",
+                padx=12,
+                pady=(18, 4),
+            )
+            row_number += 1
+
+            guidance = ctk.CTkLabel(
+                parent,
+                text=(
+                    "Select new platforms to add to Download. "
+                    "Unselected platforms will be added to Skip."
+                ),
+                anchor="w",
+                justify="left",
+                wraplength=700,
+            )
+            guidance.grid(
+                row=row_number,
+                column=0,
+                columnspan=2,
+                sticky="ew",
+                padx=12,
+                pady=(0, 8),
+            )
+            row_number += 1
+
+            for category, subcategory, entries in grouped_additions:
+                if not entries:
+                    continue
+
+                group_name = (
+                    f"{category} / {subcategory}"
+                    if subcategory else category
+                )
+
+                group_label = ctk.CTkLabel(
+                    parent,
+                    text=f"{group_name} ({len(entries)})",
+                    font=ctk.CTkFont(weight="bold"),
+                    anchor="w",
+                )
+                group_label.grid(
+                    row=row_number,
+                    column=0,
+                    columnspan=2,
+                    sticky="ew",
+                    padx=12,
+                    pady=(8, 4),
+                )
+                row_number += 1
+
+                for entry in entries:
+                    selected_var = ctk.BooleanVar(value=False)
+
+                    checkbox = ctk.CTkCheckBox(
+                        parent,
+                        text=entry,
+                        variable=selected_var,
+                    )
+                    checkbox.grid(
+                        row=row_number,
+                        column=0,
+                        columnspan=2,
+                        sticky="w",
+                        padx=(28, 12),
+                        pady=2,
+                    )
+
+                    key = (category, subcategory or "", entry)
+                    self.nointro_review_addition_vars[key] = selected_var
+
+                    row_number += 1
+
+            return row_number
 
         if status.name != "redump":
             return row_number
@@ -3277,6 +3482,49 @@ class DatCuratorGUI:
                 )
                 self.append_activity_log(
                     "Marked review complete for: Redump."
+                )
+
+            elif status.name == "nointro":
+                selected_additions = {
+                    key
+                    for key, selected_var in self.nointro_review_addition_vars.items()
+                    if selected_var.get()
+                }
+
+                completed = complete_nointro_review(
+                    project_root=SOURCES_DIR.parents[1],
+                    nointro_yaml=SOURCES_DIR / "nointro.yaml",
+                    nointro_changes=changes_path,
+                    selected_additions=selected_additions,
+                )
+
+                if not completed:
+                    self.logger.log(
+                        "No-Intro review could not be completed automatically."
+                    )
+                    self.append_activity_log(
+                        "No-Intro review remains open; its configuration "
+                        "was not reconciled."
+                    )
+                    self.set_status(
+                        "No-Intro review could not be completed automatically."
+                    )
+                    messagebox.showwarning(
+                        "Review still required",
+                        (
+                            "The No-Intro review could not be safely reconciled.\n\n"
+                            "The review gate has been left in place. "
+                            "Check for removed platforms or mismatched inventory data."
+                        ),
+                        parent=self.root,
+                    )
+                    return
+
+                self.logger.log(
+                    f"No-Intro review reconciled and gate removed: {changes_path}"
+                )
+                self.append_activity_log(
+                    f"Marked review complete for: {status.label}."
                 )
 
             else:
