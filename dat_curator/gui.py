@@ -829,39 +829,26 @@ class DatCuratorGUI:
                 status,
             )
 
+        # Keep source guidance available near the top without letting
+        # verbose YAML notes push operational controls off screen.
         config_guidance = self.load_config_source_guidance(status.name)
+        source_sections = self.load_source_sections(status.name)
 
-        if config_guidance:
-            self.create_section(
-                content,
-                row_number,
-                "Overview",
-                self.format_metadata_value(config_guidance),
-            )
-            row_number += 2
+        row_number = self.create_collapsible_source_guidance(
+            content,
+            row_number,
+            config_guidance,
+            source_sections,
+        )
 
+        # These No-Intro controls remain visible in their existing two-column layout.
         if status.name == "nointro":
             row_number = self.create_nointro_options_panel(
                 content,
                 row_number,
             )
 
-        source_sections = self.load_source_sections(status.name)
-
-        if source_sections:
-            row_number = self.create_source_yaml_sections(
-                content,
-                row_number,
-                source_sections,
-            )
-        else:
-            self.create_section(
-                content,
-                row_number,
-                "Guidance",
-                "No additional guidance is currently available for this source.",
-            )
-
+        # The Selection tree is deliberately the last section for every source.
         if self.current_selection_tree:
             self.create_selection_tree_widget(
                 content,
@@ -872,6 +859,80 @@ class DatCuratorGUI:
         self.set_status(f"Selected {status.label} - {status.status}.")
         self.append_activity_log(f"Selected source: {status.label}.")
         content.update_idletasks()
+
+    def create_collapsible_source_guidance(
+        self, parent, row_number, config_guidance, source_sections
+    ):
+        """Create a collapsed, lazily populated panel of source information."""
+        frame = ctk.CTkFrame(parent)
+        frame.grid(
+            row=row_number,
+            column=0,
+            columnspan=2,
+            sticky="ew",
+            padx=12,
+            pady=(12, 8),
+        )
+        frame.grid_columnconfigure(0, weight=1)
+
+        details = ctk.CTkFrame(frame, fg_color="transparent")
+        details.grid_columnconfigure(1, weight=1)
+        populated = False
+        expanded = False
+
+        def toggle():
+            nonlocal populated, expanded
+            expanded = not expanded
+
+            if expanded:
+                if not populated:
+                    detail_row = 0
+                    if config_guidance:
+                        self.create_section(
+                            details,
+                            detail_row,
+                            "Overview",
+                            self.format_metadata_value(config_guidance),
+                        )
+                        detail_row += 2
+
+                    if source_sections:
+                        self.create_source_yaml_sections(
+                            details, detail_row, source_sections
+                        )
+                    elif not config_guidance:
+                        self.create_section(
+                            details,
+                            detail_row,
+                            "Guidance",
+                            "No additional guidance is available for this source.",
+                        )
+                    populated = True
+
+                details.grid(row=1, column=0, sticky="ew", pady=(0, 8))
+                toggle_button.configure(text="▼ Source information and guidance")
+            else:
+                details.grid_remove()
+                toggle_button.configure(text="▶ Source information and guidance")
+
+        toggle_button = ctk.CTkButton(
+            frame,
+            text="▶ Source information and guidance",
+            command=toggle,
+            anchor="w",
+            fg_color="transparent",
+            hover_color=("gray80", "gray30"),
+            text_color=("gray10", "gray90"),
+        )
+        toggle_button.grid(
+            row=0,
+            column=0,
+            sticky="ew",
+            padx=8,
+            pady=6,
+        )
+
+        return row_number + 1
 
     def create_nointro_options_panel(self, parent, row_number):
         """Display No-Intro-specific configuration options."""
