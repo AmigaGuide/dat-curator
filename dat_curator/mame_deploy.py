@@ -8,6 +8,7 @@ from urllib.parse import quote, urlparse, unquote
 
 from . import __version__
 from .utils import safe_folder_name, unquote_yaml_value
+from .mame_options import read_mame_options
 from .yaml_utils import (
     METADATA_KEYS,
     load_yaml,
@@ -82,6 +83,63 @@ def find_added_update_entries(inventory, selected):
             added.append(entry)
 
     return added
+
+
+def select_current_mame_update_sets(selected, inventory, mame_yaml, logger):
+    """Use the current inventory for Update sets, not version-specific YAML names.
+
+    Existing manually selected Update sets are deliberately ignored here.
+    Unrelated MAME download selections remain unchanged. No files are altered.
+    """
+    enabled = read_mame_options(mame_yaml)["download_update_sets"]
+    effective = {
+        name: details
+        for name, details in selected.items()
+        if details["category"] != "MAME Update sets"
+    }
+
+    old_count = len(selected) - len(effective)
+    if old_count:
+        logger.log(
+            f"MAME: ignoring {old_count} legacy version-specific Update set "
+            "selection(s); using the Update sets preference instead."
+        )
+
+    if not enabled:
+        logger.log("MAME Update sets disabled: no Update sets selected.")
+        return effective
+
+    count = 0
+    selected_update_names = set()
+    for entry in inventory.get("entries", []):
+        if entry.get("category") != "MAME Update sets":
+            continue
+
+        name = entry.get("name")
+        url = entry.get("url")
+        if not isinstance(name, str) or not name.strip() or not isinstance(url, str) or not url.strip():
+            raise MameDeploymentError(
+                "MAME Update set inventory contains an entry without a valid name or URL."
+            )
+        if name in effective:
+            raise MameDeploymentError(
+                f"MAME Update set conflicts with another selected entry: {name}"
+            )
+        if name in selected_update_names:
+            raise MameDeploymentError(
+                f"Duplicate MAME Update set in current inventory: {name}"
+            )
+
+        effective[name] = {
+            "category": "MAME Update sets",
+            "subsection": entry.get("subsection"),
+            "destination": entry.get("destination_name") or name,
+        }
+        selected_update_names.add(name)
+        count += 1
+
+    logger.log(f"MAME Update sets enabled: {count} current set(s) selected.")
+    return effective
 
 
 def write_grouped_yaml_mapping(lines, heading, grouped):
@@ -532,14 +590,21 @@ def deploy_selected_mame_entries(project_root, sources_dir, state_dir, logger):
     mame_root = Path(config["datroot_parent"]) / config["mame_folder"]
 
     grouped_downloads = parse_mame_download_mappings(mame_yaml)
-    selected = flatten_download_mappings(grouped_downloads)
+    configured = flatten_download_mappings(grouped_downloads)
+
+    inventory = load_mame_inventory(inventory_json)
+    selected = select_current_mame_update_sets(
+        selected=configured,
+        inventory=inventory,
+        mame_yaml=mame_yaml,
+        logger=logger,
+    )
 
     if not selected:
         logger.log("No MAME DAT entries selected for download.")
-        logger.log("Edit config/sources/mame.yaml and move entries into download.")
+        logger.log("Choose ordinary MAME entries or enable MAME Update sets.")
         return
 
-    inventory = load_mame_inventory(inventory_json)
     entries_by_name = inventory_entries_by_name(inventory)
 
     changes_yaml = sources_dir / "mame_changes.yaml"

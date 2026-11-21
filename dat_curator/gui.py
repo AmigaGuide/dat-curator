@@ -21,6 +21,7 @@ from .nointro_terms import (
     fetch_current_terms_fingerprint,
 )
 from .nointro_review import complete_nointro_review
+from .mame_options import read_mame_options, save_mame_option
 from .redump import complete_redump_review
 from .status import FAILURE_OUTCOMES, get_all_source_statuses
 from .utils import (
@@ -876,6 +877,9 @@ class DatCuratorGUI:
                 row_number,
             )
 
+        if status.name == "mame":
+            row_number = self.create_mame_options_panel(content, row_number)
+
         # The Selection tree is deliberately the last section for every source.
         if self.current_selection_tree:
             self.create_selection_tree_widget(
@@ -961,6 +965,83 @@ class DatCuratorGUI:
         )
 
         return row_number + 1
+
+    def create_mame_options_panel(self, parent, row_number):
+        """Show the two persistent MAME-specific preferences."""
+        path = SOURCES_DIR / "mame.yaml"
+        options = read_mame_options(path)
+
+        frame = ctk.CTkFrame(parent)
+        frame.grid(
+            row=row_number, column=0, columnspan=2,
+            sticky="ew", padx=12, pady=(4, 4),
+        )
+        frame.grid_columnconfigure(0, weight=1)
+        frame.grid_columnconfigure(1, weight=1)
+
+        self.mame_update_sets_var = ctk.BooleanVar(
+            value=options["download_update_sets"]
+        )
+        self.mame_strip_versions_var = ctk.BooleanVar(
+            value=options["strip_versions_from_non_update_folders"]
+        )
+
+        update_checkbox = ctk.CTkCheckBox(
+            frame,
+            text="Download and deploy available Update sets",
+            variable=self.mame_update_sets_var,
+            command=lambda: self.on_mame_option_changed(
+                "download_update_sets", self.mame_update_sets_var
+            ),
+        )
+        update_checkbox.grid(
+            row=0, column=0, sticky="w", padx=(12, 8), pady=(12, 6)
+        )
+
+        strip_checkbox = ctk.CTkCheckBox(
+            frame,
+            text="Strip versions from non-update folder names",
+            variable=self.mame_strip_versions_var,
+            command=lambda: self.on_mame_option_changed(
+                "strip_versions_from_non_update_folders", self.mame_strip_versions_var
+            ),
+        )
+        strip_checkbox.grid(
+            row=0, column=1, sticky="w", padx=(8, 12), pady=(12, 6)
+        )
+
+        notice = ctk.CTkLabel(
+            frame,
+            text=(
+                "When enabled, all available Update sets in the current "
+                "Pleasuredome inventory are selected automatically."
+            ),
+            anchor="w", justify="left", wraplength=690,
+        )
+        notice.grid(
+            row=1, column=0, columnspan=2, sticky="ew",
+            padx=12, pady=(0, 10),
+        )
+        return row_number + 1
+
+    def on_mame_option_changed(self, option, variable):
+        """Save one MAME preference, restoring the checkbox on failure."""
+        value = variable.get()
+        try:
+            save_mame_option(SOURCES_DIR / "mame.yaml", option, value)
+        except Exception as error:
+            variable.set(not value)
+            self.logger.log(f"Failed to save MAME option {option}: {error}")
+            self.set_status("Failed to save MAME setting.")
+            messagebox.showerror(
+                "MAME configuration", f"Could not save the setting:\n\n{error}",
+                parent=self.root,
+            )
+            return
+
+        self.logger.log(f"Saved MAME setting {option}: {value}.")
+        self.append_activity_log(f"Saved MAME setting: {option} = {value}.")
+        self.set_status("MAME setting saved.")
 
     def create_nointro_options_panel(self, parent, row_number):
         """Display No-Intro-specific configuration options."""
