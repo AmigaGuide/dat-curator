@@ -899,7 +899,7 @@ class DatCuratorGUI:
             columnspan=2,
             sticky="ew",
             padx=12,
-            pady=(12, 8),
+            pady=(3, 3),
         )
         frame.grid_columnconfigure(0, weight=1)
 
@@ -957,7 +957,7 @@ class DatCuratorGUI:
             column=0,
             sticky="ew",
             padx=8,
-            pady=6,
+            pady=3,
         )
 
         return row_number + 1
@@ -984,26 +984,11 @@ class DatCuratorGUI:
             columnspan=2,
             sticky="ew",
             padx=12,
-            pady=(12, 8),
+            pady=(3, 4),
         )
 
         frame.grid_columnconfigure(0, weight=1, uniform="nointro")
         frame.grid_columnconfigure(1, weight=1, uniform="nointro")
-
-        title = ctk.CTkLabel(
-            frame,
-            text="No-Intro options",
-            font=ctk.CTkFont(weight="bold"),
-            anchor="w",
-        )
-        title.grid(
-            row=0,
-            column=0,
-            columnspan=2,
-            sticky="ew",
-            padx=12,
-            pady=(10, 8),
-        )
 
         # LEFT COLUMN: Supplemental DAT checking.
         supplemental_frame = ctk.CTkFrame(
@@ -1011,7 +996,7 @@ class DatCuratorGUI:
             fg_color="transparent",
         )
         supplemental_frame.grid(
-            row=1,
+            row=0,
             column=0,
             sticky="nsew",
             padx=(12, 16),
@@ -1072,7 +1057,7 @@ class DatCuratorGUI:
             fg_color="transparent",
         )
         terms_frame.grid(
-            row=1,
+            row=0,
             column=1,
             sticky="nsew",
             padx=(16, 12),
@@ -2001,7 +1986,7 @@ class DatCuratorGUI:
             columnspan=2,
             sticky="ew",
             padx=12,
-            pady=(18, 4),
+            pady=(8, 3),
         )
 
 
@@ -3080,7 +3065,7 @@ class DatCuratorGUI:
             columnspan=2,
             sticky="ew",
             padx=12,
-            pady=(8, 12),
+            pady=(6, 5),
         )
         card.grid_columnconfigure(3, weight=1)
 
@@ -3141,7 +3126,7 @@ class DatCuratorGUI:
             columnspan=4,
             sticky="ew",
             padx=12,
-            pady=(2, 10),
+            pady=(0, 6),
         )
         next_action.grid_columnconfigure(1, weight=1)
 
