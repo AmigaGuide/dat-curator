@@ -795,7 +795,7 @@ class DatCuratorGUI:
 
         title = ctk.CTkLabel(
             heading,
-            text=status.label,
+            text=(f"{status.label} [DISABLED]" if not status.enabled else status.label),
             font=ctk.CTkFont(size=20, weight="bold"),
             anchor="w",
         )
@@ -3072,7 +3072,7 @@ class DatCuratorGUI:
         status,
         selection_tree,
     ):
-        """Create a compact source summary and action card."""
+        """Display a compact, two-row source status summary."""
         card = ctk.CTkFrame(parent)
         card.grid(
             row=row_number,
@@ -3082,126 +3082,86 @@ class DatCuratorGUI:
             padx=12,
             pady=(8, 12),
         )
-
-        card.grid_columnconfigure(1, weight=1)
-        card.grid_columnconfigure(2, minsize=40)
         card.grid_columnconfigure(3, weight=1)
 
-        enabled_text = "Yes" if status.enabled else "No"
         selection_summary = self.get_selection_summary(selection_tree)
-
-        selection_title = ctk.CTkLabel(
-            card,
-            text="Selection",
-            font=ctk.CTkFont(weight="bold"),
-            anchor="w",
-        )
-        selection_title.grid(
-            row=0,
-            column=3,
-            sticky="w",
-            padx=(12, 12),
-            pady=(8, 2),
+        last_run = (
+            status.last_outcome.replace("_", " ").title()
+            if status.last_outcome
+            else "Not yet run"
         )
 
-        selection_rows = [
+        # Four compact items on one row. The status value remains accessible
+        # so run_selected_source_placeholder() can display "Running...".
+        items = (
+            ("Status:", status.status, "status"),
+            ("Last run:", last_run, "last run"),
             (
                 "Groups:",
-                (
-                    f"{selection_summary['selected_groups']} "
-                    f"of {selection_summary['total_groups']}"
-                ),
+                f"{selection_summary['selected_groups']} of "
+                f"{selection_summary['total_groups']}",
+                "groups",
             ),
             (
                 "Entries:",
-                (
-                    f"{selection_summary['selected_entries']} "
-                    f"of {selection_summary['total_entries']}"
-                ),
+                f"{selection_summary['selected_entries']} of "
+                f"{selection_summary['total_entries']}",
+                "entries",
             ),
-        ]
-
-        for index, (label_text, value_text) in enumerate(selection_rows, start=1):
-            summary_frame = ctk.CTkFrame(
-                card,
-                fg_color="transparent",
-            )
-            summary_frame.grid(
-                row=index,
-                column=3,
-                sticky="w",
-                padx=(12, 12),
-                pady=2,
-            )
-
-            summary_label = ctk.CTkLabel(
-                summary_frame,
-                text=label_text,
-                font=ctk.CTkFont(weight="bold"),
-                anchor="w",
-            )
-            summary_label.grid(
-                row=0,
-                column=0,
-                sticky="w",
-                padx=(0, 8),
-            )
-
-            summary_value = ctk.CTkLabel(
-                summary_frame,
-                text=value_text,
-                anchor="w",
-            )
-            summary_value.grid(
-                row=0,
-                column=1,
-                sticky="w",
-            )
+        )
 
         self.source_action_labels = {}
 
-        summary_rows = [
-            ("Enabled:", enabled_text),
-            ("Status:", status.status),
-        ]
-
-        if status.last_outcome:
-            last_run_text = status.last_outcome.replace("_", " ").title()
-            summary_rows.append(("Last run:", last_run_text))
-
-        summary_rows.append(("Next action:", status.next_action))
-
-        for index, (label_text, value_text) in enumerate(summary_rows):
+        for column, (label_text, value_text, key) in enumerate(items):
+            item = ctk.CTkFrame(card, fg_color="transparent")
+            item.grid(
+                row=0,
+                column=column,
+                sticky="w",
+                padx=(12 if column == 0 else 8, 8),
+                pady=(10, 4),
+            )
+            # Keep each label with its value, even on narrower windows.
             label = ctk.CTkLabel(
-                card,
+                item,
                 text=label_text,
                 font=ctk.CTkFont(weight="bold"),
                 anchor="w",
             )
-            label.grid(
-                row=index,
-                column=0,
-                sticky="w",
-                padx=(12, 8),
-                pady=(8 if index == 0 else 2, 2),
-            )
+            label.grid(row=0, column=0, sticky="w", padx=(0, 5))
 
-            value = ctk.CTkLabel(
-                card,
-                text=value_text,
-                anchor="w",
-                justify="left",
-            )
-            value.grid(
-                row=index,
-                column=1,
-                sticky="w",
-                padx=(0, 12),
-                pady=(8 if index == 0 else 2, 2),
-            )
+            value = ctk.CTkLabel(item, text=value_text, anchor="w")
+            value.grid(row=0, column=1, sticky="w")
+            self.source_action_labels[key] = value
 
-            self.source_action_labels[label_text.rstrip(":").lower()] = value
+        next_action = ctk.CTkFrame(card, fg_color="transparent")
+        next_action.grid(
+            row=1,
+            column=0,
+            columnspan=4,
+            sticky="ew",
+            padx=12,
+            pady=(2, 10),
+        )
+        next_action.grid_columnconfigure(1, weight=1)
 
+        label = ctk.CTkLabel(
+            next_action,
+            text="Next action:",
+            font=ctk.CTkFont(weight="bold"),
+            anchor="w",
+        )
+        label.grid(row=0, column=0, sticky="nw", padx=(0, 8))
+
+        value = ctk.CTkLabel(
+            next_action,
+            text=status.next_action,
+            anchor="w",
+            justify="left",
+            wraplength=650,
+        )
+        value.grid(row=0, column=1, sticky="ew")
+        self.source_action_labels["next action"] = value
 
 
     def run_source_worker(self, source_name):
