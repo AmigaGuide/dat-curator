@@ -14,6 +14,7 @@ from dat_curator import __version__
 
 from .redump_deploy import DeploymentError, deploy_selected_redump_entries
 from .utils import redump_archive_folder_name
+from .redump_options import read_redump_options
 from .result import (
     RESULT_COMPLETED,
     RESULT_CONFIG_FAILURE,
@@ -36,9 +37,7 @@ REDUMP_CACHE_META_JSON = "redump_downloads_cache.json"
 REDUMP_STATE_JSON = "redump_inventory.json"
 REDUMP_PENDING_STATE_JSON = "redump_inventory_pending.json"
 
-IGNORED_DOWNLOAD_TYPES = {
-    "SBI",
-}
+IGNORED_DOWNLOAD_TYPES = set()
 
 
 class RedumpDownloadsParser(HTMLParser):
@@ -337,6 +336,11 @@ def parse_redump_inventory(html, base_url):
                     }
                 )
 
+            elif link_text == "SBI":
+                system_info["available"].setdefault("sbi", []).append(
+                    {"text": link_text, "url": link_url}
+                )
+
             elif link_text == "Extras Datfile":
                 # Extras are independent DAT selections, not supporting
                 # artefacts of the parent System DAT.
@@ -555,10 +559,8 @@ def write_first_run_redump_yaml(
                 "Then delete redump_changes.yaml and run dat-curator again."
             ),
             "supported_content": (
-                "Redump System DAT files, BIOS DAT files, and Cuesheets."
-            ),
-            "ignored_content": (
-                "Redump SBI files."
+                "Redump System DAT files, BIOS DAT files, "
+                "and optional CUE/SBI ZIP archives."
             ),
         },
         "download": {
@@ -779,10 +781,10 @@ def get_single_url(platform_info, artefact_type):
     return link.get("url")
 
 
-def get_all_related_artefacts(platform_info):
+def get_all_related_artefacts(platform_info, enabled_types=("cuesheets",)):
     artefacts = []
 
-    for artefact_type in ("cuesheets",):
+    for artefact_type in enabled_types:
         for link in platform_info["available"].get(artefact_type, []):
             artefacts.append(
                 {
@@ -875,6 +877,16 @@ def process_redump_dat_type(
 
 
 def process_selected_redump_entries(redump_yaml, inventory, project_root, logger):
+    preferences = read_redump_options(redump_yaml)
+    companion_types = tuple(
+        artefact_type
+        for option, artefact_type in (("download_cuesheets", "cuesheets"), ("download_sbi", "sbi"))
+        if preferences[option]
+    )
+    logger.log(
+        "Redump companion downloads: "
+        f"CUE={preferences['download_cuesheets']}, SBI={preferences['download_sbi']}"
+    )
     selected_systems = parse_redump_entry_list(
         redump_yaml,
         "download",
@@ -951,7 +963,7 @@ def process_selected_redump_entries(redump_yaml, inventory, project_root, logger
                 f"Redump: {system} artefacts skipped because DAT is unchanged."
             )
 
-            for artefact in get_all_related_artefacts(system_info):
+            for artefact in get_all_related_artefacts(system_info, companion_types):
                 logger.log(f"  {artefact['type']}:")
                 logger.log("    Status: skipped - DAT unchanged")
 
@@ -959,7 +971,7 @@ def process_selected_redump_entries(redump_yaml, inventory, project_root, logger
 
         version_folder = main_version_folder
 
-        for artefact in get_all_related_artefacts(system_info):
+        for artefact in get_all_related_artefacts(system_info, companion_types):
             logger.log(f"  {artefact['type']}:")
             logger.log(f"    URL: {artefact['url']}")
             logger.progress(
@@ -1189,7 +1201,7 @@ def platform_supported_download_types(info):
     """Return the supported Redump download types offered for a platform."""
     available = info.get("available", {})
 
-    return set(available)
+    return set(available) - {"sbi"}
 
 
 def platform_unsupported_download_types(info):

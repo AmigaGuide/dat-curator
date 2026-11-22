@@ -22,6 +22,7 @@ from .nointro_terms import (
 )
 from .nointro_review import complete_nointro_review
 from .mame_options import read_mame_options, save_mame_option
+from .redump_options import read_redump_options, save_redump_option
 from .redump import complete_redump_review
 from .status import FAILURE_OUTCOMES, get_all_source_statuses
 from .utils import (
@@ -880,6 +881,9 @@ class DatCuratorGUI:
         if status.name == "mame":
             row_number = self.create_mame_options_panel(content, row_number)
 
+        if status.name == "redump":
+            row_number = self.create_redump_options_panel(content, row_number)
+
         # The Selection tree is deliberately the last section for every source.
         if self.current_selection_tree:
             self.create_selection_tree_widget(
@@ -965,6 +969,53 @@ class DatCuratorGUI:
         )
 
         return row_number + 1
+
+    def create_redump_options_panel(self, parent, row_number):
+        """Show optional companion ZIP downloads without another heading."""
+        options = read_redump_options(SOURCES_DIR / "redump.yaml")
+        frame = ctk.CTkFrame(parent)
+        frame.grid(row=row_number, column=0, columnspan=2,
+                   sticky="ew", padx=12, pady=(4, 4))
+        frame.grid_columnconfigure(0, weight=1)
+        frame.grid_columnconfigure(1, weight=1)
+
+        self.redump_cues_var = ctk.BooleanVar(value=options["download_cuesheets"])
+        self.redump_sbi_var = ctk.BooleanVar(value=options["download_sbi"])
+        for column, label, key, variable in (
+            (0, "Download available CUE archives", "download_cuesheets", self.redump_cues_var),
+            (1, "Download available SBI archives", "download_sbi", self.redump_sbi_var),
+        ):
+            checkbox = ctk.CTkCheckBox(
+                frame, text=label, variable=variable,
+                command=lambda option=key, selected=variable: self.on_redump_option_changed(option, selected),
+            )
+            checkbox.grid(row=0, column=column, sticky="w", padx=12, pady=(12, 6))
+
+        notice = ctk.CTkLabel(
+            frame,
+            text="Companion ZIPs are obtained only for selected Systems when their main DAT changes; enabled archives are copied unextracted to ToSort.",
+            anchor="w", justify="left", wraplength=690,
+        )
+        notice.grid(row=1, column=0, columnspan=2, sticky="ew", padx=12, pady=(0, 10))
+        return row_number + 1
+
+    def on_redump_option_changed(self, option, variable):
+        """Save a Redump preference and restore the checkbox if it fails."""
+        value = variable.get()
+        try:
+            save_redump_option(SOURCES_DIR / "redump.yaml", option, value)
+        except Exception as error:
+            variable.set(not value)
+            self.logger.log(f"Failed to save Redump option {option}: {error}")
+            self.set_status("Failed to save Redump setting.")
+            messagebox.showerror(
+                "Redump configuration", f"Could not save the setting:\n\n{error}",
+                parent=self.root,
+            )
+            return
+        self.logger.log(f"Saved Redump setting {option}: {value}.")
+        self.append_activity_log(f"Saved Redump setting: {option} = {value}.")
+        self.set_status("Redump setting saved.")
 
     def create_mame_options_panel(self, parent, row_number):
         """Show the two persistent MAME-specific preferences."""
@@ -2250,6 +2301,56 @@ class DatCuratorGUI:
             "text_fg": "#000000",
         }
 
+    def update_run_state_for_selection_changes(self):
+        """Synchronise Run and Next action with unsaved selections."""
+        if not self.selected_source_name:
+            return
+
+        status = next(
+            (
+                item for item in self.source_statuses
+                if item.name == self.selected_source_name
+            ),
+            None,
+        )
+
+        if status is None:
+            return
+
+        dirty = (
+            self.source_selection_dirty
+            and self.dirty_source_name == self.selected_source_name
+        )
+
+        review_required = (
+            str(status.status).lower() == "review required"
+        )
+
+        can_run = (
+            status.enabled
+            and not review_required
+            and not self.source_running
+            and not dirty
+        )
+
+        if (
+            self.run_source_button is not None
+            and self.run_source_button.winfo_exists()
+        ):
+            self.run_source_button.configure(
+                state="normal" if can_run else "disabled"
+            )
+
+        next_action = self.source_action_labels.get("next action")
+
+        if next_action is not None and next_action.winfo_exists():
+            message = (
+                "Save or discard your platform selection changes "
+                "before running this source."
+                if dirty else status.next_action
+            )
+            next_action.configure(text=message)
+
     def mark_source_dirty(self, source_name):
         """Mark the current source selection tree as having unsaved changes."""
         self.source_selection_dirty = True
@@ -2261,6 +2362,7 @@ class DatCuratorGUI:
 
         self.save_source_changes_button.configure(state="normal")
         self.discard_source_changes_button.configure(state="normal")
+        self.update_run_state_for_selection_changes()
 
     def on_item_checkbox_changed(self, node, checkbox_var):
         """Handle a platform/item checkbox being toggled."""
@@ -2554,7 +2656,7 @@ class DatCuratorGUI:
         if reload_source:
             for status in self.source_statuses:
                 if status.name == source_name:
-                    self.show_source(status)
+                    self.show_source(status, force_refresh=True)
                     break
 
         self.set_status(f"Saved source selection changes for {source_name}.")

@@ -16,6 +16,7 @@ import shutil
 import zipfile
 from pathlib import Path
 from .utils import redump_archive_folder_name
+from .redump_options import read_redump_options
 
 
 VALID_DAT_SUFFIXES = {".dat", ".xml"}
@@ -230,7 +231,10 @@ def classify_redump_file(filename):
         return "dat"
 
     if " Cuesheets " in filename:
-        return "artefact"
+        return "cuesheets"
+
+    if " SBI " in filename:
+        return "sbi"
 
     return "unknown"
 
@@ -351,7 +355,7 @@ def prune_archive_versions(platform_archive_folder, keep_versions, logger):
     return removed
 
 
-def deploy_redump_version_folder(project_root, version_folder, copy_artefacts, logger):
+def deploy_redump_version_folder(project_root, version_folder, copy_artefacts, logger, enabled_artefacts=("cuesheets",)):
     config = load_deployment_config(project_root)
 
     redump_datroot = (
@@ -389,8 +393,8 @@ def deploy_redump_version_folder(project_root, version_folder, copy_artefacts, l
             logger.log(f"    BIOS DAT deployed to: {deployed}")
             deployed_anything = True
 
-        elif file_type == "artefact":
-            if copy_artefacts:
+        elif file_type in ("cuesheets", "sbi"):
+            if copy_artefacts and file_type in enabled_artefacts:
                 deployed = copy_artefact_to_tosort(source_path, redump_tosort)
                 logger.log(f"    Artefact copied to ToSort: {deployed}")
                 deployed_anything = True
@@ -436,6 +440,14 @@ def deploy_selected_redump_entries(
 
     config_path = project_root / "config" / "config.yaml"
     config = load_redump_config(config_path)
+    preferences = read_redump_options(
+        project_root / "config" / "sources" / "redump.yaml"
+    )
+    enabled_artefacts = tuple(
+        artefact_type
+        for option, artefact_type in (("download_cuesheets", "cuesheets"), ("download_sbi", "sbi"))
+        if preferences[option]
+    )
 
     redump_root = (
         Path(config["datroot_parent"])
@@ -477,6 +489,7 @@ def deploy_selected_redump_entries(
             version_folder=version_folder,
             copy_artefacts=True,
             logger=logger,
+            enabled_artefacts=enabled_artefacts,
         )
 
     for bios in selected_bios:
