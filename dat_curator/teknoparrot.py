@@ -16,7 +16,8 @@ TEKNOPARROT_YAML = "teknoparrot.yaml"
 TEKNOPARROT_CHANGES_YAML = "teknoparrot_changes.yaml"
 
 DAT_ASSET_PATTERN = re.compile(
-    r"^TeknoParrot\.Collection\.\d{4}-\d{2}-\d{2}_RomVault\.zip$",
+    r"^TeknoParrot\.Collection\.\d{4}-\d{2}-\d{2}"
+    r"_RomVault(?:\.Rev\.\d+)?\.zip$",
     re.IGNORECASE,
 )
 

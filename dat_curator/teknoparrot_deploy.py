@@ -41,12 +41,22 @@ def encode_url_path(url):
 
 
 def extract_release_version(asset_name):
-    match = re.search(r"(\d{4}-\d{2}-\d{2})", asset_name)
+    """Extract the release date and optional revision for archiving."""
+    match = re.search(
+        r"(\d{4}-\d{2}-\d{2})_RomVault(?:\.Rev\.(\d+))?\.zip$",
+        asset_name,
+        re.IGNORECASE,
+    )
 
-    if match:
-        return match.group(1)
+    if not match:
+        return "unknown"
 
-    return "unknown"
+    release_date, revision = match.groups()
+
+    if revision is not None:
+        return f"{release_date}_Rev.{int(revision)}"
+
+    return release_date
 
 
 def load_keep_versions(config_path):
@@ -348,6 +358,22 @@ def extract_teknoparrot_zip(
         logger.log(f"  Other files skipped: {other_count}")
 
 
+def teknoparrot_archive_sort_key(folder):
+    """Sort archive folders by release date and numeric revision."""
+    match = re.fullmatch(
+        r"(\d{4}-\d{2}-\d{2})(?:_Rev\.(\d+))?",
+        folder.name,
+        re.IGNORECASE,
+    )
+
+    if not match:
+        return (False, "", 0)
+
+    release_date, revision = match.groups()
+
+    return (True, release_date, int(revision or 0))
+
+
 def prune_teknoparrot_archives(archive_root, keep_versions, logger):
     if not archive_root.exists():
         logger.log("TeknoParrot archive pruning: archive folder does not exist")
@@ -359,7 +385,7 @@ def prune_teknoparrot_archives(archive_root, keep_versions, logger):
     ]
 
     version_folders.sort(
-        key=lambda folder: folder.name,
+        key=teknoparrot_archive_sort_key,
         reverse=True,
     )
 
