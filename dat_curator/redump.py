@@ -314,6 +314,7 @@ def parse_redump_inventory(html, base_url):
             "available": {},
             "unsupported": {},
         }
+        extras_datfile = None
 
         for link in row[2]["links"]:
             link_text = link["text"].strip()
@@ -336,6 +337,18 @@ def parse_redump_inventory(html, base_url):
                     }
                 )
 
+            elif link_text == "Extras Datfile":
+                # Extras are independent DAT selections, not supporting
+                # artefacts of the parent System DAT.
+                if extras_datfile is not None:
+                    raise ValueError(
+                        f"Redump has duplicate Extras DAT links for {system}"
+                    )
+                extras_datfile = {
+                    "text": link_text,
+                    "url": link_url,
+                }
+
             elif link_text in IGNORED_DOWNLOAD_TYPES:
                 continue
 
@@ -351,6 +364,17 @@ def parse_redump_inventory(html, base_url):
                 )
 
         inventory["systems"][system] = system_info
+
+        if extras_datfile is not None:
+            extras_name = f"{system} - Extras"
+            if extras_name in inventory["systems"]:
+                raise ValueError(
+                    f"Redump Extras name conflicts with System {extras_name}"
+                )
+            inventory["systems"][extras_name] = {
+                "available": {"datfile": extras_datfile},
+                "unsupported": {},
+            }
 
     for row in parser.tables["bios"]:
         if len(row) < 3:
@@ -1169,8 +1193,13 @@ def platform_supported_download_types(info):
 
 
 def platform_unsupported_download_types(info):
-    """Return unsupported Redump download types offered for a platform."""
-    return set(info.get("unsupported", {}))
+    """Return unsupported types, excluding the now-supported Extras DAT link.
+
+    Historic inventories stored Extras Datfile under the parent System's
+    unsupported types. It is now represented as a separate System instead.
+    This avoids an unrelated download-type review gate during the transition.
+    """
+    return set(info.get("unsupported", {})) - {"Extras Datfile"}
 
 
 def normalise_redump_inventory_groups(inventory):
