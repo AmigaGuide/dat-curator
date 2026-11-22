@@ -976,8 +976,8 @@ class DatCuratorGUI:
         frame = ctk.CTkFrame(parent)
         frame.grid(row=row_number, column=0, columnspan=2,
                    sticky="ew", padx=12, pady=(4, 4))
-        frame.grid_columnconfigure(0, weight=1)
-        frame.grid_columnconfigure(1, weight=1)
+        frame.grid_columnconfigure(0, weight=1, uniform="redump")
+        frame.grid_columnconfigure(1, weight=1, uniform="redump")
 
         self.redump_cues_var = ctk.BooleanVar(value=options["download_cuesheets"])
         self.redump_sbi_var = ctk.BooleanVar(value=options["download_sbi"])
@@ -991,12 +991,43 @@ class DatCuratorGUI:
             )
             checkbox.grid(row=0, column=column, sticky="w", padx=12, pady=(12, 6))
 
-        notice = ctk.CTkLabel(
+        cues_notice = ctk.CTkLabel(
             frame,
-            text="Companion ZIPs are obtained only for selected Systems when their main DAT changes; enabled archives are copied unextracted to ToSort.",
-            anchor="w", justify="left", wraplength=690,
+            text=(
+                "When a selected System DAT changes, download its "
+                "available CUE archive and copy the ZIP unextracted "
+                "to ToSort."
+            ),
+            anchor="nw",
+            justify="left",
+            wraplength=330,
         )
-        notice.grid(row=1, column=0, columnspan=2, sticky="ew", padx=12, pady=(0, 10))
+        cues_notice.grid(
+            row=1,
+            column=0,
+            sticky="ew",
+            padx=(12, 8),
+            pady=(0, 10),
+        )
+
+        sbi_notice = ctk.CTkLabel(
+            frame,
+            text=(
+                "When a selected System DAT changes, download its "
+                "available SBI archive and copy the ZIP unextracted "
+                "to ToSort."
+            ),
+            anchor="nw",
+            justify="left",
+            wraplength=330,
+        )
+        sbi_notice.grid(
+            row=1,
+            column=1,
+            sticky="ew",
+            padx=(8, 12),
+            pady=(0, 10),
+        )
         return row_number + 1
 
     def on_redump_option_changed(self, option, variable):
@@ -1027,8 +1058,8 @@ class DatCuratorGUI:
             row=row_number, column=0, columnspan=2,
             sticky="ew", padx=12, pady=(4, 4),
         )
-        frame.grid_columnconfigure(0, weight=1)
-        frame.grid_columnconfigure(1, weight=1)
+        frame.grid_columnconfigure(0, weight=1, uniform="mame")
+        frame.grid_columnconfigure(1, weight=1, uniform="mame")
 
         self.mame_update_sets_var = ctk.BooleanVar(
             value=options["download_update_sets"]
@@ -1067,11 +1098,16 @@ class DatCuratorGUI:
                 "When enabled, all available Update sets in the current "
                 "Pleasuredome inventory are selected automatically."
             ),
-            anchor="w", justify="left", wraplength=690,
+            anchor="nw",
+            justify="left",
+            wraplength=330,
         )
         notice.grid(
-            row=1, column=0, columnspan=2, sticky="ew",
-            padx=12, pady=(0, 10),
+            row=1,
+            column=0,
+            sticky="ew",
+            padx=(12, 8),
+            pady=(0, 10),
         )
         return row_number + 1
 
