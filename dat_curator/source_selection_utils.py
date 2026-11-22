@@ -101,13 +101,24 @@ def merge_selection_tree(target, value, selected):
             }
 
 
-def mapping_to_nodes(mapping):
+def mapping_to_nodes(mapping, sort_entries=False):
     """Convert nested mapping data into GUI-friendly node dictionaries."""
     nodes = []
 
-    for label, data in mapping.items():
+    entries = mapping.items()
+
+    if sort_entries:
+        entries = sorted(
+            entries,
+            key=lambda item: str(item[0]).casefold(),
+        )
+
+    for label, data in entries:
         if data["type"] == "category":
-            children = mapping_to_nodes(data["children"])
+            children = mapping_to_nodes(
+                data["children"],
+                sort_entries=True,
+            )
 
             nodes.append(
                 {

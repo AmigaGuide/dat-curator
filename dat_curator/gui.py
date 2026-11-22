@@ -2176,6 +2176,17 @@ class DatCuratorGUI:
 
         if node["type"] == "category":
             node["_display_label"] = node["label"]
+
+            if self.selected_source_name == "redump":
+                redump_labels = {
+                    "systems": "Systems",
+                    "bios": "BIOS",
+                }
+                node["_display_label"] = redump_labels.get(
+                    node["label"],
+                    node["label"],
+                )
+
             node["_expanded"] = False
             node["_children_rendered"] = False
 
