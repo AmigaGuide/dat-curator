@@ -1955,20 +1955,21 @@ class DatCuratorGUI:
         )
 
         def update_scroll_region(_event=None):
-            canvas.configure(scrollregion=canvas.bbox("all"))
-
-            bbox = canvas.bbox("all")
-            if not bbox:
-                scrollbar.grid_remove()
-                return
-
-            content_height = bbox[3] - bbox[1]
+            """Allow scrolling only when content exceeds the canvas."""
             canvas_height = canvas.winfo_height()
+            canvas_width = canvas.winfo_width()
+            content_height = content_frame.winfo_reqheight()
 
             if content_height <= canvas_height:
-                scrollbar.grid_remove()
+                canvas.configure(
+                    scrollregion=(0, 0, canvas_width, canvas_height)
+                )
                 canvas.yview_moveto(0)
+                scrollbar.grid_remove()
             else:
+                canvas.configure(
+                    scrollregion=(0, 0, canvas_width, content_height)
+                )
                 scrollbar.grid()
 
         def update_content_width(event):
@@ -1976,12 +1977,22 @@ class DatCuratorGUI:
             update_scroll_region()
 
         def on_mousewheel(event):
-            """Scroll the active canvas if it still exists."""
+            """Scroll only when the content exceeds the visible area."""
             try:
                 if not canvas.winfo_exists():
                     return "break"
 
-                canvas.yview_scroll(int(-1 * (event.delta / 120)), "units")
+                content_height = content_frame.winfo_reqheight()
+                canvas_height = canvas.winfo_height()
+
+                if content_height <= canvas_height:
+                    canvas.yview_moveto(0)
+                    return "break"
+
+                canvas.yview_scroll(
+                    int(-1 * (event.delta / 120)),
+                    "units",
+                )
 
             except tk.TclError:
                 return "break"
