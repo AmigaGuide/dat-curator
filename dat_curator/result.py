@@ -1,13 +1,16 @@
 """Runtime result reporting for dat-curator source execution."""
 
-from dataclasses import dataclass, field
+import os
+import tempfile
 import json
+from dataclasses import dataclass, field
 from datetime import datetime
-
+from pathlib import Path
 
 RESULT_COMPLETED = "completed"
 RESULT_SKIPPED_DISABLED = "skipped_disabled"
 RESULT_REVIEW_REQUIRED = "review_required"
+REVIEW_REASON_TERMS_ACCEPTANCE = "terms_acceptance_required"
 RESULT_NETWORK_FAILURE = "network_failure"
 RESULT_METADATA_FAILURE = "metadata_failure"
 RESULT_ARCHIVE_FAILURE = "archive_failure"
@@ -26,6 +29,8 @@ class SourceResult:
     outcome: str
     message: str
     details: list[str] = field(default_factory=list)
+    review_reason: str | None = None
+
 
 def save_source_result(state_dir, result):
     """Persist the most recent runtime result for a source."""
@@ -39,6 +44,7 @@ def save_source_result(state_dir, result):
         "outcome": result.outcome,
         "message": result.message,
         "details": result.details,
+        "review_reason": result.review_reason,
         "recorded_at": datetime.now().astimezone().isoformat(timespec="seconds"),
     }
 
@@ -61,9 +67,72 @@ def load_source_result(state_dir, source_name):
         return None
 
 
+
+
+def nointro_terms_acceptance_pending(state_dir):
+    """Return whether No-Intro has an unresolved Terms requirement."""
+    result = load_source_result(state_dir, "nointro")
+
+    if not isinstance(result, dict):
+        return False
+
+    return (
+        result.get("outcome") == RESULT_REVIEW_REQUIRED
+        and result.get("review_reason") == REVIEW_REASON_TERMS_ACCEPTANCE
+        and not result.get("review_resolved_at")
+    )
+
+
+def resolve_nointro_terms_acceptance(state_dir):
+    """Record verified Terms acceptance without rewriting run history."""
+    state_dir = Path(state_dir)
+
+    if not nointro_terms_acceptance_pending(state_dir):
+        return False
+
+    result_path = state_dir / "nointro_result.json"
+    result = load_source_result(state_dir, "nointro")
+
+    if not isinstance(result, dict):
+        raise ValueError("Cannot load the No-Intro Terms requirement.")
+
+    result["review_resolved_at"] = (
+        datetime.now().astimezone().isoformat(timespec="seconds")
+    )
+
+    temporary_path = None
+
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            prefix=".nointro-result-",
+            suffix=".tmp",
+            dir=state_dir,
+            delete=False,
+        ) as handle:
+            temporary_path = Path(handle.name)
+            json.dump(result, handle, indent=2, ensure_ascii=False)
+
+        os.replace(temporary_path, result_path)
+        temporary_path = None
+
+    finally:
+        if temporary_path is not None:
+            temporary_path.unlink(missing_ok=True)
+
+    return True
+
+
 def log_source_result(logger, result):
     """Log a single source result."""
-    logger.log(f"{result.source_label}: {result.outcome}")
+    if result.review_reason == REVIEW_REASON_TERMS_ACCEPTANCE:
+        logger.log(
+            f"{result.source_label}: DAT-o-MATIC Terms acceptance required"
+        )
+    else:
+        logger.log(f"{result.source_label}: {result.outcome}")
+
     logger.log(f"  {result.message}")
 
     for detail in result.details:

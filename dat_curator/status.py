@@ -12,6 +12,8 @@ from .result import (
     RESULT_NETWORK_FAILURE,
     RESULT_UNEXPECTED_FAILURE,
     load_source_result,
+    RESULT_REVIEW_REQUIRED,
+    REVIEW_REASON_TERMS_ACCEPTANCE,
 )
 
 
@@ -50,6 +52,8 @@ class SourceStatus:
     last_message: str | None = None
     last_details: tuple[str, ...] = ()
     last_recorded_at: str | None = None
+    last_review_reason: str | None = None
+    last_review_resolved_at: str | None = None
 
 
 def source_config_path(source_name):
@@ -79,6 +83,8 @@ def get_last_result_metadata(source_name):
         "last_message": result.get("message"),
         "last_details": tuple(result.get("details", [])),
         "last_recorded_at": result.get("recorded_at"),
+        "last_review_reason": result.get("review_reason"),
+        "last_review_resolved_at": result.get("review_resolved_at"),
     }
 
 
@@ -132,6 +138,27 @@ def get_source_status(source_name):
             next_action="Complete the review section below.",
             action_type="review_required",
             action_target=str(changes_path),
+            **result_metadata,
+        )
+
+    if (
+        source_name == "nointro"
+        and result_metadata.get("last_outcome") == RESULT_REVIEW_REQUIRED
+        and result_metadata.get("last_review_reason")
+        == REVIEW_REASON_TERMS_ACCEPTANCE
+        and not result_metadata.get("last_review_resolved_at")
+    ):
+        return SourceStatus(
+            name=source_name,
+            label=label,
+            enabled=True,
+            status="Terms acceptance required",
+            detail="DAT-o-MATIC requires explicit Terms acceptance.",
+            next_action=(
+                "Review and accept the DAT-o-MATIC Terms and Conditions "
+                "using the controls below, then run No-Intro again."
+            ),
+            action_type=REVIEW_REASON_TERMS_ACCEPTANCE,
             **result_metadata,
         )
 

@@ -50,6 +50,8 @@ from .result import (
     log_run_summary,
     log_source_result,
     save_source_result,
+    nointro_terms_acceptance_pending,
+    resolve_nointro_terms_acceptance,
 )
 from .gui import run_gui
 
@@ -283,6 +285,20 @@ def run_all_sources(logger):
 
 def run_nointro_terms_command(logger, input_fn=input):
     """Handle version-aware, explicit DAT-o-MATIC consent."""
+    if not nointro_terms_acceptance_pending(STATE_DIR):
+        logger.log(
+            "No outstanding DAT-o-MATIC Terms acceptance "
+            "requirement is recorded."
+        )
+        logger.log(
+            "No acceptance request will be submitted."
+        )
+        logger.log(
+            "Run python -m dat_curator nointro to check "
+            "whether DAT-o-MATIC requires acceptance."
+        )
+        return False
+
     logger.log("DAT-o-MATIC Terms and Conditions")
     logger.log(f"Terms: {DATOMATIC_TERMS_URL}")
     logger.log("")
@@ -384,6 +400,8 @@ def run_nointro_terms_command(logger, input_fn=input):
         return False
 
     if accepted:
+        resolve_nointro_terms_acceptance(STATE_DIR)
+
         logger.log(
             "DAT-o-MATIC Terms accepted and Downloads "
             "access verified."

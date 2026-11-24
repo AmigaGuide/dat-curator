@@ -12,6 +12,7 @@ from datetime import datetime
 from .result import (
     RESULT_METADATA_FAILURE,
     RESULT_REVIEW_REQUIRED,
+    REVIEW_REASON_TERMS_ACCEPTANCE,
     SourceResult,
 )
 from .nointro_deploy import deploy_selected_nointro_platforms, load_nointro_config
@@ -1071,9 +1072,12 @@ def nointro_terms_required_result(logger) -> SourceResult:
         source_name="nointro",
         source_label="No-Intro",
         outcome=RESULT_REVIEW_REQUIRED,
+        review_reason=REVIEW_REASON_TERMS_ACCEPTANCE,
         message=message,
         details=[
-            f"Terms: {DATOMATIC_TERMS_URL}",
+            f"Review the Terms: {DATOMATIC_TERMS_URL}",
+            "Run: python -m dat_curator nointro-terms",
+            "After accepting, run: python -m dat_curator nointro",
             "Acceptance must be explicitly confirmed by the user.",
             "No automatic acceptance was attempted.",
         ],

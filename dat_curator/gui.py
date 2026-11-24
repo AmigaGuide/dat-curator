@@ -10,7 +10,13 @@ from pathlib import Path
 import webbrowser
 
 from . import __version__
-from .paths import CACHE_DIR, CONFIG_FILE, GUI_NOTES_FILE, SOURCES_DIR
+from .paths import (
+    CACHE_DIR,
+    CONFIG_FILE,
+    GUI_NOTES_FILE,
+    SOURCES_DIR,
+    STATE_DIR,
+)
 from .nointro_session import (
     DATOMATIC_TERMS_URL,
     NointroSession,
@@ -19,6 +25,11 @@ from .nointro_terms import (
     TermsReviewRequired,
     accept_current_terms,
     fetch_current_terms_fingerprint,
+)
+from .result import (
+    REVIEW_REASON_TERMS_ACCEPTANCE,
+    nointro_terms_acceptance_pending,
+    resolve_nointro_terms_acceptance,
 )
 from .nointro_review import complete_nointro_review
 from .mame_options import read_mame_options, save_mame_option
@@ -339,7 +350,10 @@ class DatCuratorGUI:
         for row_number, status in enumerate(sorted_statuses, start=0):
             indicator = ""
 
-            if str(status.status).lower() == "review required":
+            if (
+                str(status.status).lower() == "review required"
+                or status.action_type == REVIEW_REASON_TERMS_ACCEPTANCE
+            ):
                 indicator = WARNING_PREFIX.strip()
 
             elif status.enabled and status.last_outcome in FAILURE_OUTCOMES:
@@ -870,7 +884,15 @@ class DatCuratorGUI:
         actions.grid(row=0, column=1, sticky="e")
 
         review_required = str(status.status).lower() == "review required"
-        run_state = "normal" if status.enabled and not review_required else "disabled"
+        terms_required = (
+            status.action_type == REVIEW_REASON_TERMS_ACCEPTANCE
+        )
+
+        run_state = (
+            "normal"
+            if status.enabled and not review_required and not terms_required
+            else "disabled"
+        )
 
         self.run_source_button = ctk.CTkButton(
             actions,
@@ -1391,17 +1413,34 @@ class DatCuratorGUI:
         return row_number + 1
 
     def update_nointro_terms_controls(self):
-        """Enable Terms controls only when supplemental checking is on."""
-        enabled = (
+        """Reflect the shared Terms requirement and review state."""
+        available = (
             self.nointro_supplemental_var.get()
             and not self.source_running
         )
 
-        state = "normal" if enabled else "disabled"
+        acceptance_pending = nointro_terms_acceptance_pending(
+            STATE_DIR
+        )
 
-        self.nointro_terms_review_button.configure(state=state)
-        self.nointro_terms_accept_button.configure(state=state)
+        review_state = "normal" if available else "disabled"
 
+        accept_state = (
+            "normal"
+            if (
+                available
+                and acceptance_pending
+                and self.nointro_reviewed_fingerprint is not None
+            )
+            else "disabled"
+        )
+
+        self.nointro_terms_review_button.configure(
+            state=review_state
+        )
+        self.nointro_terms_accept_button.configure(
+            state=accept_state
+        )
 
     def open_nointro_terms(self):
         """Begin reviewing the current DAT-o-MATIC Terms."""
@@ -1469,6 +1508,22 @@ class DatCuratorGUI:
             )
             return
 
+        if not nointro_terms_acceptance_pending(STATE_DIR):
+            self.set_status(
+                "No outstanding DAT-o-MATIC Terms acceptance "
+                "requirement is recorded."
+            )
+            self.update_nointro_terms_controls()
+            return
+
+        if self.nointro_reviewed_fingerprint is None:
+            self.set_status(
+                "Review and acknowledge the DAT-o-MATIC "
+                "Terms before accepting."
+            )
+            self.update_nointro_terms_controls()
+            return
+
         confirmed = messagebox.askyesno(
             "Accept DAT-o-MATIC Terms",
             (
@@ -1514,8 +1569,20 @@ class DatCuratorGUI:
         self.source_worker.start()
 
     def run_nointro_terms_worker(self, reviewed_fingerprint=None):
-        """Submit Terms using the shared acceptance safeguards."""
+        """Submit and verify an outstanding Terms requirement."""
         try:
+            if not nointro_terms_acceptance_pending(STATE_DIR):
+                raise RuntimeError(
+                    "No outstanding DAT-o-MATIC Terms acceptance "
+                    "requirement is recorded."
+                )
+
+            if reviewed_fingerprint is None:
+                raise TermsReviewRequired(
+                    "Review and acknowledge the current "
+                    "DAT-o-MATIC Terms before acceptance."
+                )
+
             cookie_path = (
                 CACHE_DIR
                 / "nointro"
@@ -1543,6 +1610,8 @@ class DatCuratorGUI:
                     "could not be verified."
                 )
 
+            resolve_nointro_terms_acceptance(STATE_DIR)
+
             self.source_result_queue.put(
                 ("terms_completed", True)
             )
@@ -1551,7 +1620,6 @@ class DatCuratorGUI:
             self.source_result_queue.put(
                 ("terms_failed", error)
             )
-
 
     def on_nointro_supplemental_changed(self):
         """Save the No-Intro supplemental checking preference."""
@@ -3638,7 +3706,16 @@ class DatCuratorGUI:
             "terms_completed",
             "terms_failed",
         ):
+            if status == "terms_completed":
+                self.refresh_statuses()
+
             self.handle_nointro_terms_result(status, payload)
+
+            if (
+                status != "terms_completed"
+                and self.selected_source_name == "nointro"
+            ):
+                self.update_nointro_terms_controls()
 
             self.root.after(
                 100,
@@ -3673,6 +3750,26 @@ class DatCuratorGUI:
             self.set_status(
                 f"{source_label} finished: {payload.outcome}."
             )
+
+            if (
+                payload.source_name == "nointro"
+                and payload.outcome == "review_required"
+                and payload.review_reason == REVIEW_REASON_TERMS_ACCEPTANCE
+            ):
+                messagebox.showwarning(
+                    "No-Intro — DAT-o-MATIC Terms required",
+                    (
+                        "DAT-o-MATIC is requesting acceptance of its "
+                        "Terms and Conditions.\n\n"
+                        "No-Intro processing has stopped safely.\n\n"
+                        "Select No-Intro, review the current Terms "
+                        "and explicitly accept them using the controls "
+                        "provided.\n\n"
+                        "Once acceptance has been verified, "
+                        "run No-Intro again."
+                    ),
+                    parent=self.root,
+                )
 
         else:
             self.logger.log(
