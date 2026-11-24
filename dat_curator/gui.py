@@ -486,6 +486,69 @@ class DatCuratorGUI:
 
         return load_yaml(GUI_NOTES_FILE)
 
+    def load_source_links(self, source_name):
+        """Return centrally configured information links for a source."""
+        gui_notes = self.load_gui_notes()
+
+        return (
+            gui_notes.get("sources", {})
+            .get(source_name, {})
+            .get("links", [])
+        )
+
+    def create_source_links(self, parent, start_row, links):
+        """Display clickable source information links."""
+        row_number = start_row
+
+        if not links:
+            return row_number
+
+        heading = ctk.CTkLabel(
+            parent,
+            text="Useful links",
+            font=ctk.CTkFont(weight="bold"),
+            anchor="w",
+        )
+        heading.grid(
+            row=row_number,
+            column=0,
+            columnspan=2,
+            sticky="ew",
+            padx=12,
+            pady=(18, 4),
+        )
+        row_number += 1
+
+        for link in links:
+            label = link["label"]
+            url = link["url"]
+
+            link_label = ctk.CTkLabel(
+                parent,
+                text=label,
+                text_color=("#1f6aa5", "#6cb6ff"),
+                font=ctk.CTkFont(size=13, underline=True),
+                cursor="hand2",
+                anchor="w",
+                width=1,
+            )
+            link_label.grid(
+                row=row_number,
+                column=0,
+                columnspan=2,
+                sticky="w",
+                padx=12,
+                pady=2,
+            )
+
+            link_label.bind(
+                "<Button-1>",
+                lambda event, target=url: webbrowser.open(target),
+            )
+            row_number += 1
+
+        return row_number
+
     def show_settings(self):
         """Show global configuration settings."""
         self.current_page = "settings"
@@ -859,16 +922,14 @@ class DatCuratorGUI:
                 status,
             )
 
-        # Keep source guidance available near the top without letting
-        # verbose YAML notes push operational controls off screen.
-        config_guidance = self.load_config_source_guidance(status.name)
-        source_sections = self.load_source_sections(status.name)
+        # GUI guidance is maintained independently of source YAML metadata.
+        gui_notes = self.load_gui_notes()
+        source_notes = gui_notes.get("sources", {}).get(status.name, {})
 
         row_number = self.create_collapsible_source_guidance(
             content,
             row_number,
-            config_guidance,
-            source_sections,
+            source_notes,
         )
 
         # These No-Intro controls remain visible in their existing two-column layout.
@@ -897,9 +958,9 @@ class DatCuratorGUI:
         content.update_idletasks()
 
     def create_collapsible_source_guidance(
-        self, parent, row_number, config_guidance, source_sections
+        self, parent, row_number, source_notes
     ):
-        """Create a collapsed, lazily populated panel of source information."""
+        """Show GUI-specific source information in a collapsible panel."""
         frame = ctk.CTkFrame(parent)
         frame.grid(
             row=row_number,
@@ -913,6 +974,7 @@ class DatCuratorGUI:
 
         details = ctk.CTkFrame(frame, fg_color="transparent")
         details.grid_columnconfigure(1, weight=1)
+
         populated = False
         expanded = False
 
@@ -923,33 +985,61 @@ class DatCuratorGUI:
             if expanded:
                 if not populated:
                     detail_row = 0
-                    if config_guidance:
+
+                    overview = source_notes.get("overview")
+                    usage = source_notes.get("dat_curator_usage")
+                    links = source_notes.get("links", [])
+
+                    if overview:
                         self.create_section(
                             details,
                             detail_row,
-                            "Overview",
-                            self.format_metadata_value(config_guidance),
+                            "About this source",
+                            self.format_metadata_value(overview),
                         )
                         detail_row += 2
 
-                    if source_sections:
-                        self.create_source_yaml_sections(
-                            details, detail_row, source_sections
-                        )
-                    elif not config_guidance:
+                    if usage:
                         self.create_section(
                             details,
                             detail_row,
-                            "Guidance",
-                            "No additional guidance is available for this source.",
+                            "How dat-curator uses this source",
+                            self.format_metadata_value(usage),
                         )
+                        detail_row += 2
+
+                    if links:
+                        detail_row = self.create_source_links(
+                            details,
+                            detail_row,
+                            links,
+                        )
+
+                    if not overview and not usage and not links:
+                        self.create_section(
+                            details,
+                            detail_row,
+                            "Information",
+                            "No additional information is available "
+                            "for this source.",
+                        )
+
                     populated = True
 
-                details.grid(row=1, column=0, sticky="ew", pady=(0, 8))
-                toggle_button.configure(text="▼ Source information and guidance")
+                details.grid(
+                    row=1,
+                    column=0,
+                    sticky="ew",
+                    pady=(0, 8),
+                )
+                toggle_button.configure(
+                    text="▼ Source information and guidance"
+                )
             else:
                 details.grid_remove()
-                toggle_button.configure(text="▶ Source information and guidance")
+                toggle_button.configure(
+                    text="▶ Source information and guidance"
+                )
 
         toggle_button = ctk.CTkButton(
             frame,
@@ -1626,8 +1716,20 @@ class DatCuratorGUI:
 
         return row_number
 
+    def find_scroll_canvas(self, widget):
+        """Find the scrollable canvas containing a widget."""
+        while widget is not None:
+            canvas = getattr(widget, "_scroll_canvas", None)
+
+            if canvas is not None:
+                return canvas
+
+            widget = widget.master
+
+        return None
+
     def create_section(self, parent, row_number, title, text):
-        """Create a titled read-only text section."""
+        """Create a titled, automatically wrapping information section."""
         title_label = ctk.CTkLabel(
             parent,
             text=title,
@@ -1640,66 +1742,57 @@ class DatCuratorGUI:
             columnspan=2,
             sticky="ew",
             padx=12,
-            pady=(18, 4),
+            pady=(12, 4),
         )
 
         colours = self.get_theme_colours()
 
-        body_text = tk.Text(
+        body_message = tk.Message(
             parent,
-            wrap="word",
-            height=1,
+            text=text,
+            width=400,
+            anchor="nw",
+            justify="left",
+            font=("Segoe UI", 11),
             background=colours["text_bg"],
             foreground=colours["text_fg"],
             borderwidth=0,
             highlightthickness=0,
-            font=("Segoe UI", 11),
             padx=0,
             pady=0,
         )
-        body_text.grid(
+        body_message.grid(
             row=row_number + 1,
             column=0,
             columnspan=2,
-            sticky="ew",
+            sticky="w",
             padx=12,
-            pady=(0, 8),
+            pady=(0, 6),
         )
 
-        body_text.insert("1.0", text)
-        body_text.configure(state="disabled")
+        scroll_canvas = self.find_scroll_canvas(parent)
 
-        def update_text_height(_event=None):
-            if not parent.winfo_exists() or not body_text.winfo_exists():
-                return
+        if scroll_canvas is not None:
+            def update_message_width(_event=None):
+                """Adjust paragraph width to the visible canvas."""
+                if not body_message.winfo_exists():
+                    return
 
-            available_width = max(300, parent.winfo_width() - 140)
-            average_character_width = 8
-            max_chars_per_line = max(40, available_width // average_character_width)
+                available_width = max(
+                    160,
+                    scroll_canvas.winfo_width() - 100,
+                )
 
-            estimated_lines = 0
+                if body_message.cget("width") != available_width:
+                    body_message.configure(width=available_width)
 
-            for line in text.splitlines():
-                if not line.strip():
-                    estimated_lines += 1
-                    continue
+            scroll_canvas.bind(
+                "<Configure>",
+                update_message_width,
+                add="+",
+            )
 
-                estimated_lines += max(1, (len(line) // max_chars_per_line) + 1)
-
-            estimated_lines = max(2, estimated_lines)
-
-            body_text.configure(state="normal")
-            body_text.configure(height=estimated_lines)
-            body_text.configure(state="disabled")
-
-            scroll_canvas = getattr(parent, "_scroll_canvas", None)
-
-            if scroll_canvas is not None:
-                scroll_canvas.configure(scrollregion=scroll_canvas.bbox("all"))
-
-        body_text.bind("<Configure>", update_text_height)
-        parent.bind("<Configure>", update_text_height, add="+")
-        self.root.after(100, update_text_height)
+            self.root.after_idle(update_message_width)
 
     def format_metadata_value(self, value):
         """Format metadata values for display."""
@@ -2009,8 +2102,13 @@ class DatCuratorGUI:
                 scrollbar.grid()
 
         def update_content_width(event):
-            canvas.itemconfigure(content_window, width=event.width)
-            update_scroll_region()
+            """Resize the content and refresh scrolling after layout."""
+            canvas.itemconfigure(
+                content_window,
+                width=event.width,
+            )
+
+            canvas.after_idle(update_scroll_region)
 
         def on_mousewheel(event):
             """Scroll only when the content exceeds the visible area."""

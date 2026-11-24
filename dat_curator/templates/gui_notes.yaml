@@ -47,8 +47,27 @@ sources:
       NonMAME includes selected emulator DAT sources such as Demul, FinalBurn Neo, PinMAME, Raine, Future Pinball and Visual Pinball.
 
   teknoparrot:
-    overview: >
-      TeknoParrot uses GitHub release assets and can deploy DAT and ToSort content where supported.
+    overview: |
+      TeknoParrot is a Windows-based arcade game launcher and compatibility layer that allows games originally developed for specialised arcade hardware to run on modern PCs. It supports numerous arcade systems, including Sega Lindbergh, RingEdge, RingWide and Nu, Taito Type X, and Namco ES3.
+
+      Eggman's TeknoParrot Collection provides curated RomVault DAT files for organising and verifying arcade game dumps associated with the TeknoParrot ecosystem.
+
+      The collection is divided into main and supplementary DATs, allowing users to select and maintain either independently.
+
+    dat_curator_usage: |
+      dat-curator checks Eggman's GitHub releases for updated collections, archives the downloaded files, and deploys the selected DATs to RomVault.
+
+      Recognised supporting archives are copied unchanged to RomVault's ToSort folder when at least one DAT collection is selected.
+
+    links:
+      - label: TeknoParrot official website
+        url: https://teknoparrot.com/
+
+      - label: Eggman's TeknoParrot Collection
+        url: https://eggmansworld.github.io/TeknoParrot/
+
+      - label: Eggman's TeknoParrot GitHub releases
+        url: https://github.com/Eggmansworld/TeknoParrot/releases
 
 review_gates:
   generic:
