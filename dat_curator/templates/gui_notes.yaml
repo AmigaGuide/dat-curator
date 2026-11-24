@@ -23,8 +23,31 @@ settings:
 
 sources:
   redump:
-    overview: >
-      Redump provides optical disc preservation DAT files and related metadata.
+    overview: |
+      Redump is a community-driven disc preservation project dedicated to documenting and verifying accurate dumps of optical media. Its database records identifying information, checksums and other technical details to help preserve original disc releases as faithfully as possible.
+
+      The project covers a wide range of disc-based gaming systems and computer platforms, including CD-ROM, DVD, GD-ROM, UMD and Blu-ray media. Its collections also extend to audio CDs, video discs and other optical formats.
+
+      Redump provides DAT files containing the checksums and metadata needed by ROM management tools such as RomVault to identify, verify and organise disc images. Separate BIOS and supplementary DAT collections are also available for certain systems.
+
+    dat_curator_usage: |
+      dat-curator checks Redump's downloads inventory for available DAT files, allowing individual Systems and BIOS collections to be selected for acquisition. Where offered, Extras DATs can also be selected independently of their parent systems.
+
+      Selected DAT files are downloaded, archived by version and deployed to the configured RomVault DatRoot folders. Existing archives are retained according to the application's version retention settings.
+
+      Optional CUE and SBI companion archives can also be obtained when a selected System's main DAT changes. These archives are preserved as ZIP files and copied unchanged to RomVault's ToSort folder.
+
+      Newly discovered or changed download offerings may require review before acquisition continues, helping prevent unexpected changes to the configured selections.
+
+    links:
+      - label: Redump official website
+        url: https://redump.info/
+
+      - label: About the Redump project
+        url: https://wiki.redump.info/Redump
+
+      - label: Redump DAT downloads
+        url: https://redump.info/downloads
 
   nointro:
     overview: >
