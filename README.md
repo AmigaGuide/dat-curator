@@ -8,7 +8,7 @@ It provides both a graphical interface and a command-line interface, with human-
 
 **dat-curator is not a ROM manager and does not manage game ROMs.** It complements tools such as RomVault rather than replacing their scanning, verification or repair functions.
 
-> **Project status:** Active development · **Current version:** v0.7.0 · **Python:** 3.10+
+> **Project status:** Active development · **Current version:** v0.8.0 · **Python:** 3.10+
 >
 > This is a personal project under active development. Configuration formats and source-specific workflows may evolve.
 
