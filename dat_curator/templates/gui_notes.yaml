@@ -50,24 +50,169 @@ sources:
         url: https://redump.info/downloads
 
   nointro:
-    overview: >
-      No-Intro provides DAT files for cartridge, digital and other preservation sets.
+    overview: |
+      No-Intro is a community-driven video game preservation project dedicated to cataloguing and verifying accurate copies of games and software. Originally associated with cartridge-based console and handheld games, the project now covers a much broader range of physical and digitally distributed software across numerous platforms.
+
+      The project maintains identifying information, checksums and other metadata to distinguish verified dumps from incorrect, incomplete or otherwise problematic copies. Its database also documents different releases, regions, revisions, prototypes, aftermarket titles and other variations where applicable.
+
+      No-Intro's DAT-o-MATIC database provides downloadable DAT files containing this information. ROM management tools such as RomVault use these files to identify, verify and organise game collections against the project's preservation records.
+
+    dat_curator_usage: |
+      dat-curator uses a manually downloaded No-Intro Love Pack as its primary source of DAT files. Users obtain a Love Pack from DAT-o-MATIC's Daily downloads page and place the ZIP archive in dat-curator's incoming folder. The application then imports and archives the collection, identifying its platforms and categories for individual selection.
+
+      An optional supplemental checking feature compares the Love Pack against additional DATs published through DAT-o-MATIC. Where eligible DATs are available outside the Love Pack, dat-curator can acquire and archive them alongside the main collection. Supplemental checking can be disabled without preventing normal Love Pack processing.
+
+      Selected DAT files are deployed to the configured RomVault DatRoot folders. Previous archives are retained according to the application's version retention settings.
+
+      New or changed platform selections may require review before deployment continues. If DAT-o-MATIC requests acceptance of its Terms and Conditions, dat-curator pauses the affected processing and requires explicit user review and acceptance before continuing. Terms acceptance is never submitted automatically.
+
+    links:
+      - label: No-Intro official website
+        url: https://no-intro.org/
+
+      - label: No-Intro preservation wiki
+        url: https://wiki.no-intro.org/
+
+      - label: DAT-o-MATIC database
+        url: https://datomatic.no-intro.org/
+
+      - label: DAT-o-MATIC Daily Love Pack downloads
+        url: https://datomatic.no-intro.org/index.php?page=download&s=64&op=daily
+
+      - label: DAT-o-MATIC Terms and Conditions
+        url: https://datomatic.no-intro.org/terms.html
 
   mame:
-    overview: >
-      MAME provides DAT files for arcade machines, software lists, CHDs and related update sets.
+    overview: |
+      MAME (originally Multiple Arcade Machine Emulator) is an open-source project dedicated to documenting and preserving the operation of historic electronic hardware and software through accurate emulation. Although it began with arcade machines, its scope now includes home computers, video game consoles, handheld systems, calculators and numerous other devices.
+
+      The project maintains extensive information about supported machines, their hardware configurations, ROM contents and associated software. MAME's software lists also document games and applications distributed on cartridges, floppy disks, optical media and other formats.
+
+      Pleasuredome provides organised DAT collections associated with MAME releases, allowing ROM management tools such as RomVault to identify, verify and maintain compatible ROM and CHD collections. These include full sets, BIOS and device files, Software List collections, rollback data, update sets and supplementary EXTRAs.
+
+    dat_curator_usage: |
+      dat-curator retrieves Pleasuredome's MAME Sets & Datfiles inventory and identifies the supported DAT offerings. Users can select individual collections from categories covering MAME ROMs, CHDs, BIOS and devices, Software Lists, rollback sets, update sets and EXTRAs.
+
+      Selected DAT files are downloaded and archived before deployment to the configured RomVault DatRoot folders. For bundled EXTRAs collections, dat-curator inspects the archive and allows individual DAT or XML files within it to be selected.
+
+      An optional setting controls whether MAME version numbers are removed from destination folder names for non-update collections. This allows successive releases to use consistent RomVault folder names. Update sets retain their version ranges so that the releases they connect remain identifiable.
+
+      New or changed offerings may require review before deployment continues. This helps users maintain their chosen collections without silently adopting unexpected changes to Pleasuredome's published inventory.
+
+    links:
+      - label: MAME official website
+        url: https://www.mamedev.org/
+
+      - label: About the MAME project
+        url: https://www.mamedev.org/about.html
+
+      - label: MAME documentation
+        url: https://docs.mamedev.org/
+
+      - label: Pleasuredome Sets & Datfiles
+        url: https://pleasuredome.github.io/pleasuredome/
+
+      - label: Pleasuredome MAME Sets & Datfiles
+        url: https://pleasuredome.github.io/pleasuredome/mame/index.html
 
   mameref:
-    overview: >
-      MAME Reference Sets provides reference ROM and CHD DATs sourced from Pleasuredome.
+    overview: |
+      MAME Reference Sets are collections maintained by Pleasuredome for specific historical versions of MAME. Unlike the continuously updated collections associated with current MAME releases, these reference sets preserve the ROM, CHD and sound sample requirements of selected older emulator versions.
+
+      These collections are particularly useful for maintaining compatibility with older MAME builds, including versions commonly associated with legacy hardware, arcade cabinets, handheld emulation devices and long-established front-end configurations.
+
+      Pleasuredome provides DAT files for identifying and rebuilding these collections, including non-merged ROM sets, merged CHD sets and sound samples where available. Some collections also offer alternative dir2dat definitions, which can help ROM management tools verify the expected CHD files and versions.
+
+    dat_curator_usage: |
+      dat-curator retrieves Pleasuredome's MAME Reference Sets inventory and identifies the available DAT collections. Users can select individual entries grouped by historical MAME release, including ROM, CHD and sound sample DATs where offered.
+
+      Selected DAT archives are downloaded and retained locally before their contents are deployed to the configured RomVault DatRoot folders. The collections are managed independently of dat-curator's main MAME source, allowing historical reference sets to be maintained without affecting current MAME DAT selections.
+
+      On first use, dat-curator generates the available selection list and requires the user to review the configuration before deployment. Subsequent runs refresh the published inventory and process the selected collections.
+
+    links:
+      - label: MAME official website
+        url: https://www.mamedev.org/
+
+      - label: Pleasuredome home page
+        url: https://pleasuredome.github.io/pleasuredome/
+
+      - label: Pleasuredome MAME Reference Sets
+        url: https://pleasuredome.github.io/pleasuredome/mame/mame-reference-sets/index.html
 
   hbmame:
-    overview: >
-      HBMAME provides DAT files for homebrew and hacked arcade content.
+    overview: |
+      HBMAME (HomeBrew MAME) is a derivative of the MAME emulator dedicated to preserving and running homebrew games, ROM hacks and modified arcade software. It provides support for material that falls outside the usual scope of official MAME releases, including independently developed games, unofficial modifications and experimental projects.
+
+      Its collections include original homebrew creations for arcade hardware, modified versions of existing games and unusual variants featuring changes to graphics, sound, gameplay or difficulty. HBMAME helps preserve this wider history of arcade software development and modification alongside the work undertaken by the main MAME project.
+
+      Pleasuredome provides DAT files associated with HBMAME releases, allowing ROM management tools such as RomVault to identify, verify and organise the relevant collections. These include ROM and CHD sets, BIOS and device files, Software List collections, rollback data and update sets.
+
+    dat_curator_usage: |
+      dat-curator retrieves Pleasuredome's HBMAME Sets & Datfiles inventory and identifies the available DAT collections. Users can select individual entries from categories covering HBMAME ROMs, CHDs, BIOS and devices, Software Lists, rollback sets and update sets.
+
+      Selected DAT files are downloaded, archived and deployed to the configured RomVault DatRoot folders. HBMAME collections are managed independently of the standard MAME source, allowing users to maintain separate DAT selections for homebrew and modified arcade software.
+
+      An optional setting controls whether HBMAME version numbers are removed from destination folder names for non-update collections. This allows successive releases to use consistent RomVault folder names, while update sets retain their version ranges.
+
+      On first use, dat-curator generates the available selections and requires the user to review the configuration before deployment. Subsequent runs refresh the published inventory and process the selected collections.
+
+    links:
+      - label: HBMAME official website
+        url: https://hbmame.1emulation.com/
+
+      - label: HBMAME GitHub repository
+        url: https://github.com/Robbbert/hbmame
+
+      - label: MAME official website
+        url: https://www.mamedev.org/
+
+      - label: Pleasuredome HBMAME Sets & Datfiles
+        url: https://pleasuredome.github.io/pleasuredome/nonmame/hbmame/index.html
 
   nonmame:
-    overview: >
-      NonMAME includes selected emulator DAT sources such as Demul, FinalBurn Neo, PinMAME, Raine, Future Pinball and Visual Pinball.
+    overview: |
+      NonMAME is Pleasuredome's collection of DAT files for alternative and specialist emulation projects outside the official MAME distribution. These include independent emulators, MAME-derived projects and collections targeting particular gaming hardware or software.
+
+      Historically, NonMAME referred primarily to games and systems not yet supported by MAME. Pleasuredome now uses the classification more broadly, and its collections may include content already supported by MAME alongside material absent from its official ROM sets.
+
+      The NonMAME collections currently cover DEMUL, FinalBurn Neo, Kawaks, RAINE and PinMAME, alongside dedicated categories for Pinball and Fruit Machines. These encompass alternative arcade emulators, specialist pinball emulation, virtual pinball tables and fruit machine software.
+
+      HBMAME also appears within Pleasuredome's NonMAME section, but dat-curator manages it as a separate source because of its distinct focus on homebrew and modified arcade software.
+
+    dat_curator_usage: |
+      dat-curator retrieves Pleasuredome's NonMAME index and examines the individual category pages to identify their available DAT collections. Users can select DATs from DEMUL, FinalBurn Neo, Kawaks, RAINE, PinMAME, Pinball and Fruit Machines independently within the same source.
+
+      Selected DAT archives are downloaded and retained locally before their contents are deployed to the configured RomVault DatRoot folders. Each collection remains organised under its corresponding category, allowing users to maintain DATs for different emulators without combining their definitions.
+
+      HBMAME is deliberately excluded from NonMAME acquisition because it has its own dedicated dat-curator source.
+
+      On first use, dat-curator generates the available selections and requires the user to review the configuration before deployment. Subsequent runs refresh the published inventory and process the selected collections.
+
+    links:
+      - label: Pleasuredome NonMAME Sets & Datfiles
+        url: https://pleasuredome.github.io/pleasuredome/nonmame/index.html
+
+      - label: DEMUL DAT collections
+        url: https://pleasuredome.github.io/pleasuredome/nonmame/demul/
+
+      - label: FinalBurn Neo DAT collections
+        url: https://pleasuredome.github.io/pleasuredome/nonmame/fbneo/
+
+      - label: Fruit Machines DAT collections
+        url: https://pleasuredome.github.io/pleasuredome/nonmame/fruitmachines/index.html
+
+      - label: Kawaks DAT collections
+        url: https://pleasuredome.github.io/pleasuredome/nonmame/kawaks/
+
+      - label: Pinball DAT collections
+        url: https://pleasuredome.github.io/pleasuredome/nonmame/pinball/
+
+      - label: PinMAME DAT collections
+        url: https://pleasuredome.github.io/pleasuredome/nonmame/pinmame/
+
+      - label: RAINE DAT collections
+        url: https://pleasuredome.github.io/pleasuredome/nonmame/raine/index.html
 
   teknoparrot:
     overview: |
