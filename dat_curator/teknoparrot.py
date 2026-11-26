@@ -3,7 +3,12 @@ import urllib.request
 import re
 
 from . import __version__
-from .result import RESULT_REVIEW_REQUIRED, SourceResult
+from .result import (
+    RESULT_COMPLETED,
+    RESULT_NETWORK_FAILURE,
+    RESULT_REVIEW_REQUIRED,
+    SourceResult,
+)
 from .teknoparrot_deploy import deploy_selected_teknoparrot_entries
 
 
@@ -21,6 +26,12 @@ DAT_ASSET_PATTERN = re.compile(
     re.IGNORECASE,
 )
 
+# Legacy compatibility:
+# Earlier TeknoParrot releases included separate PCSX2x6 Extras ZIPs.
+# These are no longer expected in current releases, but support is
+# retained for historical releases and possible future reappearance.
+#
+# Unrecognised ZIP assets must continue to trigger a review gate.
 PCSX2_EXTRAS_ASSET_PATTERN = re.compile(
     r"^TeknoParrot\.Collection\.PCSX2x6\.extras\.\d{4}-\d{2}-\d{2}_RomVault\.zip$",
     re.IGNORECASE,
@@ -298,8 +309,10 @@ def run_teknoparrot(logger, sources_dir, state_dir, project_root):
             message=message,
         )
 
-    logger.progress(
-        "TeknoParrot: checking for updated release..."
+    logger.report_progress(
+        source="teknoparrot",
+        phase="fetching_release",
+        message="Checking GitHub for the latest TeknoParrot release...",
     )
 
     try:
@@ -308,10 +321,19 @@ def run_teknoparrot(logger, sources_dir, state_dir, project_root):
         logger.log("Unable to fetch TeknoParrot GitHub release metadata.")
         logger.log("GitHub may be temporarily unavailable. Try again later.")
         logger.log(f"Error: {error}")
-        return
 
-    logger.progress(
-        "TeknoParrot: parsing release assets..."
+        return SourceResult(
+            source_name="teknoparrot",
+            source_label="TeknoParrot",
+            outcome=RESULT_NETWORK_FAILURE,
+            message="Unable to fetch TeknoParrot GitHub release metadata.",
+            details=[str(error)],
+        )
+
+    logger.report_progress(
+        source="teknoparrot",
+        phase="parsing_release",
+        message="Classifying TeknoParrot release assets...",
     )
     inventory = parse_teknoparrot_inventory(release)
 
@@ -321,6 +343,12 @@ def run_teknoparrot(logger, sources_dir, state_dir, project_root):
 
     for asset in inventory["assets"]:
         logger.log(f"  {asset['name']}")
+
+    logger.report_progress(
+        source="teknoparrot",
+        phase="saving_inventory",
+        message="Saving TeknoParrot release inventory...",
+    )
 
     write_teknoparrot_inventory_json(inventory_json, inventory)
     logger.log(f"Created/updated: {inventory_json}")
@@ -337,21 +365,40 @@ def run_teknoparrot(logger, sources_dir, state_dir, project_root):
         logger.log(f"Created: {teknoparrot_yaml}")
         logger.log(f"Created review gate: {changes_yaml}")
         logger.log("Review TeknoParrot selections before deployment.")
-        return
-
-    #write_teknoparrot_yaml(teknoparrot_yaml, inventory)
-    #logger.log(f"Created/updated: {teknoparrot_yaml}")
+        return SourceResult(
+            source_name="teknoparrot",
+            source_label="TeknoParrot",
+            outcome=RESULT_REVIEW_REQUIRED,
+            message="TeknoParrot initial configuration requires review.",
+            details=[
+                str(teknoparrot_yaml),
+                str(changes_yaml),
+            ],
+        )
 
     if unknown_assets:
         write_teknoparrot_changes_yaml(changes_yaml, unknown_assets)
         logger.log("Unknown TeknoParrot assets detected.")
         logger.log(f"Created review gate: {changes_yaml}")
         logger.log("Deployment skipped until TeknoParrot support is updated.")
-        return
+        return SourceResult(
+            source_name="teknoparrot",
+            source_label="TeknoParrot",
+            outcome=RESULT_REVIEW_REQUIRED,
+            message="Unknown TeknoParrot release assets require review.",
+            details=[str(changes_yaml)],
+        )
 
     deploy_selected_teknoparrot_entries(
         project_root=project_root,
         sources_dir=sources_dir,
         state_dir=state_dir,
         logger=logger,
+    )
+
+    return SourceResult(
+        source_name="teknoparrot",
+        source_label="TeknoParrot",
+        outcome=RESULT_COMPLETED,
+        message="TeknoParrot completed successfully.",
     )

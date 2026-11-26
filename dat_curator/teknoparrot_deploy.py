@@ -189,6 +189,7 @@ def format_size(size_bytes):
 
 
 def download_zip(url, destination, logger=None):
+    """Download a TeknoParrot ZIP with structured byte progress."""
     encoded_url = encode_url_path(url)
 
     request = urllib.request.Request(
@@ -196,22 +197,44 @@ def download_zip(url, destination, logger=None):
         headers={"User-Agent": f"dat-curator/{__version__}"},
     )
 
-    temp_destination = destination.with_suffix(destination.suffix + ".part")
+    temp_destination = destination.with_suffix(
+        destination.suffix + ".part"
+    )
 
     if temp_destination.exists():
         temp_destination.unlink()
 
     with urllib.request.urlopen(request, timeout=300) as response:
         total_size_header = response.headers.get("Content-Length")
-        total_size = int(total_size_header) if total_size_header else None
+        total_size = (
+            int(total_size_header)
+            if total_size_header
+            else None
+        )
+
+        if total_size is not None and total_size <= 0:
+            total_size = None
 
         downloaded = 0
         next_log_threshold = 25 * 1024 * 1024
         chunk_size = 1024 * 1024
+        last_reported_percent = 0
 
         if logger:
             logger.log(
                 f"  Download size: {format_size(total_size)}"
+            )
+
+            logger.report_progress(
+                source="teknoparrot",
+                phase="downloading_archive",
+                current=0 if total_size else None,
+                total=total_size,
+                item=destination.name,
+                message=(
+                    f"Downloading {destination.name} "
+                    f"({format_size(total_size)})..."
+                ),
             )
 
         with temp_destination.open("wb") as output:
@@ -223,6 +246,33 @@ def download_zip(url, destination, logger=None):
 
                 output.write(chunk)
                 downloaded += len(chunk)
+
+                # Report approximately every 5% for known-size
+                # downloads. Reserve 100% for successful completion.
+                if logger and total_size:
+                    percent = min(
+                        99,
+                        (downloaded * 100) // total_size,
+                    )
+
+                    if percent >= last_reported_percent + 5:
+                        logger.report_progress(
+                            source="teknoparrot",
+                            phase="downloading_archive",
+                            current=min(
+                                downloaded,
+                                total_size - 1,
+                            ),
+                            total=total_size,
+                            item=destination.name,
+                            message=(
+                                f"Downloading {destination.name}: "
+                                f"{format_size(downloaded)} / "
+                                f"{format_size(total_size)}"
+                            ),
+                        )
+
+                        last_reported_percent = percent
 
                 if logger and downloaded >= next_log_threshold:
                     if total_size:
@@ -238,12 +288,38 @@ def download_zip(url, destination, logger=None):
                             f"  Downloaded: {format_size(downloaded)}"
                         )
 
+                        logger.report_progress(
+                            source="teknoparrot",
+                            phase="downloading_archive",
+                            item=destination.name,
+                            message=(
+                                f"Downloading {destination.name}: "
+                                f"{format_size(downloaded)} received; "
+                                "total size unknown."
+                            ),
+                        )
+
                     next_log_threshold += 25 * 1024 * 1024
 
+    # Preserve the existing temporary-file deployment behaviour.
     temp_destination.replace(destination)
 
     if logger:
-        logger.log(f"  Download complete: {format_size(downloaded)}")
+        logger.log(
+            f"  Download complete: {format_size(downloaded)}"
+        )
+
+        logger.report_progress(
+            source="teknoparrot",
+            phase="download_complete",
+            current=total_size if total_size else None,
+            total=total_size,
+            item=destination.name,
+            message=(
+                f"Downloaded {destination.name}: "
+                f"{format_size(downloaded)}."
+            ),
+        )
 
 
 def obtain_selected_teknoparrot_archives(selected, assets, archive_root, logger):
@@ -433,7 +509,11 @@ def deploy_selected_teknoparrot_entries(project_root, sources_dir, state_dir, lo
         )
         return
 
-    logger.progress("TeknoParrot: obtaining selected archives...")
+    logger.report_progress(
+        source="teknoparrot",
+        phase="obtaining_archives",
+        message="Obtaining selected TeknoParrot collection archives...",
+    )
 
     archive_paths = obtain_selected_teknoparrot_archives(
         selected=selected,
@@ -447,7 +527,11 @@ def deploy_selected_teknoparrot_entries(project_root, sources_dir, state_dir, lo
     extras_archive_paths = {}
 
     if selected_folders and extras:
-        logger.progress("TeknoParrot: obtaining PCSX2x6 extras...")
+        logger.report_progress(
+            source="teknoparrot",
+            phase="obtaining_extras",
+            message="Obtaining PCSX2x6 extras archives...",
+        )
 
         extras_archive_paths = obtain_selected_teknoparrot_archives(
             selected={name: "." for name in extras},
@@ -456,7 +540,11 @@ def deploy_selected_teknoparrot_entries(project_root, sources_dir, state_dir, lo
             logger=logger,
         )
 
-    logger.progress("TeknoParrot: deploying DATs...")
+    logger.report_progress(
+        source="teknoparrot",
+        phase="deploying_dats",
+        message="Extracting and deploying selected TeknoParrot DATs...",
+    )
     logger.log("")
     logger.log("Deploying TeknoParrot DATs to RomVault...")
     logger.log(f"Destination root: {datroot_folder}")
@@ -492,7 +580,11 @@ def deploy_selected_teknoparrot_entries(project_root, sources_dir, state_dir, lo
         )
 
     if extras_archive_paths:
-        logger.progress("TeknoParrot: copying PCSX2x6 extras to ToSort...")
+        logger.report_progress(
+            source="teknoparrot",
+            phase="copying_extras",
+            message="Copying PCSX2x6 extras archives to ToSort...",
+        )
 
         logger.log("")
         logger.log("Copying TeknoParrot PCSX2x6 extras to ToSort...")
@@ -505,7 +597,11 @@ def deploy_selected_teknoparrot_entries(project_root, sources_dir, state_dir, lo
 
             logger.log(f"  Extras ZIP copied to ToSort: {destination}")
 
-    logger.progress("TeknoParrot: applying archive retention policy...")
+    logger.report_progress(
+        source="teknoparrot",
+        phase="pruning_archives",
+        message="Applying TeknoParrot archive retention policy...",
+    )
     keep_versions = load_keep_versions(config_path)
 
     logger.log("")
