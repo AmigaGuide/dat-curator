@@ -35,7 +35,7 @@ from .redump import initialise_redump_first_run
 from .teknoparrot import run_teknoparrot
 from .teknoparrot_deploy import TeknoParrotDeploymentError
 from .utils import source_is_enabled
-from .status import log_status_report
+from .status import get_all_source_statuses, log_status_report
 from .result import (
     RESULT_ARCHIVE_FAILURE,
     RESULT_COMPLETED,
@@ -233,7 +233,6 @@ def _run_source_command(command, logger):
             details=[str(error)],
         )
 
-
     except RuntimeError as error:
         message = str(error)
 
@@ -251,6 +250,22 @@ def _run_source_command(command, logger):
             message=message,
         )
 
+    except Exception as error:
+        logger.log(
+            f"{source_label}: unexpected source failure: "
+            f"{type(error).__name__}: {error}"
+        )
+
+        return SourceResult(
+            source_name=command,
+            source_label=source_label,
+            outcome=RESULT_UNEXPECTED_FAILURE,
+            message="Source failed due to an unexpected error.",
+            details=[
+                f"{type(error).__name__}: {error}"
+            ],
+        )
+
 
 def run_source_command(command, logger):
     """Run one source and persist its resulting runtime state."""
@@ -262,25 +277,134 @@ def run_source_command(command, logger):
     return result
 
 
-def run_all_sources(logger):
-    logger.log("Running all enabled sources.")
-    logger.log(
-        "This command is intended for already-configured sources."
-    )
-    logger.log(
-        "For first-time setup, run each source individually."
-    )
+def get_batch_readiness():
+    """Identify enabled sources and any conditions blocking a batch run."""
+    enabled_sources = []
+    blockers = []
+
+    for status in get_all_source_statuses():
+        if not status.enabled:
+            continue
+
+        enabled_sources.append(status)
+
+        if status.status != "Ready":
+            blockers.append(status)
+
+    return enabled_sources, blockers
+
+
+def run_all_sources(logger, stop_event=None, progress_callback=None):
+    """Run ready, enabled sources sequentially with optional graceful stopping."""
+    enabled_sources, blockers = get_batch_readiness()
+
+    logger.log("Checking readiness for batch processing...")
+    logger.log("")
+
+    if not enabled_sources:
+        logger.log("Batch processing cannot begin.")
+        logger.log("No sources are enabled.")
+        return []
+
+    for status in get_all_source_statuses():
+        if not status.enabled:
+            logger.log(f"{status.label}: Disabled (excluded)")
+        else:
+            logger.log(f"{status.label}: {status.status}")
+
+    if blockers:
+        logger.log("")
+        logger.log("Batch processing cannot begin.")
+        logger.log("Resolve the following requirements first:")
+
+        for status in blockers:
+            logger.log("")
+            logger.log(f"  {status.label}: {status.status}")
+            logger.log(f"  {status.next_action}")
+
+        logger.log("")
+        logger.log("No sources were started.")
+        return []
+
+    total_sources = len(enabled_sources)
+
+    logger.log("")
+    logger.log(f"All {total_sources} enabled sources are ready.")
+    logger.log("Starting sequential batch processing...")
 
     results = []
+    stopped_by_user = False
+    stopped_on_error = False
 
-    for source_name, source_label in SOURCE_LABELS.items():
+    for index, status in enumerate(enabled_sources, start=1):
+        # Only honour stop requests BETWEEN sources.
+        if stop_event is not None and stop_event.is_set():
+            stopped_by_user = True
+            break
+
         logger.log("")
-        logger.log(f"========== {source_label} ==========")
+        logger.log(
+            f"========== {index}/{total_sources}: "
+            f"{status.label} =========="
+        )
 
-        result = run_source_command(source_name, logger)
+        if progress_callback is not None:
+            progress_callback(
+                "source_started",
+                {
+                    "source_name": status.name,
+                    "source_label": status.label,
+                    "current": index,
+                    "total": total_sources,
+                },
+            )
+
+        result = run_source_command(status.name, logger)
         results.append(result)
 
+        log_source_result(logger, result)
+
+        if progress_callback is not None:
+            progress_callback(
+                "source_finished",
+                {
+                    "source_name": status.name,
+                    "source_label": status.label,
+                    "current": index,
+                    "total": total_sources,
+                    "outcome": result.outcome,
+                    "message": result.message,
+                },
+            )
+
+        if result.outcome != RESULT_COMPLETED:
+            stopped_on_error = True
+            logger.log("")
+            logger.log(
+                "Batch processing stopped because "
+                f"{status.label} did not complete successfully."
+            )
+            break
+
     log_run_summary(logger, results)
+
+    logger.log("")
+    logger.log("========== Batch summary ==========")
+    logger.log(f"Sources completed: {len(results)}/{total_sources}")
+
+    if stopped_on_error:
+        logger.log("Batch outcome: Stopped due to source failure or review requirement.")
+
+    elif stopped_by_user:
+        logger.log("Batch outcome: Stopped at user's request.")
+        logger.log(
+            f"Sources not started: {total_sources - len(results)}"
+        )
+
+    else:
+        logger.log("Batch outcome: Completed.")
+
+    return results
 
 
 def run_nointro_terms_command(logger, input_fn=input):

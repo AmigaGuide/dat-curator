@@ -4,10 +4,11 @@ import customtkinter as ctk
 import tkinter as tk
 import queue
 import threading
+import webbrowser
+import time
 from tkinter import filedialog, messagebox
 from datetime import datetime
 from pathlib import Path
-import webbrowser
 
 from . import __version__
 from .paths import (
@@ -53,6 +54,92 @@ WARNING_PREFIX = "\u26A0\uFE0E "
 FAILURE_PREFIX = "\u2717 "
 
 
+class ToolTip:
+    """Display a small explanatory tooltip for a Tkinter widget."""
+
+    def __init__(self, widget, text, delay=500):
+        self.widget = widget
+        self.text = text
+        self.delay = delay
+
+        self.after_id = None
+        self.window = None
+
+        widget.bind("<Enter>", self.schedule, add="+")
+        widget.bind("<Leave>", self.hide, add="+")
+        widget.bind("<ButtonPress>", self.hide, add="+")
+        widget.bind("<Destroy>", self.hide, add="+")
+
+    def schedule(self, event=None):
+        """Schedule the tooltip after a short hover delay."""
+        self.hide()
+
+        if not self.text:
+            return
+
+        self.after_id = self.widget.after(
+            self.delay,
+            self.show,
+        )
+
+    def show(self):
+        """Display the tooltip near the mouse pointer."""
+        self.after_id = None
+
+        if self.window is not None:
+            return
+
+        if not self.widget.winfo_exists():
+            return
+
+        x = self.widget.winfo_pointerx() + 15
+        y = self.widget.winfo_pointery() + 20
+
+        self.window = tk.Toplevel(self.widget)
+        self.window.wm_overrideredirect(True)
+        self.window.wm_attributes("-topmost", True)
+
+        label = tk.Label(
+            self.window,
+            text=self.text,
+            justify="left",
+            background="#ffffe0",
+            foreground="#202020",
+            relief="solid",
+            borderwidth=1,
+            padx=8,
+            pady=5,
+            wraplength=350,
+        )
+        label.pack()
+
+        self.window.update_idletasks()
+
+        screen_width = self.widget.winfo_screenwidth()
+        screen_height = self.widget.winfo_screenheight()
+
+        x = min(
+            x,
+            max(0, screen_width - self.window.winfo_reqwidth() - 10),
+        )
+        y = min(
+            y,
+            max(0, screen_height - self.window.winfo_reqheight() - 10),
+        )
+
+        self.window.wm_geometry(f"+{x}+{y}")
+
+    def hide(self, event=None):
+        """Cancel a pending tooltip and remove any visible tooltip."""
+        if self.after_id is not None:
+            self.widget.after_cancel(self.after_id)
+            self.after_id = None
+
+        if self.window is not None:
+            self.window.destroy()
+            self.window = None
+
+
 class DatCuratorGUI:
     """CustomTkinter GUI shell."""
 
@@ -78,24 +165,32 @@ class DatCuratorGUI:
         self.source_action_labels = {}
         self.run_source_button = None
         self.current_page = "welcome"
-
+        self.source_selection_dirty = False
+        self.dirty_source_name = None
+        self.run_all_button = None
+        self.run_all_tooltip = None
+        self.batch_queue = queue.Queue()
+        self.batch_stop_event = threading.Event()
+        self.batch_stop_button = None
+        self.batch_overall_label = None
+        self.batch_overall_bar = None
+        self.batch_current_label = None
+        self.batch_current_bar = None
+        self.batch_explanation_label = None
+        self.batch_result_labels = {}
         self.root.title(WINDOW_TITLE)
         self.root.geometry("1100x600")
         self.root.minsize(900, 500)
         self.root.protocol("WM_DELETE_WINDOW", self.on_window_close)
-
         ctk.set_appearance_mode("System")
         ctk.set_default_color_theme("blue")
-
         self.create_widgets()
         self.logger.add_listener(self.append_logger_message)
         self.root.after(100, self.process_logger_queue)
         self.root.after(100, self.process_source_result_queue)
+        self.root.after(100, self.process_batch_queue)
         self.set_status("Loading source statuses...")
         self.refresh_statuses()
-
-        self.source_selection_dirty = False
-        self.dirty_source_name = None
 
     def create_widgets(self):
         """Create GUI widgets."""
@@ -189,13 +284,46 @@ class DatCuratorGUI:
         self.left_panel.grid_columnconfigure(0, weight=1)
         self.left_panel.grid_rowconfigure(1, weight=1)
 
-        left_title = ctk.CTkLabel(
+        sources_header = ctk.CTkFrame(
             self.left_panel,
+            fg_color="transparent",
+        )
+        sources_header.grid(
+            row=0,
+            column=0,
+            sticky="ew",
+            padx=12,
+            pady=(10, 5),
+        )
+        sources_header.grid_columnconfigure(0, weight=1)
+
+        left_title = ctk.CTkLabel(
+            sources_header,
             text="Sources",
             font=ctk.CTkFont(size=20, weight="bold"),
             anchor="w",
         )
-        left_title.grid(row=0, column=0, sticky="ew", padx=12, pady=(10, 5))
+        left_title.grid(row=0, column=0, sticky="w")
+
+        self.run_all_button = ctk.CTkButton(
+            sources_header,
+            text="Run all",
+            width=85,
+            height=32,
+            state="disabled",
+            command=self.start_batch_simulation,
+        )
+        self.run_all_button.grid(
+            row=0,
+            column=1,
+            sticky="e",
+            padx=(8, 0),
+        )
+
+        self.run_all_tooltip = ToolTip(
+            self.run_all_button,
+            "Checking batch readiness...",
+        )
 
         self.source_list = ctk.CTkScrollableFrame(self.left_panel)
         self.source_list.grid(row=1, column=0, sticky="nsew", padx=8, pady=(0, 8))
@@ -336,7 +464,88 @@ class DatCuratorGUI:
         self.save_source_changes_button.configure(state="disabled")
         self.discard_source_changes_button.configure(state="disabled")
 
+        self.update_run_all_button()
+
         self.set_status(f"Loaded {len(self.source_statuses)} source statuses.")
+
+    def get_source_tooltip(self, status):
+        """Return a useful explanation of a source's current status."""
+        if not status.enabled:
+            return f"{status.label}: Not enabled."
+
+        if status.action_type == REVIEW_REASON_TERMS_ACCEPTANCE:
+            return (
+                f"{status.label}: DAT-o-MATIC Terms acceptance "
+                "is required before this source can run."
+            )
+
+        if status.status == "Review required":
+            return (
+                f"{status.label}: Review required.\n"
+                f"{status.next_action}"
+            )
+
+        if status.last_outcome in FAILURE_OUTCOMES:
+            message = status.last_message or status.last_outcome
+            return (
+                f"{status.label}: Previous run failed.\n"
+                f"{message}"
+            )
+
+        if status.status == "Ready":
+            return f"{status.label}: Ready to run."
+
+        return (
+            f"{status.label}: {status.status}.\n"
+            f"{status.next_action}"
+        )
+
+    def update_run_all_button(self):
+        """Refresh Run all availability and its explanatory tooltip."""
+        from .core import get_batch_readiness
+
+        enabled_sources, blockers = get_batch_readiness()
+
+        if self.source_running:
+            explanation = "Another source operation is currently running."
+
+        elif self.source_selection_dirty:
+            explanation = (
+                "Save or discard your source selection changes "
+                "before running all sources."
+            )
+
+        elif not enabled_sources:
+            explanation = "Run all unavailable: no sources are enabled."
+
+        elif blockers:
+            lines = ["Run all unavailable. Resolve these requirements:"]
+
+            for status in blockers:
+                lines.append(
+                    f"{status.label}: {status.status}"
+                )
+
+            explanation = "\n".join(lines)
+
+        else:
+            explanation = (
+                f"Run all {len(enabled_sources)} enabled sources "
+                "sequentially."
+            )
+
+        ready = (
+            bool(enabled_sources)
+            and not blockers
+            and not self.source_running
+            and not self.source_selection_dirty
+        )
+
+        self.run_all_button.configure(
+            state="normal" if ready else "disabled"
+        )
+
+        self.run_all_tooltip.text = explanation
 
     def populate_left_panel(self):
         """Populate the left navigation panel."""
@@ -350,13 +559,16 @@ class DatCuratorGUI:
         for row_number, status in enumerate(sorted_statuses, start=0):
             indicator = ""
 
-            if (
+            if not status.enabled:
+                indicator = "\u25CB"  # Open circle: disabled source
+
+            elif (
                 str(status.status).lower() == "review required"
                 or status.action_type == REVIEW_REASON_TERMS_ACCEPTANCE
             ):
                 indicator = WARNING_PREFIX.strip()
 
-            elif status.enabled and status.last_outcome in FAILURE_OUTCOMES:
+            elif status.last_outcome in FAILURE_OUTCOMES:
                 indicator = FAILURE_PREFIX.strip()
 
             indicator_label = ctk.CTkLabel(
@@ -373,17 +585,33 @@ class DatCuratorGUI:
                 pady=(0, 4),
             )
 
+            ToolTip(
+                indicator_label,
+                self.get_source_tooltip(status),
+            )
+
             source_button = self.create_nav_button(
                 self.source_list,
                 text=status.label,
                 command=lambda source_status=status: self.show_source(source_status),
             )
+
+            if not status.enabled:
+                source_button.configure(
+                    text_color=("gray50", "gray60"),
+                )
+
             source_button.grid(
                 row=row_number,
                 column=1,
                 sticky="ew",
                 padx=(0, 4),
                 pady=(0, 4),
+            )
+
+            ToolTip(
+                source_button,
+                self.get_source_tooltip(status),
             )
 
             self.left_buttons[status.name] = source_button
@@ -2587,6 +2815,7 @@ class DatCuratorGUI:
         self.save_source_changes_button.configure(state="normal")
         self.discard_source_changes_button.configure(state="normal")
         self.update_run_state_for_selection_changes()
+        self.update_run_all_button()
 
     def on_item_checkbox_changed(self, node, checkbox_var):
         """Handle a platform/item checkbox being toggled."""
@@ -2874,6 +3103,7 @@ class DatCuratorGUI:
 
         self.source_selection_dirty = False
         self.dirty_source_name = None
+        self.update_run_all_button()
         self.save_source_changes_button.configure(state="disabled")
         self.discard_source_changes_button.configure(state="disabled")
 
@@ -3991,6 +4221,391 @@ class DatCuratorGUI:
                 break
 
         self.set_status(f"Review complete for {status.label}.")
+
+    def start_batch_simulation(self):
+        """Start a simulated full run without executing real sources."""
+        if self.source_running or self.source_selection_dirty:
+            return
+
+        from .core import get_batch_readiness
+
+        enabled_sources, blockers = get_batch_readiness()
+
+        if not enabled_sources or blockers:
+            self.update_run_all_button()
+            self.set_status("Run all is unavailable.")
+            return
+
+        # Construct the existing preview page before locking controls.
+        self.show_batch_preview()
+
+        self.batch_stop_event.clear()
+        self.source_running = True
+
+        # Disable all normal GUI actions, including Run all.
+        self.set_running_controls_locked(True)
+
+        # Stop is the one action permitted during batch execution.
+        self.batch_stop_button.configure(state="normal")
+        self.update_run_all_button()
+
+        self.set_status("Simulated full run in progress.")
+        self.append_activity_log(
+            "Starting simulated full run — no real sources will execute."
+        )
+
+        self.source_worker = threading.Thread(
+            target=self.run_batch_simulation_worker,
+            args=(
+                [(status.name, status.label) for status in enabled_sources],
+            ),
+            daemon=False,
+        )
+        self.source_worker.start()
+
+    def run_batch_simulation_worker(self, sources):
+        """Simulate sequential sources and send events to the GUI."""
+        total = len(sources)
+        completed = 0
+        stopped = False
+
+        for index, (source_name, source_label) in enumerate(
+            sources, start=1
+        ):
+            if self.batch_stop_event.is_set():
+                stopped = True
+                break
+
+            self.batch_queue.put(
+                ("source_started", {
+                    "name": source_name,
+                    "label": source_label,
+                    "index": index,
+                    "total": total,
+                })
+            )
+
+            # A stop request does not interrupt the current source.
+            time.sleep(2.0)
+            completed += 1
+
+            self.batch_queue.put(
+                ("source_finished", {
+                    "name": source_name,
+                    "label": source_label,
+                    "index": index,
+                    "total": total,
+                })
+            )
+
+        self.batch_queue.put(
+            ("batch_finished", {
+                "completed": completed,
+                "total": total,
+                "stopped": stopped,
+            })
+        )
+
+    def request_batch_stop(self):
+        """Request stopping after the current simulated source."""
+        if not self.source_running:
+            return
+
+        self.batch_stop_event.set()
+
+        self.batch_stop_button.configure(
+            state="disabled",
+            text="Stop requested",
+        )
+
+        self.batch_explanation_label.configure(
+            text=(
+                "Stop requested. The current source will finish "
+                "processing before the full run stops."
+            )
+        )
+
+        self.set_status("Stop requested — finishing current source.")
+        self.append_activity_log(
+            "Full-run stop requested; current source will finish first."
+        )
+
+    def process_batch_queue(self):
+        """Apply batch events on Tkinter's main thread."""
+        try:
+            while True:
+                event_type, details = self.batch_queue.get_nowait()
+
+                if event_type == "source_started":
+                    name = details["name"]
+                    label = details["label"]
+
+                    self.batch_current_label.configure(
+                        text=f"Current source — {label} (simulated)"
+                    )
+                    self.batch_current_bar.set(0)
+
+                    self.batch_result_labels[name].configure(
+                        text=f"{label} — Running..."
+                    )
+
+                    self.append_activity_log(
+                        f"Simulated source started: {label}."
+                    )
+
+                elif event_type == "source_finished":
+                    name = details["name"]
+                    label = details["label"]
+                    completed = details["index"]
+                    total = details["total"]
+
+                    self.batch_result_labels[name].configure(
+                        text=f"{label} — Completed (simulated)"
+                    )
+
+                    self.batch_overall_label.configure(
+                        text=(
+                            f"Overall progress — "
+                            f"{completed} of {total} completed"
+                        )
+                    )
+                    self.batch_overall_bar.set(completed / total)
+                    self.batch_current_bar.set(1)
+
+                    self.append_activity_log(
+                        f"Simulated source completed: {label}."
+                    )
+
+                elif event_type == "batch_finished":
+                    completed = details["completed"]
+                    total = details["total"]
+                    stopped = details["stopped"]
+
+                    self.source_running = False
+                    self.source_worker = None
+
+                    self.set_running_controls_locked(False)
+
+                    self.batch_stop_button.configure(
+                        state="disabled",
+                        text="Stop full run",
+                    )
+
+                    if stopped:
+                        message = (
+                            f"Simulated full run stopped: "
+                            f"{completed} of {total} sources completed."
+                        )
+                    else:
+                        message = (
+                            f"Simulated full run completed: "
+                            f"{completed} of {total} sources."
+                        )
+
+                    self.batch_current_label.configure(
+                        text="Current source — Finished"
+                    )
+                    self.batch_explanation_label.configure(text=message)
+
+                    self.set_status(message)
+                    self.append_activity_log(message)
+                    self.update_run_all_button()
+
+        except queue.Empty:
+            pass
+
+        self.root.after(100, self.process_batch_queue)
+
+    def show_batch_preview(self):
+        """Preview the full-run GUI without executing sources."""
+        from .core import get_batch_readiness
+
+        enabled_sources, blockers = get_batch_readiness()
+
+        if (
+            self.source_running
+            or self.source_selection_dirty
+            or not enabled_sources
+            or blockers
+        ):
+            self.update_run_all_button()
+            self.set_status("Run all is currently unavailable.")
+            return
+
+        self.current_page = "batch_preview"
+        self.selected_source_name = None
+        self.selected_source_label = None
+
+        self.select_left_button(None)
+        self.update_source_action_buttons()
+        self.clear_right_panel()
+
+        heading = ctk.CTkFrame(
+            self.right_panel,
+            fg_color="transparent",
+        )
+        heading.grid(
+            row=0,
+            column=0,
+            sticky="ew",
+            padx=16,
+            pady=(16, 8),
+        )
+        heading.grid_columnconfigure(0, weight=1)
+
+        title = ctk.CTkLabel(
+            heading,
+            text="Running all sources",
+            font=ctk.CTkFont(size=20, weight="bold"),
+            anchor="w",
+        )
+        title.grid(row=0, column=0, sticky="w")
+
+        stop_button = ctk.CTkButton(
+            heading,
+            text="Stop full run",
+            width=140,
+            state="disabled",
+            command=self.request_batch_stop,
+        )
+        self.batch_stop_button = stop_button
+        stop_button.grid(row=0, column=1, sticky="e")
+
+        content_outer, content = (
+            self.create_scrollable_content_panel(self.right_panel)
+        )
+        content_outer.grid(
+            row=1,
+            column=0,
+            sticky="nsew",
+            padx=16,
+            pady=(0, 16),
+        )
+        content.grid_columnconfigure(0, weight=1)
+
+        explanation = ctk.CTkLabel(
+            content,
+            text=(
+                "Clicking 'Stop full run' will take effect after "
+                "the current source has finished processing."
+            ),
+            anchor="w",
+            justify="left",
+            wraplength=650,
+        )
+        explanation.grid(
+            row=0,
+            column=0,
+            sticky="ew",
+            padx=12,
+            pady=(10, 20),
+        )
+        self.batch_explanation_label = explanation
+
+        preview_notice = ctk.CTkLabel(
+            content,
+            text=(
+                "GUI PREVIEW ONLY — no sources will be executed."
+            ),
+            font=ctk.CTkFont(weight="bold"),
+            anchor="w",
+        )
+        preview_notice.grid(
+            row=1,
+            column=0,
+            sticky="ew",
+            padx=12,
+            pady=(0, 20),
+        )
+
+        overall_label = ctk.CTkLabel(
+            content,
+            text=f"Overall progress — 0 of {len(enabled_sources)} completed",
+            font=ctk.CTkFont(size=16, weight="bold"),
+            anchor="w",
+        )
+        overall_label.grid(
+            row=2,
+            column=0,
+            sticky="ew",
+            padx=12,
+            pady=(0, 8),
+        )
+        self.batch_overall_label = overall_label
+
+        overall_bar = ctk.CTkProgressBar(content)
+        overall_bar.grid(
+            row=3,
+            column=0,
+            sticky="ew",
+            padx=12,
+            pady=(0, 24),
+        )
+        overall_bar.set(0)
+        self.batch_overall_bar = overall_bar
+
+        current_label = ctk.CTkLabel(
+            content,
+            text="Current source — Not started",
+            font=ctk.CTkFont(size=16, weight="bold"),
+            anchor="w",
+        )
+        current_label.grid(
+            row=4,
+            column=0,
+            sticky="ew",
+            padx=12,
+            pady=(0, 8),
+        )
+        self.batch_current_label = current_label
+
+        current_bar = ctk.CTkProgressBar(content)
+        current_bar.grid(
+            row=5,
+            column=0,
+            sticky="ew",
+            padx=12,
+            pady=(0, 20),
+        )
+        current_bar.set(0)
+        self.batch_current_bar = current_bar
+
+        results_heading = ctk.CTkLabel(
+            content,
+            text="Source results",
+            font=ctk.CTkFont(size=16, weight="bold"),
+            anchor="w",
+        )
+        results_heading.grid(
+            row=6,
+            column=0,
+            sticky="ew",
+            padx=12,
+            pady=(0, 8),
+        )
+
+        self.batch_result_labels = {}
+
+        for row_number, status in enumerate(enabled_sources, start=7):
+            label = ctk.CTkLabel(
+                content,
+                text=f"{status.label} — Not started",
+                anchor="w",
+            )
+            label.grid(
+                row=row_number,
+                column=0,
+                sticky="ew",
+                padx=20,
+                pady=4,
+            )
+
+            self.batch_result_labels[status.name] = label
+
+        self.set_status("Full-run layout preview.")
+        self.append_activity_log(
+            "Opened full-run layout preview; no sources started."
+        )
 
     def show_welcome(self):
         """Show the default welcome page."""
