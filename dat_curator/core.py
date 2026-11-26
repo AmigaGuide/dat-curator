@@ -52,6 +52,11 @@ from .result import (
     save_source_result,
     nointro_terms_acceptance_pending,
     resolve_nointro_terms_acceptance,
+    BatchResult,
+    BATCH_COMPLETED,
+    BATCH_STOPPED,
+    BATCH_FAILED,
+    BATCH_BLOCKED,
 )
 from .gui import run_gui
 
@@ -271,8 +276,29 @@ def run_source_command(command, logger):
     """Run one source and persist its resulting runtime state."""
     result = _run_source_command(command, logger)
 
-    if isinstance(result, SourceResult):
+    if not isinstance(result, SourceResult):
+        return SourceResult(
+            source_name=command,
+            source_label=SOURCE_LABELS[command],
+            outcome=RESULT_UNEXPECTED_FAILURE,
+            message="Source returned an invalid execution result.",
+        )
+
+    try:
         save_source_result(STATE_DIR, result)
+
+    except OSError as error:
+        logger.log(
+            f"{result.source_label}: failed to save source result: {error}"
+        )
+
+        return SourceResult(
+            source_name=command,
+            source_label=SOURCE_LABELS[command],
+            outcome=RESULT_UNEXPECTED_FAILURE,
+            message="Source finished, but its result could not be saved.",
+            details=[str(error)],
+        )
 
     return result
 
@@ -295,8 +321,9 @@ def get_batch_readiness():
 
 
 def run_all_sources(logger, stop_event=None, progress_callback=None):
-    """Run ready, enabled sources sequentially with optional graceful stopping."""
+    """Run ready, enabled sources sequentially and return a BatchResult."""
     enabled_sources, blockers = get_batch_readiness()
+    total_sources = len(enabled_sources)
 
     logger.log("Checking readiness for batch processing...")
     logger.log("")
@@ -304,7 +331,12 @@ def run_all_sources(logger, stop_event=None, progress_callback=None):
     if not enabled_sources:
         logger.log("Batch processing cannot begin.")
         logger.log("No sources are enabled.")
-        return []
+
+        return BatchResult(
+            outcome=BATCH_BLOCKED,
+            total_sources=0,
+            blockers=["No sources are enabled."],
+        )
 
     for status in get_all_source_statuses():
         if not status.enabled:
@@ -317,29 +349,37 @@ def run_all_sources(logger, stop_event=None, progress_callback=None):
         logger.log("Batch processing cannot begin.")
         logger.log("Resolve the following requirements first:")
 
+        reasons = []
+
         for status in blockers:
             logger.log("")
             logger.log(f"  {status.label}: {status.status}")
             logger.log(f"  {status.next_action}")
 
+            reasons.append(
+                f"{status.label}: {status.status}"
+            )
+
         logger.log("")
         logger.log("No sources were started.")
-        return []
 
-    total_sources = len(enabled_sources)
+        return BatchResult(
+            outcome=BATCH_BLOCKED,
+            total_sources=total_sources,
+            blockers=reasons,
+        )
 
     logger.log("")
     logger.log(f"All {total_sources} enabled sources are ready.")
     logger.log("Starting sequential batch processing...")
 
     results = []
-    stopped_by_user = False
-    stopped_on_error = False
+    batch_outcome = BATCH_COMPLETED
 
     for index, status in enumerate(enabled_sources, start=1):
-        # Only honour stop requests BETWEEN sources.
+        # Stop requests take effect only between sources.
         if stop_event is not None and stop_event.is_set():
-            stopped_by_user = True
+            batch_outcome = BATCH_STOPPED
             break
 
         logger.log("")
@@ -378,7 +418,8 @@ def run_all_sources(logger, stop_event=None, progress_callback=None):
             )
 
         if result.outcome != RESULT_COMPLETED:
-            stopped_on_error = True
+            batch_outcome = BATCH_FAILED
+
             logger.log("")
             logger.log(
                 "Batch processing stopped because "
@@ -386,25 +427,38 @@ def run_all_sources(logger, stop_event=None, progress_callback=None):
             )
             break
 
+    batch_result = BatchResult(
+        outcome=batch_outcome,
+        total_sources=total_sources,
+        results=results,
+    )
+
     log_run_summary(logger, results)
 
     logger.log("")
     logger.log("========== Batch summary ==========")
-    logger.log(f"Sources completed: {len(results)}/{total_sources}")
+    logger.log(
+        f"Sources completed: "
+        f"{batch_result.completed_count}/{total_sources}"
+    )
+    logger.log(f"Sources attempted: {len(results)}")
+    logger.log(
+        f"Sources not started: {batch_result.not_started_count}"
+    )
 
-    if stopped_on_error:
-        logger.log("Batch outcome: Stopped due to source failure or review requirement.")
-
-    elif stopped_by_user:
-        logger.log("Batch outcome: Stopped at user's request.")
+    if batch_outcome == BATCH_FAILED:
         logger.log(
-            f"Sources not started: {total_sources - len(results)}"
+            "Batch outcome: Stopped due to source failure "
+            "or review requirement."
         )
+
+    elif batch_outcome == BATCH_STOPPED:
+        logger.log("Batch outcome: Stopped at user's request.")
 
     else:
         logger.log("Batch outcome: Completed.")
 
-    return results
+    return batch_result
 
 
 def run_nointro_terms_command(logger, input_fn=input):

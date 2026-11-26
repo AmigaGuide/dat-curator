@@ -5,7 +5,6 @@ import tkinter as tk
 import queue
 import threading
 import webbrowser
-import time
 from tkinter import filedialog, messagebox
 from datetime import datetime
 from pathlib import Path
@@ -311,7 +310,7 @@ class DatCuratorGUI:
             width=85,
             height=32,
             state="disabled",
-            command=self.start_batch_simulation,
+            command=self.start_batch_run,
         )
         self.run_all_button.grid(
             row=0,
@@ -4222,8 +4221,8 @@ class DatCuratorGUI:
 
         self.set_status(f"Review complete for {status.label}.")
 
-    def start_batch_simulation(self):
-        """Start a simulated full run without executing real sources."""
+    def start_batch_run(self):
+        """Start a real batch run in a background worker thread."""
         if self.source_running or self.source_selection_dirty:
             return
 
@@ -4236,78 +4235,63 @@ class DatCuratorGUI:
             self.set_status("Run all is unavailable.")
             return
 
-        # Construct the existing preview page before locking controls.
-        self.show_batch_preview()
+        # Construct the batch panel before locking the controls.
+        self.show_batch_panel()
 
         self.batch_stop_event.clear()
+        self.batch_completed_count = 0
         self.source_running = True
 
-        # Disable all normal GUI actions, including Run all.
+        # Lock the normal GUI controls.
         self.set_running_controls_locked(True)
 
-        # Stop is the one action permitted during batch execution.
+        # Keep Stop full run available throughout batch processing.
         self.batch_stop_button.configure(state="normal")
         self.update_run_all_button()
 
-        self.set_status("Simulated full run in progress.")
+        self.set_status("Running all enabled sources...")
         self.append_activity_log(
-            "Starting simulated full run — no real sources will execute."
+            "Starting full run of all enabled sources."
         )
 
         self.source_worker = threading.Thread(
-            target=self.run_batch_simulation_worker,
-            args=(
-                [(status.name, status.label) for status in enabled_sources],
-            ),
+            target=self.run_batch_worker,
             daemon=False,
         )
         self.source_worker.start()
 
-    def run_batch_simulation_worker(self, sources):
-        """Simulate sequential sources and send events to the GUI."""
-        total = len(sources)
-        completed = 0
-        stopped = False
+    def run_batch_worker(self):
+        """Execute the batch and forward events to the GUI thread."""
+        from .core import run_all_sources
 
-        for index, (source_name, source_label) in enumerate(
-            sources, start=1
-        ):
-            if self.batch_stop_event.is_set():
-                stopped = True
-                break
+        def report_progress(event_type, details):
+            self.batch_queue.put((event_type, details))
 
-            self.batch_queue.put(
-                ("source_started", {
-                    "name": source_name,
-                    "label": source_label,
-                    "index": index,
-                    "total": total,
-                })
+        try:
+            batch_result = run_all_sources(
+                self.logger,
+                stop_event=self.batch_stop_event,
+                progress_callback=report_progress,
             )
 
-            # A stop request does not interrupt the current source.
-            time.sleep(2.0)
-            completed += 1
-
             self.batch_queue.put(
-                ("source_finished", {
-                    "name": source_name,
-                    "label": source_label,
-                    "index": index,
-                    "total": total,
-                })
+                ("batch_finished", batch_result)
             )
 
-        self.batch_queue.put(
-            ("batch_finished", {
-                "completed": completed,
-                "total": total,
-                "stopped": stopped,
-            })
-        )
+        except Exception as error:
+            self.logger.log(
+                "GUI batch execution failed unexpectedly: "
+                f"{type(error).__name__}: {error}"
+            )
+
+            self.batch_queue.put(
+                ("batch_error", {
+                    "error": f"{type(error).__name__}: {error}",
+                })
+            )
 
     def request_batch_stop(self):
-        """Request stopping after the current simulated source."""
+        """Request a graceful stop after the current source finishes."""
         if not self.source_running:
             return
 
@@ -4331,36 +4315,102 @@ class DatCuratorGUI:
         )
 
     def process_batch_queue(self):
-        """Apply batch events on Tkinter's main thread."""
+        """Apply batch execution events on Tkinter's main thread."""
+        from .result import (
+            BATCH_COMPLETED,
+            BATCH_STOPPED,
+            BATCH_FAILED,
+            BATCH_BLOCKED,
+            RESULT_COMPLETED,
+            RESULT_REVIEW_REQUIRED,
+        )
+
         try:
             while True:
                 event_type, details = self.batch_queue.get_nowait()
 
                 if event_type == "source_started":
-                    name = details["name"]
-                    label = details["label"]
+                    name = details["source_name"]
+                    label = details["source_label"]
+                    index = details["current"]
+                    total = details["total"]
 
                     self.batch_current_label.configure(
-                        text=f"Current source — {label} (simulated)"
+                        text=(
+                            f"Current source — {label} "
+                            f"({index} of {total})"
+                        )
                     )
+
+                    # Detailed within-source progress comes next.
                     self.batch_current_bar.set(0)
 
                     self.batch_result_labels[name].configure(
                         text=f"{label} — Running..."
                     )
 
+                    self.set_status(
+                        f"Running {label} ({index} of {total})..."
+                    )
+
                     self.append_activity_log(
-                        f"Simulated source started: {label}."
+                        f"Batch source started: {label}."
                     )
 
                 elif event_type == "source_finished":
-                    name = details["name"]
-                    label = details["label"]
-                    completed = details["index"]
+                    name = details["source_name"]
+                    label = details["source_label"]
+                    outcome = details["outcome"]
                     total = details["total"]
 
+                    if outcome == RESULT_COMPLETED:
+                        self.batch_completed_count += 1
+                        result_text = "Completed"
+                        self.batch_current_bar.set(1)
+
+                    elif outcome == RESULT_REVIEW_REQUIRED:
+                        result_text = "Review required"
+                        self.batch_current_bar.set(0)
+
+                    else:
+                        result_text = outcome.replace("_", " ").title()
+                        self.batch_current_bar.set(0)
+
                     self.batch_result_labels[name].configure(
-                        text=f"{label} — Completed (simulated)"
+                        text=f"{label} — {result_text}"
+                    )
+
+                    completed = self.batch_completed_count
+
+                    self.batch_overall_label.configure(
+                        text=(
+                            f"Overall progress — "
+                            f"{completed} of {total} completed"
+                        )
+                    )
+
+                    self.batch_overall_bar.set(
+                        completed / total if total else 0
+                    )
+
+                    self.append_activity_log(
+                        f"Batch source finished: {label} — {result_text}."
+                    )
+
+                elif event_type == "batch_finished":
+                    batch_result = details
+
+                    completed = batch_result.completed_count
+                    total = batch_result.total_sources
+                    outcome = batch_result.outcome
+
+                    self.source_running = False
+                    self.source_worker = None
+                    self.set_running_controls_locked(False)
+
+                    self.batch_stop_button.configure(
+                        state="disabled",
+                        text="Stop full run",
                     )
 
                     self.batch_overall_label.configure(
@@ -4369,21 +4419,63 @@ class DatCuratorGUI:
                             f"{completed} of {total} completed"
                         )
                     )
-                    self.batch_overall_bar.set(completed / total)
-                    self.batch_current_bar.set(1)
-
-                    self.append_activity_log(
-                        f"Simulated source completed: {label}."
+                    self.batch_overall_bar.set(
+                        completed / total if total else 0
                     )
 
-                elif event_type == "batch_finished":
-                    completed = details["completed"]
-                    total = details["total"]
-                    stopped = details["stopped"]
+                    if outcome == BATCH_COMPLETED:
+                        message = (
+                            f"Full run completed: "
+                            f"{completed} of {total} sources."
+                        )
+
+                    elif outcome == BATCH_STOPPED:
+                        message = (
+                            f"Full run stopped at user's request: "
+                            f"{completed} of {total} sources completed."
+                        )
+
+                    elif outcome == BATCH_FAILED:
+                        failed_result = batch_result.results[-1]
+                        message = (
+                            f"Full run stopped at {failed_result.source_label}: "
+                            f"{failed_result.message}"
+                        )
+
+                    elif outcome == BATCH_BLOCKED:
+                        reasons = "; ".join(batch_result.blockers)
+                        message = (
+                            "Full run could not start: "
+                            f"{reasons}"
+                        )
+
+                    else:
+                        message = f"Full run ended: {outcome}."
+
+                    self.batch_current_label.configure(
+                        text="Current source — Finished"
+                    )
+                    self.batch_explanation_label.configure(
+                        text=message
+                    )
+
+                    self.set_status(message)
+                    self.append_activity_log(message)
+
+                    # Update the source list without destroying the
+                    # completed batch results panel.
+                    self.source_statuses = get_all_source_statuses()
+                    self.populate_left_panel()
+                    self.update_run_all_button()
+
+                elif event_type == "batch_error":
+                    message = (
+                        "Full run failed unexpectedly: "
+                        f"{details['error']}"
+                    )
 
                     self.source_running = False
                     self.source_worker = None
-
                     self.set_running_controls_locked(False)
 
                     self.batch_stop_button.configure(
@@ -4391,24 +4483,15 @@ class DatCuratorGUI:
                         text="Stop full run",
                     )
 
-                    if stopped:
-                        message = (
-                            f"Simulated full run stopped: "
-                            f"{completed} of {total} sources completed."
-                        )
-                    else:
-                        message = (
-                            f"Simulated full run completed: "
-                            f"{completed} of {total} sources."
-                        )
-
-                    self.batch_current_label.configure(
-                        text="Current source — Finished"
+                    self.batch_explanation_label.configure(
+                        text=message
                     )
-                    self.batch_explanation_label.configure(text=message)
 
                     self.set_status(message)
                     self.append_activity_log(message)
+
+                    self.source_statuses = get_all_source_statuses()
+                    self.populate_left_panel()
                     self.update_run_all_button()
 
         except queue.Empty:
@@ -4416,8 +4499,8 @@ class DatCuratorGUI:
 
         self.root.after(100, self.process_batch_queue)
 
-    def show_batch_preview(self):
-        """Preview the full-run GUI without executing sources."""
+    def show_batch_panel(self):
+        """Create the full-run progress panel."""
         from .core import get_batch_readiness
 
         enabled_sources, blockers = get_batch_readiness()
@@ -4504,9 +4587,7 @@ class DatCuratorGUI:
 
         preview_notice = ctk.CTkLabel(
             content,
-            text=(
-                "GUI PREVIEW ONLY — no sources will be executed."
-            ),
+            text="Sources are processed sequentially.",
             font=ctk.CTkFont(weight="bold"),
             anchor="w",
         )
@@ -4602,10 +4683,7 @@ class DatCuratorGUI:
 
             self.batch_result_labels[status.name] = label
 
-        self.set_status("Full-run layout preview.")
-        self.append_activity_log(
-            "Opened full-run layout preview; no sources started."
-        )
+        self.set_status("Preparing full run...")
 
     def show_welcome(self):
         """Show the default welcome page."""

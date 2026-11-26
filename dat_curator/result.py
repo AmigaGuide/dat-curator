@@ -32,6 +32,35 @@ class SourceResult:
     review_reason: str | None = None
 
 
+BATCH_COMPLETED = "completed"
+BATCH_STOPPED = "stopped"
+BATCH_FAILED = "failed"
+BATCH_BLOCKED = "blocked"
+
+
+@dataclass
+class BatchResult:
+    """Outcome and source results for a sequential batch run."""
+
+    outcome: str
+    total_sources: int
+    results: list[SourceResult] = field(default_factory=list)
+    blockers: list[str] = field(default_factory=list)
+
+    @property
+    def completed_count(self):
+        """Count sources that completed successfully."""
+        return sum(
+            result.outcome == RESULT_COMPLETED
+            for result in self.results
+        )
+
+    @property
+    def not_started_count(self):
+        """Count sources that were not attempted."""
+        return self.total_sources - len(self.results)
+
+
 def save_source_result(state_dir, result):
     """Persist the most recent runtime result for a source."""
     state_dir.mkdir(parents=True, exist_ok=True)
