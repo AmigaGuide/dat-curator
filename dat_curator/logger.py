@@ -8,6 +8,7 @@ class Logger:
         timestamp = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
         self.log_file = logs_dir / f"dat-curator_{timestamp}.log"
         self.listeners = []
+        self.progress_listeners = []
 
     def add_listener(self, listener):
         """Register a callback to receive GUI progress messages."""
@@ -18,6 +19,16 @@ class Logger:
         """Remove a previously registered listener."""
         if listener in self.listeners:
             self.listeners.remove(listener)
+
+    def add_progress_listener(self, listener):
+        """Register a callback for structured progress events."""
+        if listener not in self.progress_listeners:
+            self.progress_listeners.append(listener)
+
+    def remove_progress_listener(self, listener):
+        """Remove a structured progress callback."""
+        if listener in self.progress_listeners:
+            self.progress_listeners.remove(listener)
 
     def write_line(self, message):
         """Write a timestamped line to console and disk log."""
@@ -39,3 +50,44 @@ class Logger:
 
         for listener in list(self.listeners):
             listener(message)
+
+    def report_progress(
+        self,
+        source,
+        phase,
+        message,
+        current=None,
+        total=None,
+        item=None,
+    ):
+        """Report a structured source progress event."""
+        if (current is None) != (total is None):
+            raise ValueError(
+                "Progress current and total must be provided together."
+            )
+
+        if current is not None:
+            if not (
+                0 <= current <= total
+                and total > 0
+            ):
+                raise ValueError(
+                    "Progress requires 0 <= current <= total, with total > 0."
+                )
+
+        event = {
+            "source": source,
+            "phase": phase,
+            "message": message,
+            "current": current,
+            "total": total,
+            "item": item,
+        }
+
+        # Preserve ordinary CLI, file and GUI activity messages.
+        self.progress(f"{source}: {message}")
+
+        # Structured listeners can update progress indicators
+        # without interpreting the text of the log message.
+        for listener in list(self.progress_listeners):
+            listener(event)

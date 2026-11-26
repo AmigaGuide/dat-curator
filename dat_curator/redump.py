@@ -918,6 +918,18 @@ def process_selected_redump_entries(redump_yaml, inventory, project_root, logger
 
     sorted_systems = sorted(selected_systems, key=str.casefold)
     sorted_bios = sorted(selected_bios, key=str.casefold)
+    total_entries = len(sorted_systems) + len(sorted_bios)
+
+    logger.report_progress(
+        source="redump",
+        phase="checking_entries",
+        current=0,
+        total=total_entries,
+        message=(
+            f"Preparing to check {len(sorted_systems)} Systems "
+            f"and {len(sorted_bios)} BIOS entries..."
+        ),
+    )
 
     logger.log("Loaded Redump configuration.")
     logger.progress(
@@ -927,9 +939,18 @@ def process_selected_redump_entries(redump_yaml, inventory, project_root, logger
 
     for index, system in enumerate(sorted_systems, start=1):
         print()
-        logger.progress(
-            f"Redump: System {index}/{len(sorted_systems)} {system}"
+
+        logger.report_progress(
+            source="redump",
+            phase="checking_systems",
+            current=index - 1,
+            total=total_entries,
+            item=system,
+            message=(
+                f"Checking System {index}/{len(sorted_systems)}: {system}"
+            ),
         )
+
         logger.log(f"Checking Redump System: {system}")
 
         system_info = inventory["systems"].get(system)
@@ -1022,9 +1043,18 @@ def process_selected_redump_entries(redump_yaml, inventory, project_root, logger
 
     for index, bios in enumerate(sorted_bios, start=1):
         print()
-        logger.progress(
-            f"Redump: BIOS {index}/{len(sorted_bios)} {bios}"
+
+        logger.report_progress(
+            source="redump",
+            phase="checking_bios",
+            current=len(sorted_systems) + index - 1,
+            total=total_entries,
+            item=bios,
+            message=(
+                f"Checking BIOS {index}/{len(sorted_bios)}: {bios}"
+            ),
         )
+
         logger.log(f"Checking Redump BIOS: {bios}")
 
         bios_info = inventory["bios"].get(bios)
@@ -1047,6 +1077,14 @@ def process_selected_redump_entries(redump_yaml, inventory, project_root, logger
 
         if bios_error:
             error_outcomes.append(bios_error)
+
+    logger.report_progress(
+        source="redump",
+        phase="checking_complete",
+        current=total_entries,
+        total=total_entries,
+        message="Finished checking selected Redump entries.",
+    )
 
     if error_outcomes:
         print()
@@ -1084,6 +1122,12 @@ def process_selected_redump_entries(redump_yaml, inventory, project_root, logger
                 "from a partial source run."
             ],
         )
+
+    logger.report_progress(
+        source="redump",
+        phase="deploying",
+        message="Deploying selected Redump DATs to RomVault...",
+    )
 
     try:
         deploy_selected_redump_entries(

@@ -175,6 +175,7 @@ class DatCuratorGUI:
         self.batch_overall_bar = None
         self.batch_current_label = None
         self.batch_current_bar = None
+        self.batch_current_detail = None
         self.batch_explanation_label = None
         self.batch_result_labels = {}
         self.root.title(WINDOW_TITLE)
@@ -4261,17 +4262,22 @@ class DatCuratorGUI:
         self.source_worker.start()
 
     def run_batch_worker(self):
-        """Execute the batch and forward events to the GUI thread."""
+        """Execute the batch and forward progress to the GUI thread."""
         from .core import run_all_sources
 
-        def report_progress(event_type, details):
+        def report_batch_progress(event_type, details):
             self.batch_queue.put((event_type, details))
+
+        def report_source_progress(event):
+            self.batch_queue.put(("source_progress", event.copy()))
+
+        self.logger.add_progress_listener(report_source_progress)
 
         try:
             batch_result = run_all_sources(
                 self.logger,
                 stop_event=self.batch_stop_event,
-                progress_callback=report_progress,
+                progress_callback=report_batch_progress,
             )
 
             self.batch_queue.put(
@@ -4288,6 +4294,11 @@ class DatCuratorGUI:
                 ("batch_error", {
                     "error": f"{type(error).__name__}: {error}",
                 })
+            )
+
+        finally:
+            self.logger.remove_progress_listener(
+                report_source_progress
             )
 
     def request_batch_stop(self):
@@ -4342,8 +4353,17 @@ class DatCuratorGUI:
                         )
                     )
 
-                    # Detailed within-source progress comes next.
-                    self.batch_current_bar.set(0)
+                    self.batch_active_source = name
+
+                    self.batch_current_bar.stop()
+                    self.batch_current_bar.configure(
+                        mode="indeterminate"
+                    )
+                    self.batch_current_bar.start()
+
+                    self.batch_current_detail.configure(
+                        text="Waiting for source progress..."
+                    )
 
                     self.batch_result_labels[name].configure(
                         text=f"{label} — Running..."
@@ -4357,11 +4377,60 @@ class DatCuratorGUI:
                         f"Batch source started: {label}."
                     )
 
+                elif event_type == "source_progress":
+                    source_name = details["source"]
+
+                    # Ignore progress belonging to another source.
+                    if source_name != getattr(
+                        self, "batch_active_source", None
+                    ):
+                        continue
+
+                    message = details["message"]
+                    current = details["current"]
+                    total = details["total"]
+
+                    if current is None or total is None:
+                        self.batch_current_bar.stop()
+                        self.batch_current_bar.configure(
+                            mode="indeterminate"
+                        )
+                        self.batch_current_bar.start()
+
+                        self.batch_current_detail.configure(
+                            text=message
+                        )
+
+                    else:
+                        self.batch_current_bar.stop()
+                        self.batch_current_bar.configure(
+                            mode="determinate"
+                        )
+                        self.batch_current_bar.set(current / total)
+
+                        item = details.get("item")
+                        description = message
+
+                        if item and item not in message:
+                            description = f"{item} — {message}"
+
+                        self.batch_current_detail.configure(
+                            text=(
+                                f"{current} of {total} — "
+                                f"{description}"
+                            )
+                        )
+
                 elif event_type == "source_finished":
                     name = details["source_name"]
                     label = details["source_label"]
                     outcome = details["outcome"]
                     total = details["total"]
+
+                    self.batch_current_bar.stop()
+                    self.batch_current_bar.configure(
+                        mode="determinate"
+                    )
 
                     if outcome == RESULT_COMPLETED:
                         self.batch_completed_count += 1
@@ -4404,6 +4473,8 @@ class DatCuratorGUI:
                     total = batch_result.total_sources
                     outcome = batch_result.outcome
 
+                    self.batch_current_bar.stop()
+                    self.batch_active_source = None
                     self.source_running = False
                     self.source_worker = None
                     self.set_running_controls_locked(False)
@@ -4474,6 +4545,8 @@ class DatCuratorGUI:
                         f"{details['error']}"
                     )
 
+                    self.batch_current_bar.stop()
+                    self.batch_active_source = None
                     self.source_running = False
                     self.source_worker = None
                     self.set_running_controls_locked(False)
@@ -4651,6 +4724,22 @@ class DatCuratorGUI:
         current_bar.set(0)
         self.batch_current_bar = current_bar
 
+        current_detail = ctk.CTkLabel(
+            content,
+            text="Waiting for source progress...",
+            anchor="w",
+            justify="left",
+            wraplength=650,
+        )
+        current_detail.grid(
+            row=6,
+            column=0,
+            sticky="ew",
+            padx=12,
+            pady=(0, 20),
+        )
+        self.batch_current_detail = current_detail
+
         results_heading = ctk.CTkLabel(
             content,
             text="Source results",
@@ -4658,7 +4747,7 @@ class DatCuratorGUI:
             anchor="w",
         )
         results_heading.grid(
-            row=6,
+            row=7,
             column=0,
             sticky="ew",
             padx=12,
@@ -4667,7 +4756,7 @@ class DatCuratorGUI:
 
         self.batch_result_labels = {}
 
-        for row_number, status in enumerate(enabled_sources, start=7):
+        for row_number, status in enumerate(enabled_sources, start=8):
             label = ctk.CTkLabel(
                 content,
                 text=f"{status.label} — Not started",
