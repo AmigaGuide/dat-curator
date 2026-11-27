@@ -15,6 +15,11 @@ from .yaml_utils import (
     remove_metadata_keys,
     yaml_quote,
 )
+from .result import (
+    RESULT_COMPLETED,
+    RESULT_REVIEW_REQUIRED,
+    SourceResult,
+)
 
 
 class MameDeploymentError(Exception):
@@ -503,7 +508,26 @@ def obtain_selected_mame_archives(
     logger.log("")
     logger.log("Obtaining selected MAME DAT ZIP archives...")
 
-    for name in selected:
+    total_entries = len(selected)
+
+    if total_entries:
+        logger.report_progress(
+            source="mame",
+            phase="obtaining_archives",
+            current=0,
+            total=total_entries,
+            message=f"Preparing {total_entries} selected MAME archives...",
+        )
+
+    for index, name in enumerate(selected, start=1):
+        logger.report_progress(
+            source="mame",
+            phase="obtaining_archives",
+            current=index - 1,
+            total=total_entries,
+            item=name,
+            message=f"Checking archive {index}/{total_entries}: {name}",
+        )
         entry = resolved_entries.get(name)
 
         logger.log("")
@@ -555,6 +579,15 @@ def obtain_selected_mame_archives(
 
         archive_paths[name] = destination
 
+        logger.report_progress(
+            source="mame",
+            phase="obtaining_archives",
+            current=index,
+            total=total_entries,
+            item=name,
+            message=f"Archive ready: {name}",
+        )
+
     return archive_paths
 
 
@@ -603,7 +636,12 @@ def deploy_selected_mame_entries(project_root, sources_dir, state_dir, logger):
     if not selected:
         logger.log("No MAME DAT entries selected for download.")
         logger.log("Choose ordinary MAME entries or enable MAME Update sets.")
-        return
+        return SourceResult(
+            source_name="mame",
+            source_label="MAME",
+            outcome=RESULT_COMPLETED,
+            message="No MAME DAT entries selected for processing.",
+        )
 
     entries_by_name = inventory_entries_by_name(inventory)
 
@@ -632,12 +670,25 @@ def deploy_selected_mame_entries(project_root, sources_dir, state_dir, logger):
 
         logger.log(f"Created review gate: {changes_yaml}")
         logger.log("Deployment skipped until changes are reviewed.")
-        return
+        return SourceResult(
+            source_name="mame",
+            source_label="MAME",
+            outcome=RESULT_REVIEW_REQUIRED,
+            message="Selected MAME DAT entries require review.",
+            details=[
+                f"Unresolved entries: {len(unresolved)}",
+                str(changes_yaml),
+            ],
+        )
 
     current_version = current_mame_release_version(inventory)
     logger.log(f"Current MAME archive version: {current_version}")
 
-    logger.progress("MAME: obtaining selected archives...")
+    logger.report_progress(
+        source="mame",
+        phase="preparing_archives",
+        message="Preparing selected MAME archive acquisition...",
+    )
 
     archive_paths = obtain_selected_mame_archives(
         selected=selected,
@@ -647,7 +698,16 @@ def deploy_selected_mame_entries(project_root, sources_dir, state_dir, logger):
         logger=logger,
     )
 
-    logger.progress("MAME: deploying DATs...")
+    total_entries = len(selected)
+
+    logger.report_progress(
+        source="mame",
+        phase="deploying_dats",
+        current=0,
+        total=total_entries,
+        message=f"Preparing to deploy {total_entries} MAME DAT entries...",
+    )
+
     logger.log("")
     logger.log("Deploying MAME DATs to RomVault...")
     logger.log(f"Destination root: {mame_root}")
@@ -659,9 +719,18 @@ def deploy_selected_mame_entries(project_root, sources_dir, state_dir, logger):
         logger.log("Safety cleanup disabled for MAME deployment.")
         logger.log("Existing files in the MAME DatRoot folder will not be removed.")
 
-    for name, selection in selected.items():
+    for index, (name, selection) in enumerate(selected.items(), start=1):
         zip_path = archive_paths[name]
         destination_folder = mame_root / selection["destination"]
+
+        logger.report_progress(
+            source="mame",
+            phase="deploying_dats",
+            current=index - 1,
+            total=total_entries,
+            item=name,
+            message=f"Extracting DAT entry {index}/{total_entries}: {name}",
+        )
 
         logger.log("")
         entry = resolved_entries[name]
@@ -679,8 +748,21 @@ def deploy_selected_mame_entries(project_root, sources_dir, state_dir, logger):
         )
 
         logger.log(f"  Extracted files: {extracted_count}")
+        logger.report_progress(
+            source="mame",
+            phase="deploying_dats",
+            current=index,
+            total=total_entries,
+            item=name,
+            message=f"DAT entry deployed: {name}",
+        )
 
-    logger.progress("MAME: applying archive retention policy...")
+    logger.report_progress(
+        source="mame",
+        phase="pruning_archives",
+        message="Applying MAME archive retention policy...",
+    )
+
     keep_versions = load_keep_versions(config_path)
 
     logger.log("")
@@ -690,4 +772,11 @@ def deploy_selected_mame_entries(project_root, sources_dir, state_dir, logger):
         archive_root=archive_root,
         keep_versions=keep_versions,
         logger=logger,
+    )
+
+    return SourceResult(
+        source_name="mame",
+        source_label="MAME",
+        outcome=RESULT_COMPLETED,
+        message="MAME completed successfully.",
     )

@@ -7,7 +7,12 @@ import zipfile
 from pathlib import Path
 
 from . import __version__
-from .result import RESULT_REVIEW_REQUIRED, SourceResult
+from .result import (
+    RESULT_COMPLETED,
+    RESULT_NETWORK_FAILURE,
+    RESULT_REVIEW_REQUIRED,
+    SourceResult,
+)
 from .mame_deploy import deploy_selected_mame_entries
 from .yaml_utils import yaml_quote
 
@@ -765,7 +770,13 @@ def run_mame(logger, sources_dir, state_dir, project_root):
         print("  Delete config/sources/mame_changes.yaml")
         print("  Run dat-curator mame again")
 
-        return
+        return SourceResult(
+            source_name="mame",
+            source_label="MAME",
+            outcome=RESULT_REVIEW_REQUIRED,
+            message="Initial MAME configuration requires review.",
+            details=[str(mame_yaml), str(changes_yaml)],
+        )
 
     #
     # Gate still exists
@@ -790,10 +801,18 @@ def run_mame(logger, sources_dir, state_dir, project_root):
     #
 
     if not mame_setup_complete(mame_yaml):
-        logger.progress("MAME: generating inventory...")
+        logger.report_progress(
+            source="mame",
+            phase="generating_inventory",
+            message="Preparing the initial MAME inventory...",
+        )
         logger.log("Generating MAME inventory using configured folder policy...")
 
-        logger.progress("MAME: fetching inventory...")
+        logger.report_progress(
+            source="mame",
+            phase="fetching_inventory",
+            message="Fetching the Pleasuredome MAME inventory...",
+        )
 
         try:
             html = fetch_mame_index_page()
@@ -801,13 +820,30 @@ def run_mame(logger, sources_dir, state_dir, project_root):
             logger.log("Unable to fetch Pleasuredome MAME Sets & Datfiles page.")
             logger.log("The site may be temporarily unavailable. Try again later.")
             logger.log(f"Error: {error}")
-            return
+            return SourceResult(
+                source_name="mame",
+                source_label="MAME",
+                outcome=RESULT_NETWORK_FAILURE,
+                message="Unable to fetch the Pleasuredome MAME inventory.",
+                details=[str(error)],
+            )
 
-        logger.progress("MAME: parsing inventory...")
+        logger.report_progress(
+            source="mame",
+            phase="parsing_inventory",
+            message="Parsing MAME inventory entries...",
+        )
+
         inventory = parse_mame_inventory(html)
 
         logger.log(f"MAME supported DAT entries: {len(inventory['entries'])}")
         logger.log(f"MAME unsupported links: {len(inventory['unsupported_links'])}")
+
+        logger.report_progress(
+            source="mame",
+            phase="saving_inventory",
+            message="Saving the initial MAME inventory...",
+        )
 
         write_mame_inventory_json(inventory_json, inventory)
         logger.log(f"Created/updated: {inventory_json}")
@@ -815,6 +851,11 @@ def run_mame(logger, sources_dir, state_dir, project_root):
 
         strip_versions = read_mame_strip_versions_setting(mame_yaml)
 
+        logger.report_progress(
+            source="mame",
+            phase="preparing_review",
+            message="Preparing MAME selections for initial review...",
+        )
 
         write_first_run_mame_yaml(
             path=mame_yaml,
@@ -837,9 +878,19 @@ def run_mame(logger, sources_dir, state_dir, project_root):
         print("  Delete config/sources/mame_changes.yaml")
         print("  Run dat-curator mame again")
 
-        return
+        return SourceResult(
+            source_name="mame",
+            source_label="MAME",
+            outcome=RESULT_REVIEW_REQUIRED,
+            message="Generated MAME inventory requires initial review.",
+            details=[str(mame_yaml), str(changes_yaml)],
+        )
 
-    logger.progress("MAME: fetching inventory...")
+    logger.report_progress(
+        source="mame",
+        phase="fetching_inventory",
+        message="Fetching the Pleasuredome MAME inventory...",
+    )
     logger.log("Fetching Pleasuredome MAME index page...")
     try:
         html = fetch_mame_index_page()
@@ -847,9 +898,19 @@ def run_mame(logger, sources_dir, state_dir, project_root):
         logger.log("Unable to fetch Pleasuredome MAME Sets & Datfiles page.")
         logger.log("The site may be temporarily unavailable. Try again later.")
         logger.log(f"Error: {error}")
-        return
+        return SourceResult(
+            source_name="mame",
+            source_label="MAME",
+            outcome=RESULT_NETWORK_FAILURE,
+            message="Unable to fetch the Pleasuredome MAME inventory.",
+            details=[str(error)],
+        )
 
-    logger.progress("MAME: parsing inventory...")
+    logger.report_progress(
+        source="mame",
+        phase="parsing_inventory",
+        message="Parsing MAME inventory entries...",
+    )
     logger.log("Parsing MAME inventory...")
     inventory = parse_mame_inventory(html)
 
@@ -866,10 +927,22 @@ def run_mame(logger, sources_dir, state_dir, project_root):
         count = sum(1 for entry in inventory["entries"] if entry["category"] == category)
         logger.log(f"  {category}: {count}")
 
+    logger.report_progress(
+        source="mame",
+        phase="saving_inventory",
+        message="Saving the refreshed MAME inventory...",
+    )
+
     write_mame_inventory_json(inventory_json, inventory)
     logger.log(f"Created/updated: {inventory_json}")
 
-    deploy_selected_mame_entries(
+    logger.report_progress(
+        source="mame",
+        phase="processing_selections",
+        message="Preparing selected MAME DATs...",
+    )
+
+    return deploy_selected_mame_entries(
         project_root=project_root,
         sources_dir=sources_dir,
         state_dir=state_dir,
