@@ -9,6 +9,7 @@ from urllib.parse import quote, unquote, urlparse
 from . import __version__
 from .utils import safe_folder_name, unquote_yaml_value
 from .yaml_utils import METADATA_KEYS, load_yaml, remove_metadata_keys
+from .result import RESULT_COMPLETED, SourceResult
 
 
 class HBMameDeploymentError(Exception):
@@ -243,7 +244,27 @@ def obtain_selected_hbmame_archives(selected, entries_by_name, archive_root, log
     logger.log("")
     logger.log("Obtaining selected HBMAME DAT ZIP archives...")
 
-    for name in selected:
+    total_entries = len(selected)
+
+    if total_entries:
+        logger.report_progress(
+            source="hbmame",
+            phase="obtaining_archives",
+            current=0,
+            total=total_entries,
+            message=f"Preparing {total_entries} selected HBMAME archives...",
+        )
+
+    for index, name in enumerate(selected, start=1):
+        logger.report_progress(
+            source="hbmame",
+            phase="obtaining_archives",
+            current=index - 1,
+            total=total_entries,
+            item=name,
+            message=f"Checking archive {index}/{total_entries}: {name}",
+        )
+
         entry = entries_by_name.get(name)
 
         if entry is None:
@@ -306,6 +327,15 @@ def obtain_selected_hbmame_archives(selected, entries_by_name, archive_root, log
 
         archive_paths[name] = destination
 
+        logger.report_progress(
+            source="hbmame",
+            phase="obtaining_archives",
+            current=index,
+            total=total_entries,
+            item=name,
+            message=f"Archive ready: {name}",
+        )
+
     return archive_paths
 
 
@@ -367,12 +397,21 @@ def deploy_selected_hbmame_entries(project_root, sources_dir, state_dir, logger)
     if not selected:
         logger.log("No HBMAME DAT entries selected for download.")
         logger.log("Edit config/sources/hbmame.yaml and move entries into download.")
-        return
+        return SourceResult(
+            source_name="hbmame",
+            source_label="HBMAME",
+            outcome=RESULT_COMPLETED,
+            message="No HBMAME DAT entries selected for processing.",
+        )
 
     inventory = load_hbmame_inventory(inventory_json)
     entries_by_name = inventory_entries_by_matching_key(inventory)
 
-    logger.progress("HBMAME: obtaining selected archives...")
+    logger.report_progress(
+        source="hbmame",
+        phase="preparing_archives",
+        message="Preparing selected HBMAME archive acquisition...",
+    )
 
     archive_paths = obtain_selected_hbmame_archives(
         selected=selected,
@@ -381,7 +420,16 @@ def deploy_selected_hbmame_entries(project_root, sources_dir, state_dir, logger)
         logger=logger,
     )
 
-    logger.progress("HBMAME: deploying DATs...")
+    total_entries = len(selected)
+
+    logger.report_progress(
+        source="hbmame",
+        phase="deploying_dats",
+        current=0,
+        total=total_entries,
+        message=f"Preparing to deploy {total_entries} HBMAME DAT entries...",
+    )
+
     logger.log("")
     logger.log("Deploying HBMAME DATs to RomVault...")
     logger.log(f"Destination root: {hbmame_root}")
@@ -393,10 +441,22 @@ def deploy_selected_hbmame_entries(project_root, sources_dir, state_dir, logger)
         logger.log("Safety cleanup disabled for HBMAME deployment.")
         logger.log("Existing files in the HBMAME DatRoot folder will not be removed.")
 
-    for name, selection in selected.items():
+    for index, (name, selection) in enumerate(selected.items(), start=1):
         zip_path = archive_paths[name]
 
         deploy_name = selection.get("matched_name", name)
+
+        logger.report_progress(
+            source="hbmame",
+            phase="deploying_dats",
+            current=index - 1,
+            total=total_entries,
+            item=deploy_name,
+            message=(
+                f"Extracting DAT entry {index}/{total_entries}: "
+                f"{deploy_name}"
+            ),
+        )
 
         if is_hbmame_update_category(selection["category"]):
             destination_folder = hbmame_root / deploy_name
@@ -414,7 +474,20 @@ def deploy_selected_hbmame_entries(project_root, sources_dir, state_dir, logger)
 
         logger.log(f"  Extracted files: {extracted_count}")
 
-    logger.progress("HBMAME: applying archive retention policy...")
+        logger.report_progress(
+            source="hbmame",
+            phase="deploying_dats",
+            current=index,
+            total=total_entries,
+            item=deploy_name,
+            message=f"DAT entry deployed: {deploy_name}",
+        )
+
+    logger.report_progress(
+        source="hbmame",
+        phase="pruning_archives",
+        message="Applying HBMAME archive retention policy...",
+    )
 
     keep_versions = load_keep_versions(config_path)
 
@@ -428,4 +501,11 @@ def deploy_selected_hbmame_entries(project_root, sources_dir, state_dir, logger)
         archive_root=archive_root,
         keep_versions=keep_versions,
         logger=logger,
+    )
+
+    return SourceResult(
+        source_name="hbmame",
+        source_label="HBMAME",
+        outcome=RESULT_COMPLETED,
+        message="HBMAME completed successfully.",
     )

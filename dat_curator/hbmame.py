@@ -5,7 +5,11 @@ from html.parser import HTMLParser
 from urllib.parse import urljoin
 
 from . import __version__
-from .result import RESULT_REVIEW_REQUIRED, SourceResult
+from .result import (
+    RESULT_NETWORK_FAILURE,
+    RESULT_REVIEW_REQUIRED,
+    SourceResult,
+)
 from .hbmame_deploy import deploy_selected_hbmame_entries
 from .yaml_utils import yaml_quote
 
@@ -600,7 +604,13 @@ def run_hbmame(logger, sources_dir, state_dir, project_root):
         print("  Delete config/sources/hbmame_changes.yaml")
         print("  Run dat-curator hbmame again")
 
-        return
+        return SourceResult(
+            source_name="hbmame",
+            source_label="HBMAME",
+            outcome=RESULT_REVIEW_REQUIRED,
+            message="Initial HBMAME configuration requires review.",
+            details=[str(hbmame_yaml), str(changes_yaml)],
+        )
 
     if changes_yaml.exists():
         message = f"Review and delete this file before running again: {changes_yaml}"
@@ -616,10 +626,18 @@ def run_hbmame(logger, sources_dir, state_dir, project_root):
         )
 
     if not hbmame_setup_complete(hbmame_yaml):
-        logger.progress("HBMAME: generating inventory...")
+        logger.report_progress(
+            source="hbmame",
+            phase="generating_inventory",
+            message="Preparing the initial HBMAME inventory...",
+        )
         logger.log("Generating HBMAME inventory using configured folder policy...")
 
-        logger.progress("HBMAME: fetching inventory...")
+        logger.report_progress(
+            source="hbmame",
+            phase="fetching_inventory",
+            message="Fetching the Pleasuredome HBMAME inventory...",
+        )
 
         try:
             html = fetch_hbmame_index_page()
@@ -627,18 +645,41 @@ def run_hbmame(logger, sources_dir, state_dir, project_root):
             logger.log("Unable to fetch Pleasuredome HBMAME Sets & Datfiles page.")
             logger.log("The site may be temporarily unavailable. Try again later.")
             logger.log(f"Error: {error}")
-            return
+            return SourceResult(
+                source_name="hbmame",
+                source_label="HBMAME",
+                outcome=RESULT_NETWORK_FAILURE,
+                message="Unable to fetch the Pleasuredome HBMAME inventory.",
+                details=[str(error)],
+            )
 
-        logger.progress("HBMAME: parsing inventory...")
+        logger.report_progress(
+            source="hbmame",
+            phase="parsing_inventory",
+            message="Parsing HBMAME inventory entries...",
+        )
+
         inventory = parse_hbmame_inventory(html)
 
         logger.log(f"HBMAME supported DAT entries: {len(inventory['entries'])}")
         logger.log(f"HBMAME unsupported links: {len(inventory['unsupported_links'])}")
 
+        logger.report_progress(
+            source="hbmame",
+            phase="saving_inventory",
+            message="Saving the initial HBMAME inventory...",
+        )
+
         write_hbmame_inventory_json(inventory_json, inventory)
         logger.log(f"Created/updated: {inventory_json}")
 
         strip_versions = read_hbmame_strip_versions_setting(hbmame_yaml)
+
+        logger.report_progress(
+            source="hbmame",
+            phase="preparing_review",
+            message="Preparing HBMAME selections for initial review...",
+        )
 
         write_first_run_hbmame_yaml(
             path=hbmame_yaml,
@@ -659,9 +700,19 @@ def run_hbmame(logger, sources_dir, state_dir, project_root):
         print("  Delete config/sources/hbmame_changes.yaml")
         print("  Run dat-curator hbmame again")
 
-        return
+        return SourceResult(
+            source_name="hbmame",
+            source_label="HBMAME",
+            outcome=RESULT_REVIEW_REQUIRED,
+            message="Generated HBMAME inventory requires initial review.",
+            details=[str(hbmame_yaml), str(changes_yaml)],
+        )
 
-    logger.progress("HBMAME: fetching inventory...")
+    logger.report_progress(
+        source="hbmame",
+        phase="fetching_inventory",
+        message="Fetching the Pleasuredome HBMAME inventory...",
+    )
     logger.log("Fetching Pleasuredome HBMAME Sets & Datfiles page...")
 
     try:
@@ -670,9 +721,19 @@ def run_hbmame(logger, sources_dir, state_dir, project_root):
         logger.log("Unable to fetch Pleasuredome HBMAME Sets & Datfiles page.")
         logger.log("The site may be temporarily unavailable. Try again later.")
         logger.log(f"Error: {error}")
-        return
+        return SourceResult(
+            source_name="hbmame",
+            source_label="HBMAME",
+            outcome=RESULT_NETWORK_FAILURE,
+            message="Unable to fetch the Pleasuredome HBMAME inventory.",
+            details=[str(error)],
+        )
 
-    logger.progress("HBMAME: parsing inventory...")
+    logger.report_progress(
+        source="hbmame",
+        phase="parsing_inventory",
+        message="Parsing HBMAME inventory entries...",
+    )
     logger.log("Parsing HBMAME inventory...")
     inventory = parse_hbmame_inventory(html)
 
@@ -689,10 +750,22 @@ def run_hbmame(logger, sources_dir, state_dir, project_root):
         count = sum(1 for entry in inventory["entries"] if entry["category"] == category)
         logger.log(f"  {category}: {count}")
 
+    logger.report_progress(
+        source="hbmame",
+        phase="saving_inventory",
+        message="Saving the refreshed HBMAME inventory...",
+    )
+
     write_hbmame_inventory_json(inventory_json, inventory)
     logger.log(f"Created/updated: {inventory_json}")
 
-    deploy_selected_hbmame_entries(
+    logger.report_progress(
+        source="hbmame",
+        phase="processing_selections",
+        message="Preparing selected HBMAME DATs...",
+    )
+
+    return deploy_selected_hbmame_entries(
         project_root=project_root,
         sources_dir=sources_dir,
         state_dir=state_dir,
