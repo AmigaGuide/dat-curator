@@ -9,6 +9,11 @@ from .nonmame_deploy import (
     normalise_nonmame_entry_name,
 )
 from .yaml_utils import yaml_quote
+from .result import (
+    RESULT_NETWORK_FAILURE,
+    RESULT_REVIEW_REQUIRED,
+    SourceResult,
+)
 
 
 NONMAME_INDEX_URL = "https://pleasuredome.github.io/pleasuredome/nonmame/index.html"
@@ -252,9 +257,32 @@ def parse_nonmame_inventory(index_html, logger):
     entries = []
     unsupported_links = []
 
-    logger.log(f"NonMAME categories found: {len(categories)}")
+    total_categories = len(categories)
 
-    for category in categories:
+    logger.log(f"NonMAME categories found: {total_categories}")
+
+    if total_categories:
+        logger.report_progress(
+            source="nonmame",
+            phase="checking_categories",
+            current=0,
+            total=total_categories,
+            message=f"Preparing to check {total_categories} NonMAME categories...",
+        )
+
+    for index, category in enumerate(categories, start=1):
+        logger.report_progress(
+            source="nonmame",
+            phase="checking_categories",
+            current=index - 1,
+            total=total_categories,
+            item=category["name"],
+            message=(
+                f"Checking category {index}/{total_categories}: "
+                f"{category['name']}"
+            ),
+        )
+
         logger.log(f"  Parsing category: {category['name']}")
 
         try:
@@ -262,7 +290,14 @@ def parse_nonmame_inventory(index_html, logger):
         except OSError as error:
             logger.log(f"  Failed to fetch category page: {category['url']}")
             logger.log(f"  Error: {error}")
-            continue
+            logger.log(
+                "NonMAME inventory processing stopped to prevent "
+                "an incomplete inventory from being saved."
+            )
+            raise OSError(
+                f"Unable to fetch NonMAME category "
+                f"'{category['name']}': {error}"
+            ) from error
 
         category_entries, category_unsupported = parse_nonmame_category_entries(
             category,
@@ -273,6 +308,15 @@ def parse_nonmame_inventory(index_html, logger):
 
         entries.extend(category_entries)
         unsupported_links.extend(category_unsupported)
+
+        logger.report_progress(
+            source="nonmame",
+            phase="checking_categories",
+            current=index,
+            total=total_categories,
+            item=category["name"],
+            message=f"Category processed: {category['name']}",
+        )
 
     return {
         "source": {
@@ -407,9 +451,18 @@ def run_nonmame(logger, sources_dir, state_dir, project_root):
     if changes_yaml.exists():
         logger.log("NonMAME changes gate detected.")
         logger.log(f"Review and delete this file before running again: {changes_yaml}")
-        return
+        return SourceResult(
+            source_name="nonmame",
+            source_label="NonMAME",
+            outcome=RESULT_REVIEW_REQUIRED,
+            message=f"Review and delete this file before running again: {changes_yaml}",
+        )
 
-    logger.progress("NonMAME: fetching inventory...")
+    logger.report_progress(
+        source="nonmame",
+        phase="fetching_inventory",
+        message="Fetching the Pleasuredome NonMAME index...",
+    )
     logger.log("Fetching Pleasuredome NonMAME index page...")
 
     try:
@@ -418,19 +471,56 @@ def run_nonmame(logger, sources_dir, state_dir, project_root):
         logger.log("Unable to fetch Pleasuredome NonMAME index page.")
         logger.log("The site may be temporarily unavailable. Try again later.")
         logger.log(f"Error: {error}")
-        return
+        return SourceResult(
+            source_name="nonmame",
+            source_label="NonMAME",
+            outcome=RESULT_NETWORK_FAILURE,
+            message="Unable to fetch the Pleasuredome NonMAME index.",
+            details=[str(error)],
+        )
 
-    logger.progress("NonMAME: parsing inventory...")
+    logger.report_progress(
+        source="nonmame",
+        phase="parsing_inventory",
+        message="Discovering NonMAME categories...",
+    )
     logger.log("Parsing NonMAME inventory...")
-    inventory = parse_nonmame_inventory(index_html, logger)
+
+    try:
+        inventory = parse_nonmame_inventory(index_html, logger)
+    except OSError as error:
+        logger.log(f"NonMAME inventory could not be completed: {error}")
+
+        return SourceResult(
+            source_name="nonmame",
+            source_label="NonMAME",
+            outcome=RESULT_NETWORK_FAILURE,
+            message=(
+                "Unable to retrieve all NonMAME category pages. "
+                "The existing inventory has been preserved."
+            ),
+            details=[str(error)],
+        )
 
     logger.log(f"NonMAME supported DAT entries: {len(inventory['entries'])}")
     logger.log(f"NonMAME unsupported links: {len(inventory['unsupported_links'])}")
+
+    logger.report_progress(
+        source="nonmame",
+        phase="saving_inventory",
+        message="Saving the NonMAME inventory...",
+    )
 
     write_nonmame_inventory_json(inventory_json, inventory)
     logger.log(f"Created/updated: {inventory_json}")
 
     if not nonmame_yaml.exists():
+        logger.report_progress(
+            source="nonmame",
+            phase="preparing_review",
+            message="Preparing NonMAME selections for initial review...",
+        )
+
         write_first_run_nonmame_yaml(nonmame_yaml, inventory)
         write_first_run_nonmame_changes_yaml(changes_yaml, inventory)
 
@@ -443,9 +533,21 @@ def run_nonmame(logger, sources_dir, state_dir, project_root):
         print("  Move wanted DAT entries from skip to download")
         print("  Delete config/sources/nonmame_changes.yaml")
         print("  Run dat-curator nonmame")
-        return
+        return SourceResult(
+            source_name="nonmame",
+            source_label="NonMAME",
+            outcome=RESULT_REVIEW_REQUIRED,
+            message="Generated NonMAME inventory requires initial review.",
+            details=[str(nonmame_yaml), str(changes_yaml)],
+        )
 
-    deploy_selected_nonmame_entries(
+    logger.report_progress(
+        source="nonmame",
+        phase="processing_selections",
+        message="Preparing selected NonMAME DATs...",
+    )
+
+    return deploy_selected_nonmame_entries(
         project_root=project_root,
         sources_dir=sources_dir,
         state_dir=state_dir,

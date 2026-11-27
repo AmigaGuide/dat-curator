@@ -9,6 +9,7 @@ import re
 from . import __version__
 from .utils import safe_folder_name, unquote_yaml_value
 from .yaml_utils import load_yaml, remove_metadata_keys
+from .result import RESULT_COMPLETED, SourceResult
 
 
 class NonMameDeploymentError(Exception):
@@ -191,11 +192,12 @@ def parse_nonmame_download_mappings(nonmame_yaml):
 
 
 def flatten_download_mappings(grouped):
+    """Preserve selections using category and DAT name together."""
     selected = {}
 
     for category, entries in grouped.items():
         for name, destination in entries.items():
-            selected[name] = {
+            selected[(category, name)] = {
                 "category": category,
                 "destination": destination,
             }
@@ -270,8 +272,31 @@ def obtain_selected_nonmame_archives(selected, entries_by_name, archive_root, lo
     logger.log("")
     logger.log("Obtaining selected NonMAME DAT ZIP archives...")
 
-    for name, selection in selected.items():
-        category = selection["category"]
+    total_entries = len(selected)
+
+    if total_entries:
+        logger.report_progress(
+            source="nonmame",
+            phase="obtaining_archives",
+            current=0,
+            total=total_entries,
+            message=f"Preparing {total_entries} selected NonMAME archives...",
+        )
+
+    for index, ((category, name), selection) in enumerate(
+        selected.items(), start=1
+    ):
+        logger.report_progress(
+            source="nonmame",
+            phase="obtaining_archives",
+            current=index - 1,
+            total=total_entries,
+            item=f"{category} / {name}",
+            message=(
+                f"Checking archive {index}/{total_entries}: "
+                f"{category} / {name}"
+            ),
+        )
         stable_name = normalise_nonmame_entry_name(name)
         entry = entries_by_name.get((category, stable_name))
 
@@ -324,6 +349,15 @@ def obtain_selected_nonmame_archives(selected, entries_by_name, archive_root, lo
 
         archive_paths[(category, name)] = destination
 
+        logger.report_progress(
+            source="nonmame",
+            phase="obtaining_archives",
+            current=index,
+            total=total_entries,
+            item=f"{category} / {name}",
+            message=f"Archive ready: {category} / {name}",
+        )
+
     return archive_paths
 
 
@@ -359,12 +393,21 @@ def deploy_selected_nonmame_entries(project_root, sources_dir, state_dir, logger
     if not selected:
         logger.log("No NonMAME DAT entries selected for download.")
         logger.log("Edit config/sources/nonmame.yaml and move entries into download.")
-        return
+        return SourceResult(
+            source_name="nonmame",
+            source_label="NonMAME",
+            outcome=RESULT_COMPLETED,
+            message="No NonMAME DAT entries selected for processing.",
+        )
 
     inventory = load_nonmame_inventory(inventory_json)
     entries_by_name = inventory_entries_by_name(inventory)
 
-    logger.progress("NonMAME: obtaining selected archives...")
+    logger.report_progress(
+        source="nonmame",
+        phase="preparing_archives",
+        message="Preparing selected NonMAME archive acquisition...",
+    )
 
     archive_paths = obtain_selected_nonmame_archives(
         selected=selected,
@@ -373,16 +416,35 @@ def deploy_selected_nonmame_entries(project_root, sources_dir, state_dir, logger
         logger=logger,
     )
 
-    logger.progress("NonMAME: applying archive retention policy...")
+    total_entries = len(selected)
+
+    logger.report_progress(
+        source="nonmame",
+        phase="pruning_archives",
+        current=0,
+        total=total_entries,
+        message=f"Preparing archive retention for {total_entries} NonMAME collections...",
+    )
+
     logger.log("")
     logger.log(
         "Applying NonMAME archive retention policy "
         f"(keep_versions={config['keep_versions']})"
     )
 
-    for name, selection in selected.items():
-        category = selection["category"]
+    for index, ((category, name), selection) in enumerate(
+        selected.items(), start=1
+    ):
         stable_name = normalise_nonmame_entry_name(name)
+
+        logger.report_progress(
+            source="nonmame",
+            phase="pruning_archives",
+            current=index - 1,
+            total=total_entries,
+            item=f"{category} / {name}",
+            message=f"Checking archive retention {index}/{total_entries}: {category} / {name}",
+        )
 
         archive_folder = archive_folder_for_entry(
             archive_root=archive_root,
@@ -396,7 +458,23 @@ def deploy_selected_nonmame_entries(project_root, sources_dir, state_dir, logger
             logger=logger,
         )
 
-    logger.progress("NonMAME: deploying DATs...")
+        logger.report_progress(
+            source="nonmame",
+            phase="pruning_archives",
+            current=index,
+            total=total_entries,
+            item=f"{category} / {name}",
+            message=f"Archive retention checked: {category} / {name}",
+        )
+
+    logger.report_progress(
+        source="nonmame",
+        phase="deploying_dats",
+        current=0,
+        total=total_entries,
+        message=f"Preparing to deploy {total_entries} NonMAME DAT entries...",
+    )
+
     logger.log("")
     logger.log("Deploying NonMAME DATs to RomVault...")
     logger.log(f"Destination root: {nonmame_root}")
@@ -408,9 +486,19 @@ def deploy_selected_nonmame_entries(project_root, sources_dir, state_dir, logger
         logger.log("Safety cleanup disabled for NonMAME deployment.")
         logger.log("Existing files in the NonMAME DatRoot folder will not be removed.")
 
-    for name, selection in selected.items():
-        category = selection["category"]
+    for index, ((category, name), selection) in enumerate(
+        selected.items(), start=1
+    ):
         zip_path = archive_paths[(category, name)]
+
+        logger.report_progress(
+            source="nonmame",
+            phase="deploying_dats",
+            current=index - 1,
+            total=total_entries,
+            item=f"{category} / {name}",
+            message=f"Extracting DAT entry {index}/{total_entries}: {category} / {name}",
+        )
 
         destination_folder = (
             nonmame_root
@@ -428,3 +516,19 @@ def deploy_selected_nonmame_entries(project_root, sources_dir, state_dir, logger
         )
 
         logger.log(f"  Extracted files: {extracted_count}")
+
+        logger.report_progress(
+            source="nonmame",
+            phase="deploying_dats",
+            current=index,
+            total=total_entries,
+            item=f"{category} / {name}",
+            message=f"DAT entry deployed: {category} / {name}",
+        )
+
+    return SourceResult(
+        source_name="nonmame",
+        source_label="NonMAME",
+        outcome=RESULT_COMPLETED,
+        message="NonMAME completed successfully.",
+    )
