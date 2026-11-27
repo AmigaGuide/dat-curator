@@ -4393,10 +4393,7 @@ class DatCuratorGUI:
                     total = details["total"]
 
                     self.batch_current_label.configure(
-                        text=(
-                            f"Current source — {label} "
-                            f"({index} of {total})"
-                        )
+                        text=f"Processing source {index} of {total} — {label}"
                     )
 
                     self.batch_active_source = name
@@ -4460,11 +4457,21 @@ class DatCuratorGUI:
                         if item and item not in message:
                             description = f"{item} — {message}"
 
-                        self.batch_current_detail.configure(
-                            text=(
-                                f"{current} of {total} — "
-                                f"{description}"
+                        if (
+                            source_name == "redump"
+                            and details.get("phase") in (
+                                "checking_systems",
+                                "checking_bios",
                             )
+                        ):
+                            progress_text = description
+                        else:
+                            progress_text = (
+                                f"{current} of {total} — {description}"
+                            )
+
+                        self.batch_current_detail.configure(
+                            text=progress_text
                         )
 
                 elif event_type == "source_finished":
@@ -4500,7 +4507,7 @@ class DatCuratorGUI:
                     self.batch_overall_label.configure(
                         text=(
                             f"Overall progress — "
-                            f"{completed} of {total} completed"
+                            f"{completed} of {total} sources completed"
                         )
                     )
 
@@ -4533,7 +4540,7 @@ class DatCuratorGUI:
                     self.batch_overall_label.configure(
                         text=(
                             f"Overall progress — "
-                            f"{completed} of {total} completed"
+                            f"{completed} of {total} sources completed"
                         )
                     )
                     self.batch_overall_bar.set(
@@ -4720,7 +4727,7 @@ class DatCuratorGUI:
 
         overall_label = ctk.CTkLabel(
             content,
-            text=f"Overall progress — 0 of {len(enabled_sources)} completed",
+            text=f"Overall progress — 0 of {len(enabled_sources)} sources completed",
             font=ctk.CTkFont(size=16, weight="bold"),
             anchor="w",
         )

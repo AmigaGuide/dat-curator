@@ -946,8 +946,10 @@ def process_selected_redump_entries(redump_yaml, inventory, project_root, logger
             current=index - 1,
             total=total_entries,
             item=system,
+
             message=(
-                f"Checking System {index}/{len(sorted_systems)}: {system}"
+                f"Checking entry {index}/{total_entries} "
+                f"(System): {system}"
             ),
         )
 
@@ -1051,7 +1053,8 @@ def process_selected_redump_entries(redump_yaml, inventory, project_root, logger
             total=total_entries,
             item=bios,
             message=(
-                f"Checking BIOS {index}/{len(sorted_bios)}: {bios}"
+                f"Checking entry {len(sorted_systems) + index}/{total_entries} "
+                f"(BIOS): {bios}"
             ),
         )
 
