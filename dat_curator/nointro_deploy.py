@@ -491,11 +491,40 @@ def prepare_supplemental_archives(
     """
     prepared = {}
 
-    for entry in selected_entries:
-        if entry.get("source") == "love_pack":
-            continue
+    supplemental_entries = [
+        entry
+        for entry in selected_entries
+        if entry.get("source") != "love_pack"
+    ]
 
+    total_entries = len(supplemental_entries)
+
+    if total_entries:
+        logger.report_progress(
+            source="nointro",
+            phase="preparing_supplemental_archives",
+            current=0,
+            total=total_entries,
+            message=(
+                f"Preparing {total_entries} selected "
+                "No-Intro supplemental archives..."
+            ),
+        )
+
+    for index, entry in enumerate(supplemental_entries, start=1):
         system_name = entry.get("system_name", "Unknown")
+
+        logger.report_progress(
+            source="nointro",
+            phase="preparing_supplemental_archives",
+            current=index - 1,
+            total=total_entries,
+            item=system_name,
+            message=(
+                f"Checking supplemental archive "
+                f"{index}/{total_entries}: {system_name}"
+            ),
+        )
         version = entry.get("version") or "unknown"
 
         logger.log(
@@ -521,6 +550,15 @@ def prepare_supplemental_archives(
         else:
             logger.log(f"  Reusing existing archive: {archive_path}")
 
+        logger.report_progress(
+            source="nointro",
+            phase="preparing_supplemental_archives",
+            current=index,
+            total=total_entries,
+            item=system_name,
+            message=f"Supplemental archive ready: {system_name}",
+        )
+
     return prepared
 
 
@@ -535,12 +573,14 @@ def deploy_selected_nointro_platforms(
     inventory_json = state_dir / "nointro_inventory.json"
 
     if not nointro_yaml.exists():
-        logger.log("No-Intro deployment skipped: nointro.yaml does not exist.")
-        return False
+        raise NointroDeploymentError(
+            f"No-Intro configuration file is missing: {nointro_yaml}"
+        )
 
     if not inventory_json.exists():
-        logger.log("No-Intro deployment skipped: nointro_inventory.json does not exist.")
-        return False
+        raise NointroDeploymentError(
+            f"No-Intro inventory file is missing: {inventory_json}"
+        )
 
     downloads = parse_simple_nested_yaml(nointro_yaml, "download")
     destinations = parse_destinations_yaml(nointro_yaml)
@@ -576,9 +616,20 @@ def deploy_selected_nointro_platforms(
                 f"  Missing: {selection['section']} / "
                 f"{selection.get('subcategory') or '-'} / {selection['system_name']}"
             )
-        return False
+        raise NointroDeploymentError(
+            f"{len(missing)} selected No-Intro DAT(s) "
+            "could not be found in the current inventory. "
+            "Deployment cancelled."
+        )
 
-    logger.progress(f"No-Intro: {len(selected_entries)} selected DATs ready for deployment.")
+    total_entries = len(selected_entries)
+
+    logger.report_progress(
+        source="nointro",
+        phase="preparing_deployment",
+        message=f"Preparing {total_entries} selected No-Intro DATs...",
+    )
+
     love_pack_path = latest_love_pack_from_inventory(entries, project_root)
 
     config_path = project_root / "config" / "config.yaml"
@@ -671,8 +722,10 @@ def deploy_selected_nointro_platforms(
             / "supplemental"
         )
 
-        logger.progress(
-            "No-Intro: preparing supplemental archives..."
+        logger.report_progress(
+            source="nointro",
+            phase="checking_supplemental_archives",
+            message="Checking selected No-Intro supplemental archives...",
         )
 
         prepared_supplementals = prepare_supplemental_archives(
@@ -704,7 +757,26 @@ def deploy_selected_nointro_platforms(
     logger.log(f"Selected No-Intro DATs: {len(selected_entries)}")
     logger.log(f"Destination root: {nointro_root}")
 
-    for entry in selected_entries:
+    logger.report_progress(
+        source="nointro",
+        phase="deploying_dats",
+        current=0,
+        total=total_entries,
+        message=f"Preparing to deploy {total_entries} No-Intro DAT entries...",
+    )
+
+    for index, entry in enumerate(selected_entries, start=1):
+        name = entry.get("system_name") or "Unknown"
+        section = entry.get("section") or "Unknown"
+
+        logger.report_progress(
+            source="nointro",
+            phase="deploying_dats",
+            current=index - 1,
+            total=total_entries,
+            item=f"{section} / {name}",
+            message=f"Deploying DAT {index}/{total_entries}: {name}",
+        )
         destination = destination_for_entry(entry, destinations)
         destination_folder = nointro_root / destination
 
@@ -738,6 +810,15 @@ def deploy_selected_nointro_platforms(
                 destination_folder=destination_folder,
                 logger=logger,
             )
+
+        logger.report_progress(
+            source="nointro",
+            phase="deploying_dats",
+            current=index,
+            total=total_entries,
+            item=f"{section} / {name}",
+            message=f"DAT deployed: {name}",
+        )
 
     logger.log("No-Intro deployment completed successfully.")
     return True

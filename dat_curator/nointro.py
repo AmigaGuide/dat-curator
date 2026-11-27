@@ -14,6 +14,8 @@ from .result import (
     RESULT_REVIEW_REQUIRED,
     REVIEW_REASON_TERMS_ACCEPTANCE,
     SourceResult,
+    RESULT_ARCHIVE_FAILURE,
+    RESULT_COMPLETED,
 )
 from .nointro_deploy import deploy_selected_nointro_platforms, load_nointro_config
 from .yaml_utils import yaml_quote, load_yaml
@@ -1130,13 +1132,37 @@ def run_nointro(logger, sources_dir, state_dir, project_root):
         pending_inventory_json.replace(inventory_json)
         logger.log(f"Accepted pending No-Intro inventory: {inventory_json}")
 
-    logger.progress("No-Intro: checking for new Love Packs...")
+    logger.report_progress(
+        source="nointro",
+        phase="checking_love_packs",
+        message="Checking for new No-Intro Love Packs...",
+    )
 
     incoming_love_packs = sorted(
         incoming_dir.glob(LOVE_PACK_PATTERN)
     )
 
-    for incoming_path in incoming_love_packs:
+    total_packs = len(incoming_love_packs)
+
+    if total_packs:
+        logger.report_progress(
+            source="nointro",
+            phase="ingesting_love_packs",
+            current=0,
+            total=total_packs,
+            message=f"Preparing to ingest {total_packs} Love Pack archive(s)...",
+        )
+
+    for index, incoming_path in enumerate(incoming_love_packs, start=1):
+        logger.report_progress(
+            source="nointro",
+            phase="ingesting_love_packs",
+            current=index - 1,
+            total=total_packs,
+            item=incoming_path.name,
+            message=f"Ingesting Love Pack {index}/{total_packs}: {incoming_path.name}",
+        )
+
         logger.log(f"Ingesting No-Intro Love Pack: {incoming_path.name}")
 
         try:
@@ -1159,7 +1185,20 @@ def run_nointro(logger, sources_dir, state_dir, project_root):
 
         logger.log(f"Archived No-Intro Love Pack: {archived_path}")
 
-    logger.progress("No-Intro: selecting archived Love Pack...")
+        logger.report_progress(
+            source="nointro",
+            phase="ingesting_love_packs",
+            current=index,
+            total=total_packs,
+            item=incoming_path.name,
+            message=f"Love Pack archived: {incoming_path.name}",
+        )
+
+    logger.report_progress(
+        source="nointro",
+        phase="selecting_love_pack",
+        message="Selecting the latest archived No-Intro Love Pack...",
+    )
 
     try:
         latest_love_pack = find_latest_love_pack(archive_root)
@@ -1179,8 +1218,20 @@ def run_nointro(logger, sources_dir, state_dir, project_root):
 
     if latest_love_pack:
         logger.log(f"Using No-Intro Love Pack: {latest_love_pack}")
-        logger.progress("No-Intro: parsing Love Pack...")
+        logger.report_progress(
+            source="nointro",
+            phase="parsing_love_pack",
+            message=f"Parsing Love Pack: {latest_love_pack.name}",
+            item=latest_love_pack.name,
+        )
         love_pack_entries = parse_love_pack_zip(latest_love_pack)
+
+        logger.report_progress(
+            source="nointro",
+            phase="love_pack_parsed",
+            message=f"Parsed {len(love_pack_entries)} DAT entries from the Love Pack.",
+            item=latest_love_pack.name,
+        )
     else:
         logger.progress("No-Intro: Love Pack not found.")
         logger.log("Error: No-Intro Love Pack ZIP archive not found.")
@@ -1200,7 +1251,16 @@ def run_nointro(logger, sources_dir, state_dir, project_root):
         logger.log("")
         logger.log("Then run:")
         logger.log("  python -m dat_curator nointro")
-        return
+        return SourceResult(
+            source_name="nointro",
+            source_label="No-Intro",
+            outcome=RESULT_ARCHIVE_FAILURE,
+            message="No-Intro Love Pack archive not found.",
+            details=[
+                f"Expected incoming folder: {incoming_dir}",
+                f"Love Pack download page: {NOINTRO_DAILY_URL}",
+            ],
+        )
 
     datomatic_entries = []
     special_entries = []
@@ -1217,7 +1277,12 @@ def run_nointro(logger, sources_dir, state_dir, project_root):
         )
 
         datomatic_session = NointroSession(cookie_path)
-        logger.progress("No-Intro: fetching DAT-o-MATIC inventory...")
+
+        logger.report_progress(
+            source="nointro",
+            phase="fetching_datomatic_inventory",
+            message="Fetching the DAT-o-MATIC supplemental inventory...",
+        )
         logger.log("Fetching No-Intro DAT-o-MATIC download page...")
         cache_path = (
             project_root
@@ -1245,7 +1310,12 @@ def run_nointro(logger, sources_dir, state_dir, project_root):
                 "Retrieved fresh DAT-o-MATIC Downloads page."
             )
 
-        logger.progress("No-Intro: parsing DAT-o-MATIC inventory...")
+        logger.report_progress(
+            source="nointro",
+            phase="parsing_datomatic_inventory",
+            message="Parsing the DAT-o-MATIC platform inventory...",
+        )
+
         logger.log("Parsing No-Intro platform inventory...")
         datomatic_entries = parse_nointro_inventory(html)
 
@@ -1271,7 +1341,11 @@ def run_nointro(logger, sources_dir, state_dir, project_root):
                 details=[message],
             )
 
-        logger.progress("No-Intro: comparing Love Pack with DAT-o-MATIC...")
+        logger.report_progress(
+            source="nointro",
+            phase="comparing_supplemental_inventory",
+            message="Comparing DAT-o-MATIC supplemental entries with the Love Pack...",
+        )
         missing_special_entries = filter_special_entries_not_in_love_pack(
             special_entries,
             love_pack_entries,
@@ -1300,6 +1374,13 @@ def run_nointro(logger, sources_dir, state_dir, project_root):
 
     combined_entries = love_pack_entries + missing_special_entries
     love_pack_name = latest_love_pack.name
+
+    logger.report_progress(
+        source="nointro",
+        phase="comparing_inventory",
+        message="Comparing the current No-Intro inventory with saved state...",
+    )
+
     current_summary = inventory_summary(combined_entries, love_pack_name)
 
     if inventory_json.exists():
@@ -1316,6 +1397,12 @@ def run_nointro(logger, sources_dir, state_dir, project_root):
                 current_summary=current_summary,
             )
 
+            logger.report_progress(
+                source="nointro",
+                phase="saving_pending_inventory",
+                message="Saving changed No-Intro inventory for review...",
+            )
+
             write_nointro_inventory_json(
                 inventory_json=pending_inventory_json,
                 entries=combined_entries,
@@ -1325,13 +1412,27 @@ def run_nointro(logger, sources_dir, state_dir, project_root):
                 f"Created pending inventory: {pending_inventory_json}"
             )
 
-            logger.progress("No-Intro: review required before deployment.")
+            logger.report_progress(
+                source="nointro",
+                phase="review_required",
+                message="No-Intro inventory changes require review before deployment.",
+            )
             logger.log("No-Intro inventory changes detected.")
             logger.log(f"Added platforms: {added_count}")
             logger.log(f"Removed platforms: {removed_count}")
             logger.log(f"Created review gate: {changes_yaml}")
             logger.log("Deployment skipped until changes are reviewed.")
-            return
+            return SourceResult(
+                source_name="nointro",
+                source_label="No-Intro",
+                outcome=RESULT_REVIEW_REQUIRED,
+                message="No-Intro inventory changes require review before deployment.",
+                details=[
+                    f"Added platforms: {added_count}",
+                    f"Removed platforms: {removed_count}",
+                    f"Review file: {changes_yaml}",
+                ],
+            )
 
     available_count = len(combined_entries)
     unavailable_count = sum(
@@ -1358,6 +1459,12 @@ def run_nointro(logger, sources_dir, state_dir, project_root):
     logger.log(f"No-Intro combined entries found: {available_count}")
     logger.log(f"No-Intro unavailable DAT-o-MATIC entries: {unavailable_count}")
 
+    logger.report_progress(
+        source="nointro",
+        phase="saving_inventory",
+        message="Saving the No-Intro inventory...",
+    )
+
     write_nointro_inventory_json(
         inventory_json=inventory_json,
         entries=combined_entries,
@@ -1373,6 +1480,12 @@ def run_nointro(logger, sources_dir, state_dir, project_root):
         created_yaml = True
 
     if created_yaml:
+        logger.report_progress(
+            source="nointro",
+            phase="preparing_review",
+            message="Preparing the initial No-Intro inventory review...",
+        )
+
         write_nointro_first_run_changes_yaml(
             changes_yaml=changes_yaml,
             love_pack_name=love_pack_name,
@@ -1386,7 +1499,16 @@ def run_nointro(logger, sources_dir, state_dir, project_root):
         print("  Move wanted platforms from skip to download")
         print("  Delete config/sources/nointro_changes.yaml")
         print("  Run dat-curator again")
-        return
+        return SourceResult(
+            source_name="nointro",
+            source_label="No-Intro",
+            outcome=RESULT_REVIEW_REQUIRED,
+            message="Initial No-Intro inventory requires review.",
+            details=[
+                f"Configuration: {nointro_yaml}",
+                f"Review file: {changes_yaml}",
+            ],
+        )
 
     logger.progress("No-Intro: deploying selected DATs...")
 
@@ -1405,19 +1527,36 @@ def run_nointro(logger, sources_dir, state_dir, project_root):
     except NointroTermsRequired:
         return nointro_terms_required_result(logger)
 
-    if deployment_completed is not True:
+    if deployment_completed is False:
         logger.log(
             "No-Intro archive pruning skipped: "
-            "deployment did not complete."
+            "no DATs were selected for deployment."
         )
-        return
+
+        return SourceResult(
+            source_name="nointro",
+            source_label="No-Intro",
+            outcome=RESULT_COMPLETED,
+            message="No No-Intro DATs selected for deployment.",
+        )
+
+    if deployment_completed is not True:
+        raise RuntimeError(
+            "Unexpected No-Intro deployment return value: "
+            f"{deployment_completed!r}"
+        )
 
     if changes_yaml.exists() or pending_inventory_json.exists():
         logger.log(
             "No-Intro archive pruning skipped: "
             "inventory review is outstanding."
         )
-        return
+        return SourceResult(
+            source_name="nointro",
+            source_label="No-Intro",
+            outcome=RESULT_REVIEW_REQUIRED,
+            message="No-Intro inventory review is outstanding.",
+        )
 
     # Inventory review and deployment must both have completed
     # before either archive collection is eligible for pruning.
@@ -1447,6 +1586,12 @@ def run_nointro(logger, sources_dir, state_dir, project_root):
     # Preflight both retention plans. Any unrecognised inventory
     # version or ambiguous supplemental archive must stop pruning
     # before either collection is modified.
+    logger.report_progress(
+        source="nointro",
+        phase="retention_preflight",
+        message="Checking Love Pack and supplemental archive retention safety...",
+    )
+
     love_pack_candidates = plan_love_pack_pruning(
         archive_root=archive_root,
         keep_versions=config["keep_versions"],
@@ -1466,8 +1611,10 @@ def run_nointro(logger, sources_dir, state_dir, project_root):
         "eligible for pruning."
     )
 
-    logger.progress(
-        "No-Intro: applying Love Pack retention policy..."
+    logger.report_progress(
+        source="nointro",
+        phase="pruning_love_packs",
+        message="Applying No-Intro Love Pack archive retention...",
     )
 
     prune_archived_love_packs(
@@ -1477,8 +1624,16 @@ def run_nointro(logger, sources_dir, state_dir, project_root):
         logger=logger,
     )
 
-    logger.progress(
-        "No-Intro: applying supplemental DAT retention policy..."
+    logger.report_progress(
+        source="nointro",
+        phase="love_pack_retention_completed",
+        message="Love Pack archive retention completed.",
+    )
+
+    logger.report_progress(
+        source="nointro",
+        phase="pruning_supplemental_archives",
+        message="Applying No-Intro supplemental archive retention...",
     )
 
     prune_archived_supplementals(
@@ -1486,4 +1641,17 @@ def run_nointro(logger, sources_dir, state_dir, project_root):
         keep_versions=config["keep_versions"],
         protected_paths=protected_supplementals,
         logger=logger,
+    )
+
+    logger.report_progress(
+        source="nointro",
+        phase="supplemental_retention_completed",
+        message="Supplemental archive retention completed.",
+    )
+
+    return SourceResult(
+        source_name="nointro",
+        source_label="No-Intro",
+        outcome=RESULT_COMPLETED,
+        message="No-Intro completed successfully.",
     )
