@@ -8,6 +8,7 @@ from urllib.parse import quote, unquote, urlparse
 from . import __version__
 from .utils import safe_folder_name, unquote_yaml_value
 from .yaml_utils import load_yaml, remove_metadata_keys
+from .result import RESULT_COMPLETED, SourceResult
 
 
 class MameRefDeploymentError(Exception):
@@ -157,7 +158,33 @@ def obtain_selected_mameref_archives(selected, entries_by_name, archive_root, lo
     logger.log("")
     logger.log("Obtaining selected MAME Reference Set ZIP archives...")
 
-    for name, selection in selected.items():
+    total_entries = len(selected)
+
+    if total_entries:
+        logger.report_progress(
+            source="mameref",
+            phase="obtaining_archives",
+            current=0,
+            total=total_entries,
+            message=(
+                f"Preparing {total_entries} selected "
+                "MAME Reference Set archives..."
+            ),
+        )
+
+    for index, (name, selection) in enumerate(
+        selected.items(), start=1
+    ):
+        logger.report_progress(
+            source="mameref",
+            phase="obtaining_archives",
+            current=index - 1,
+            total=total_entries,
+            item=name,
+            message=(
+                f"Checking archive {index}/{total_entries}: {name}"
+            ),
+        )
         entry = entries_by_name.get(name)
 
         logger.log("")
@@ -205,6 +232,15 @@ def obtain_selected_mameref_archives(selected, entries_by_name, archive_root, lo
 
         archive_paths[name] = destination
 
+        logger.report_progress(
+            source="mameref",
+            phase="obtaining_archives",
+            current=index,
+            total=total_entries,
+            item=name,
+            message=f"Archive ready: {name}",
+        )
+
     return archive_paths
 
 
@@ -240,12 +276,21 @@ def deploy_selected_mameref_entries(project_root, sources_dir, state_dir, logger
     if not selected:
         logger.log("No MAME Reference Set DAT entries selected for download.")
         logger.log("Edit config/sources/mameref.yaml and move entries into download.")
-        return
+        return SourceResult(
+            source_name="mameref",
+            source_label="MAME Reference Sets",
+            outcome=RESULT_COMPLETED,
+            message="No MAME Reference Set DAT entries selected for processing.",
+        )
 
     inventory = load_mameref_inventory(inventory_json)
     entries_by_name = inventory_entries_by_name(inventory)
 
-    logger.progress("MAME Reference Sets: obtaining selected archives...")
+    logger.report_progress(
+        source="mameref",
+        phase="preparing_archives",
+        message="Preparing MAME Reference Set archive acquisition...",
+    )
 
     archive_paths = obtain_selected_mameref_archives(
         selected=selected,
@@ -254,7 +299,19 @@ def deploy_selected_mameref_entries(project_root, sources_dir, state_dir, logger
         logger=logger,
     )
 
-    logger.progress("MAME Reference Sets: deploying DATs...")
+    total_entries = len(selected)
+
+    logger.report_progress(
+        source="mameref",
+        phase="deploying_dats",
+        current=0,
+        total=total_entries,
+        message=(
+            f"Preparing to deploy {total_entries} "
+            "MAME Reference Set DAT entries..."
+        ),
+    )
+
     logger.log("")
     logger.log("Deploying MAME Reference Sets to RomVault...")
     logger.log(f"Destination root: {mameref_root}")
@@ -269,9 +326,22 @@ def deploy_selected_mameref_entries(project_root, sources_dir, state_dir, logger
             "will not be removed."
         )
 
-    for name, selection in selected.items():
+    for index, (name, selection) in enumerate(
+        selected.items(), start=1
+    ):
         zip_path = archive_paths[name]
         destination_folder = mameref_root / selection["destination"]
+
+        logger.report_progress(
+            source="mameref",
+            phase="deploying_dats",
+            current=index - 1,
+            total=total_entries,
+            item=name,
+            message=(
+                f"Extracting DAT entry {index}/{total_entries}: {name}"
+            ),
+        )
 
         logger.log("")
         logger.log(f"Deploying MAME Reference Set DAT entry: {name}")
@@ -283,3 +353,19 @@ def deploy_selected_mameref_entries(project_root, sources_dir, state_dir, logger
         )
 
         logger.log(f"  Extracted files: {extracted_count}")
+
+        logger.report_progress(
+            source="mameref",
+            phase="deploying_dats",
+            current=index,
+            total=total_entries,
+            item=name,
+            message=f"DAT entry deployed: {name}",
+        )
+
+    return SourceResult(
+        source_name="mameref",
+        source_label="MAME Reference Sets",
+        outcome=RESULT_COMPLETED,
+        message="MAME Reference Sets completed successfully.",
+    )

@@ -4,7 +4,11 @@ from html.parser import HTMLParser
 from urllib.parse import urljoin
 
 from . import __version__
-from .result import RESULT_REVIEW_REQUIRED, SourceResult
+from .result import (
+    RESULT_NETWORK_FAILURE,
+    RESULT_REVIEW_REQUIRED,
+    SourceResult,
+)
 from .mameref_deploy import deploy_selected_mameref_entries
 from .yaml_utils import yaml_quote
 
@@ -393,7 +397,11 @@ def run_mameref(logger, sources_dir, state_dir, project_root):
             message=message,
         )
 
-    logger.progress("MAME Reference Sets: fetching inventory...")
+    logger.report_progress(
+        source="mameref",
+        phase="fetching_inventory",
+        message="Fetching the Pleasuredome MAME Reference Sets inventory...",
+    )
     logger.log("Fetching Pleasuredome MAME Reference Sets page...")
 
     try:
@@ -402,9 +410,20 @@ def run_mameref(logger, sources_dir, state_dir, project_root):
         logger.log("Unable to fetch Pleasuredome MAME Reference Sets page.")
         logger.log("The site may be temporarily unavailable. Try again later.")
         logger.log(f"Error: {error}")
-        return
 
-    logger.progress("MAME Reference Sets: parsing inventory...")
+        return SourceResult(
+            source_name="mameref",
+            source_label="MAME Reference Sets",
+            outcome=RESULT_NETWORK_FAILURE,
+            message="Unable to fetch the Pleasuredome MAME Reference Sets inventory.",
+            details=[str(error)],
+        )
+
+    logger.report_progress(
+        source="mameref",
+        phase="parsing_inventory",
+        message="Parsing MAME Reference Sets inventory entries...",
+    )
     logger.log("Parsing MAME Reference Sets inventory...")
     inventory = parse_mameref_inventory(html)
 
@@ -421,10 +440,22 @@ def run_mameref(logger, sources_dir, state_dir, project_root):
         count = sum(1 for entry in inventory["entries"] if entry["category"] == category)
         logger.log(f"  {category}: {count}")
 
+    logger.report_progress(
+        source="mameref",
+        phase="saving_inventory",
+        message="Saving the MAME Reference Sets inventory...",
+    )
+
     write_mameref_inventory_json(inventory_json, inventory)
     logger.log(f"Created/updated: {inventory_json}")
 
     if not mameref_yaml.exists():
+        logger.report_progress(
+            source="mameref",
+            phase="preparing_review",
+            message="Preparing MAME Reference Sets for initial review...",
+        )
+
         write_first_run_mameref_yaml(mameref_yaml, inventory)
         write_first_run_mameref_changes_yaml(changes_yaml, inventory)
 
@@ -437,9 +468,21 @@ def run_mameref(logger, sources_dir, state_dir, project_root):
         print("  Move wanted DAT entries from skip to download")
         print("  Delete config/sources/mameref_changes.yaml")
         print("  Run dat-curator mameref")
-        return
+        return SourceResult(
+            source_name="mameref",
+            source_label="MAME Reference Sets",
+            outcome=RESULT_REVIEW_REQUIRED,
+            message="Generated MAME Reference Sets inventory requires initial review.",
+            details=[str(mameref_yaml), str(changes_yaml)],
+        )
 
-    deploy_selected_mameref_entries(
+    logger.report_progress(
+        source="mameref",
+        phase="processing_selections",
+        message="Preparing selected MAME Reference Set DATs...",
+    )
+
+    return deploy_selected_mameref_entries(
         project_root=project_root,
         sources_dir=sources_dir,
         state_dir=state_dir,
