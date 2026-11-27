@@ -23,6 +23,11 @@ from .nointro_terms import (
 from .nointro_deploy import NointroDeploymentError
 from .nointro_session import NointroDownloadError
 from .nonmame import run_nonmame
+from .nonmame_deploy import (
+    NonMameDownloadError,
+    NonMameArchiveError,
+    NonMameDeploymentError,
+)
 from .paths import (
     CACHE_DIR,
     CONFIG_EXAMPLE_FILE,
@@ -235,6 +240,33 @@ def _run_source_command(command, logger):
             source_label=source_label,
             outcome=RESULT_DEPLOYMENT_FAILURE,
             message="No-Intro deployment could not be completed.",
+            details=[str(error)],
+        )
+
+    except NonMameDownloadError as error:
+        return SourceResult(
+            source_name=command,
+            source_label=source_label,
+            outcome=RESULT_NETWORK_FAILURE,
+            message="NonMAME archive download failed.",
+            details=[str(error)],
+        )
+
+    except NonMameArchiveError as error:
+        return SourceResult(
+            source_name=command,
+            source_label=source_label,
+            outcome=RESULT_ARCHIVE_FAILURE,
+            message="NonMAME archive validation failed.",
+            details=[str(error)],
+        )
+
+    except NonMameDeploymentError as error:
+        return SourceResult(
+            source_name=command,
+            source_label=source_label,
+            outcome=RESULT_DEPLOYMENT_FAILURE,
+            message="NonMAME deployment could not be completed.",
             details=[str(error)],
         )
 

@@ -2,9 +2,11 @@ import json
 import shutil
 import urllib.request
 import zipfile
+import re
+import os
+import tempfile
 from pathlib import Path
 from urllib.parse import quote, unquote, urlparse
-import re
 
 from . import __version__
 from .utils import safe_folder_name, unquote_yaml_value
@@ -14,6 +16,14 @@ from .result import RESULT_COMPLETED, SourceResult
 
 class NonMameDeploymentError(Exception):
     pass
+
+
+class NonMameDownloadError(NonMameDeploymentError):
+    """A NonMAME archive could not be downloaded."""
+
+
+class NonMameArchiveError(NonMameDeploymentError):
+    """A downloaded NonMAME archive failed validation."""
 
 
 def normalise_nonmame_entry_name(name):
@@ -90,6 +100,31 @@ def encode_url_path(url):
     parsed = urlparse(url)
     safe_path = quote(parsed.path)
     return parsed._replace(path=safe_path).geturl()
+
+
+def github_raw_download_url(url):
+    """Convert GitHub raw-file links to the direct content endpoint."""
+    parsed = urlparse(url)
+
+    if (
+        parsed.scheme.lower() != "https"
+        or parsed.netloc.lower() != "github.com"
+    ):
+        return url
+
+    parts = parsed.path.split("/")
+
+    if len(parts) < 6 or parts[3] != "raw":
+        return url
+
+    direct_path = "/" + "/".join(
+        parts[1:3] + parts[4:]
+    )
+
+    return parsed._replace(
+        netloc="raw.githubusercontent.com",
+        path=direct_path,
+    ).geturl()
 
 
 def load_nonmame_config(config_path):
@@ -224,15 +259,57 @@ def inventory_entries_by_name(inventory):
 
 
 def download_zip(url, destination):
-    encoded_url = encode_url_path(url)
+    """Download and validate a ZIP before publishing it to the archive."""
+    encoded_url = encode_url_path(github_raw_download_url(url))
 
     request = urllib.request.Request(
         encoded_url,
         headers={"User-Agent": f"dat-curator/{__version__}"},
     )
 
-    with urllib.request.urlopen(request, timeout=300) as response:
-        destination.write_bytes(response.read())
+    destination.parent.mkdir(parents=True, exist_ok=True)
+
+    temporary = None
+
+    try:
+        # Download to the destination filesystem so the final
+        # replacement can be performed atomically.
+        with tempfile.NamedTemporaryFile(
+            mode="wb",
+            prefix=".nonmame-download-",
+            suffix=".tmp",
+            dir=destination.parent,
+            delete=False,
+        ) as target:
+            temporary = Path(target.name)
+
+            with urllib.request.urlopen(request, timeout=300) as response:
+                shutil.copyfileobj(response, target)
+
+        # Reject incomplete, corrupt or empty ZIP archives.
+        with zipfile.ZipFile(temporary, "r") as archive:
+            if not any(
+                not member.is_dir()
+                for member in archive.infolist()
+            ):
+                raise zipfile.BadZipFile(
+                    "Downloaded NonMAME ZIP contains no files."
+                )
+
+            damaged_member = archive.testzip()
+
+            if damaged_member is not None:
+                raise zipfile.BadZipFile(
+                    f"Damaged NonMAME ZIP member: {damaged_member}"
+                )
+
+        # Only a validated archive receives its permanent filename.
+        os.replace(temporary, destination)
+        temporary = None
+
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
 
 
 def archive_folder_for_entry(archive_root, category, name):
@@ -338,10 +415,22 @@ def obtain_selected_nonmame_archives(selected, entries_by_name, archive_root, lo
 
             try:
                 download_zip(url, destination)
+
+            except zipfile.BadZipFile as error:
+                logger.log(f"  Status: invalid archive - {error}")
+
+                raise NonMameArchiveError(
+                    f"NonMAME ZIP validation failed for "
+                    f"{category} / {name}. "
+                    "Deployment skipped to avoid a partial update."
+                ) from error
+
             except OSError as error:
-                logger.log(f"  Status: failed - {error}")
-                raise NonMameDeploymentError(
-                    "NonMAME ZIP download failed. "
+                logger.log(f"  Status: download failed - {error}")
+
+                raise NonMameDownloadError(
+                    f"NonMAME ZIP download failed for "
+                    f"{category} / {name}: {error}. "
                     "Deployment skipped to avoid a partial update."
                 ) from error
 
