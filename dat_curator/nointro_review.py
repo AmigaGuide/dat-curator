@@ -49,11 +49,46 @@ def _grouped_entries(grouped):
     return result
 
 
+def nointro_download_removals(gate, config):
+    """Identify removed platforms currently selected for Download."""
+    if not isinstance(gate, dict) or not isinstance(config, dict):
+        raise ValueError("Invalid No-Intro review or configuration.")
+
+    download = config.get("download")
+
+    if not isinstance(download, dict):
+        raise ValueError("Invalid No-Intro Download configuration.")
+
+    removed = _grouped_entries(gate.get("removed_platforms"))
+    selected = set()
+
+    for section, subcategory, name in removed:
+        group = download.get(section, [])
+
+        if subcategory:
+            if not isinstance(group, dict):
+                raise ValueError(
+                    f"Invalid No-Intro category: {section}"
+                )
+            group = group.get(subcategory, [])
+
+        if not isinstance(group, list):
+            raise ValueError(
+                f"Invalid No-Intro Download selection: {section}"
+            )
+
+        if name in group:
+            selected.add((section, subcategory, name))
+
+    return selected
+
+
 def complete_nointro_review(
     project_root: Path,
     nointro_yaml: Path,
     nointro_changes: Path,
     selected_additions=None,
+    approved_removals=None,
 ) -> bool:
     """Apply reviewed additions and clear a verified review gate.
 
@@ -61,6 +96,7 @@ def complete_nointro_review(
     The pending inventory remains untouched for the next source run.
     """
     selected_additions = set(selected_additions or [])
+    approved_removals = set(approved_removals or [])
 
     state_dir = project_root / "data" / "state"
     current_path = state_dir / "nointro_inventory.json"
@@ -128,15 +164,58 @@ def complete_nointro_review(
         if not selected_additions.issubset(added):
             return False
 
-        # Do not silently discard retired selections.
-        if removed:
-            return False
-
         download = config["download"]
         skip = config["skip"]
 
         if not isinstance(download, dict) or not isinstance(skip, dict):
             return False
+
+        # Work out where each retired platform is currently selected.
+        # Every removed platform must have exactly one valid selection.
+        download_removals = set()
+        removal_targets = []
+
+        for section, subcategory, name in sorted(removed):
+            groups = []
+
+            for mapping in (download, skip):
+                group = mapping.get(section)
+
+                if subcategory:
+                    if not isinstance(group, dict):
+                        return False
+                    group = group.get(subcategory)
+
+                if not isinstance(group, list):
+                    return False
+
+                if name in group:
+                    groups.append(group)
+
+            if len(groups) != 1:
+                return False
+
+            if name in (
+                download.get(section, {}).get(subcategory, [])
+                if subcategory
+                and isinstance(download.get(section), dict)
+                else download.get(section, [])
+                if not subcategory
+                else []
+            ):
+                download_removals.add(
+                    (section, subcategory, name)
+                )
+
+            removal_targets.append((groups[0], name))
+
+        # All retired Download selections must be explicitly approved.
+        # Skip selections can be removed as part of normal reconciliation.
+        if approved_removals != download_removals:
+            return False
+
+        for target, name in removal_targets:
+            target.remove(name)
 
         for section, subcategory, name in sorted(added):
             if subcategory:

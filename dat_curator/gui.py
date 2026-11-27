@@ -31,7 +31,10 @@ from .result import (
     nointro_terms_acceptance_pending,
     resolve_nointro_terms_acceptance,
 )
-from .nointro_review import complete_nointro_review
+from .nointro_review import (
+    complete_nointro_review,
+    nointro_download_removals,
+)
 from .mame_options import read_mame_options, save_mame_option
 from .redump_options import read_redump_options, save_redump_option
 from .redump import complete_redump_review
@@ -4156,11 +4159,54 @@ class DatCuratorGUI:
                     if selected_var.get()
                 }
 
+                gate = load_yaml(changes_path)
+                nointro_yaml = SOURCES_DIR / "nointro.yaml"
+                config = load_yaml(nointro_yaml)
+
+                approved_removals = nointro_download_removals(
+                    gate, config
+                )
+
+                if approved_removals:
+                    names = "\n".join(
+                        f"  - {section} / "
+                        f"{subcategory + ' / ' if subcategory else ''}"
+                        f"{name}"
+                        for section, subcategory, name
+                        in sorted(approved_removals)
+                    )
+
+                    confirmed_removals = messagebox.askyesno(
+                        "Review unavailable No-Intro DATs",
+                        (
+                            "The following DATs are no longer available "
+                            "in the latest No-Intro inventory, but are "
+                            "currently selected for Download:\n\n"
+                            f"{names}\n\n"
+                            "Remove these unavailable DATs from your "
+                            "Download selections?\n\n"
+                            "This review will not delete existing DAT "
+                            "files or archived Love Packs.\n\n"
+                            "If these DATs reappear in a future inventory, "
+                            "they will be reported as additions for review.\n\n"
+                            "Select No to keep the review open."
+                        ),
+                        parent=self.root,
+                    )
+
+                    if not confirmed_removals:
+                        self.set_status(
+                            "No-Intro review remains open; "
+                            "removed DATs were not approved."
+                        )
+                        return
+
                 completed = complete_nointro_review(
                     project_root=SOURCES_DIR.parents[1],
                     nointro_yaml=SOURCES_DIR / "nointro.yaml",
                     nointro_changes=changes_path,
                     selected_additions=selected_additions,
+                    approved_removals=approved_removals,
                 )
 
                 if not completed:
@@ -4204,7 +4250,7 @@ class DatCuratorGUI:
                         f"Review gate was already absent: {changes_path}"
                     )
 
-        except OSError as error:
+        except (OSError, ValueError, TypeError) as error:
             self.logger.log(
                 f"Failed to complete review for {status.label}: {error}"
             )
