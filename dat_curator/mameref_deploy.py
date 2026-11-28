@@ -313,7 +313,7 @@ def deploy_selected_mameref_entries(project_root, sources_dir, state_dir, logger
     )
 
     logger.log("")
-    logger.log("Deploying MAME Reference Sets to RomVault...")
+    logger.log("Deploying MAME Reference Sets to the configured destination...")
     logger.log(f"Destination root: {mameref_root}")
 
     if config["allow_datroot_cleanup"]:

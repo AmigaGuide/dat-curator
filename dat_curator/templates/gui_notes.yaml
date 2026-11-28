@@ -1,11 +1,13 @@
 settings:
   romvault:
-    title: RomVault folders
+    title: DAT deployment folders
     gui_notes: >
-      Choose the RomVault folders dat-curator should use.
+      Choose the destination folders dat-curator should use
+      for DAT files and supported ancillary content.
 
-      DatRoot is where RomVault stores DAT files.
-      ToSort is where RomVault stores files waiting to be processed.
+      DatRoot is the configured parent folder for deployed
+      DAT collections. ToSort is used for supported ancillary
+      files that are copied without extraction.
 
   archive:
     title: DAT version retention
@@ -19,7 +21,8 @@ settings:
     gui_notes: >
       Allow dat-curator to clean folders it manages before deploying updated DAT files.
 
-      This should only be enabled when your RomVault folders have been selected correctly.
+      Only enable this when the configured deployment folders are correct
+      and do not contain unrelated files you wish to retain.
 
 sources:
   redump:
@@ -28,14 +31,14 @@ sources:
 
       The project covers a wide range of disc-based gaming systems and computer platforms, including CD-ROM, DVD, GD-ROM, UMD and Blu-ray media. Its collections also extend to audio CDs, video discs and other optical formats.
 
-      Redump provides DAT files containing the checksums and metadata needed by ROM management tools such as RomVault to identify, verify and organise disc images. Separate BIOS and supplementary DAT collections are also available for certain systems.
+      Redump provides DAT files containing the checksums and metadata needed by compatible ROM management applications to identify, verify and organise disc images. Separate BIOS and supplementary DAT collections are also available for certain systems.
 
     dat_curator_usage: |
       dat-curator checks Redump's downloads inventory for available DAT files, allowing individual Systems and BIOS collections to be selected for acquisition. Where offered, Extras DATs can also be selected independently of their parent systems.
 
-      Selected DAT files are downloaded, archived by version and deployed to the configured RomVault DatRoot folders. Existing archives are retained according to the application's version retention settings.
+      Selected DAT files are downloaded, archived by version and deployed to the configured DAT deployment folders. Existing archives are retained according to the application's version retention settings.
 
-      Optional CUE and SBI companion archives can also be obtained when a selected System's main DAT changes. These archives are preserved as ZIP files and copied unchanged to RomVault's ToSort folder.
+      Optional CUE and SBI companion archives can also be obtained when a selected System's main DAT changes. These archives are preserved as ZIP files and copied unchanged to the configured ToSort folder.
 
       Newly discovered or changed download offerings may require review before acquisition continues, helping prevent unexpected changes to the configured selections.
 
@@ -55,14 +58,14 @@ sources:
 
       The project maintains identifying information, checksums and other metadata to distinguish verified dumps from incorrect, incomplete or otherwise problematic copies. Its database also documents different releases, regions, revisions, prototypes, aftermarket titles and other variations where applicable.
 
-      No-Intro's DAT-o-MATIC database provides downloadable DAT files containing this information. ROM management tools such as RomVault use these files to identify, verify and organise game collections against the project's preservation records.
+      No-Intro's DAT-o-MATIC database provides downloadable DAT files containing this information. Compatible ROM management applications use these files to identify, verify and organise game collections against the project's preservation records.
 
     dat_curator_usage: |
       dat-curator uses a manually downloaded No-Intro Love Pack as its primary source of DAT files. Users obtain a Love Pack from DAT-o-MATIC's Daily downloads page and place the ZIP archive in dat-curator's incoming folder. The application then imports and archives the collection, identifying its platforms and categories for individual selection.
 
       An optional supplemental checking feature compares the Love Pack against additional DATs published through DAT-o-MATIC. Where eligible DATs are available outside the Love Pack, dat-curator can acquire and archive them alongside the main collection. Supplemental checking can be disabled without preventing normal Love Pack processing.
 
-      Selected DAT files are deployed to the configured RomVault DatRoot folders. Previous archives are retained according to the application's version retention settings.
+      Selected DAT files are deployed to the configured DAT deployment folders. Previous archives are retained according to the application's version retention settings.
 
       New or changed platform selections may require review before deployment continues. If DAT-o-MATIC requests acceptance of its Terms and Conditions, dat-curator pauses the affected processing and requires explicit user review and acceptance before continuing. Terms acceptance is never submitted automatically.
 
@@ -88,14 +91,14 @@ sources:
 
       The project maintains extensive information about supported machines, their hardware configurations, ROM contents and associated software. MAME's software lists also document games and applications distributed on cartridges, floppy disks, optical media and other formats.
 
-      Pleasuredome provides organised DAT collections associated with MAME releases, allowing ROM management tools such as RomVault to identify, verify and maintain compatible ROM and CHD collections. These include full sets, BIOS and device files, Software List collections, rollback data, update sets and supplementary EXTRAs.
+      Pleasuredome provides organised DAT collections associated with MAME releases, allowing ROM management applications to identify, verify and maintain compatible ROM and CHD collections. These include full sets, BIOS and device files, Software List collections, rollback data, update sets and supplementary EXTRAs.
 
     dat_curator_usage: |
       dat-curator retrieves Pleasuredome's MAME Sets & Datfiles inventory and identifies the supported DAT offerings. Users can select individual collections from categories covering MAME ROMs, CHDs, BIOS and devices, Software Lists, rollback sets, update sets and EXTRAs.
 
-      Selected DAT files are downloaded and archived before deployment to the configured RomVault DatRoot folders. For bundled EXTRAs collections, dat-curator inspects the archive and allows individual DAT or XML files within it to be selected.
+      Selected DAT files are downloaded and archived before deployment to the configured DAT deployment folders. For bundled EXTRAs collections, dat-curator inspects the archive and allows individual DAT or XML files within it to be selected.
 
-      An optional setting controls whether MAME version numbers are removed from destination folder names for non-update collections. This allows successive releases to use consistent RomVault folder names. Update sets retain their version ranges so that the releases they connect remain identifiable.
+      An optional setting controls whether MAME version numbers are removed from destination folder names for non-update collections. This allows successive releases to use consistent destination folder names. Update sets retain their version ranges so that the releases they connect remain identifiable.
 
       New or changed offerings may require review before deployment continues. This helps users maintain their chosen collections without silently adopting unexpected changes to Pleasuredome's published inventory.
 
@@ -126,7 +129,7 @@ sources:
     dat_curator_usage: |
       dat-curator retrieves Pleasuredome's MAME Reference Sets inventory and identifies the available DAT collections. Users can select individual entries grouped by historical MAME release, including ROM, CHD and sound sample DATs where offered.
 
-      Selected DAT archives are downloaded and retained locally before their contents are deployed to the configured RomVault DatRoot folders. The collections are managed independently of dat-curator's main MAME source, allowing historical reference sets to be maintained without affecting current MAME DAT selections.
+      Selected DAT archives are downloaded and retained locally before their contents are deployed to the configured DAT deployment folders. The collections are managed independently of dat-curator's main MAME source, allowing historical reference sets to be maintained without affecting current MAME DAT selections.
 
       On first use, dat-curator generates the available selection list and requires the user to review the configuration before deployment. Subsequent runs refresh the published inventory and process the selected collections.
 
@@ -146,14 +149,14 @@ sources:
 
       Its collections include original homebrew creations for arcade hardware, modified versions of existing games and unusual variants featuring changes to graphics, sound, gameplay or difficulty. HBMAME helps preserve this wider history of arcade software development and modification alongside the work undertaken by the main MAME project.
 
-      Pleasuredome provides DAT files associated with HBMAME releases, allowing ROM management tools such as RomVault to identify, verify and organise the relevant collections. These include ROM and CHD sets, BIOS and device files, Software List collections, rollback data and update sets.
+      Pleasuredome provides DAT files associated with HBMAME releases, allowing compatible ROM management applications to identify, verify and organise the relevant collections. These include ROM and CHD sets, BIOS and device files, Software List collections, rollback data and update sets.
 
     dat_curator_usage: |
       dat-curator retrieves Pleasuredome's HBMAME Sets & Datfiles inventory and identifies the available DAT collections. Users can select individual entries from categories covering HBMAME ROMs, CHDs, BIOS and devices, Software Lists, rollback sets and update sets.
 
-      Selected DAT files are downloaded, archived and deployed to the configured RomVault DatRoot folders. HBMAME collections are managed independently of the standard MAME source, allowing users to maintain separate DAT selections for homebrew and modified arcade software.
+      Selected DAT files are downloaded, archived and deployed to the configured DAT deployment folders. HBMAME collections are managed independently of the standard MAME source, allowing users to maintain separate DAT selections for homebrew and modified arcade software.
 
-      An optional setting controls whether HBMAME version numbers are removed from destination folder names for non-update collections. This allows successive releases to use consistent RomVault folder names, while update sets retain their version ranges.
+      An optional setting controls whether HBMAME version numbers are removed from destination folder names for non-update collections. This allows successive releases to use consistent destination folder names, while update sets retain their version ranges.
 
       On first use, dat-curator generates the available selections and requires the user to review the configuration before deployment. Subsequent runs refresh the published inventory and process the selected collections.
 
@@ -183,7 +186,7 @@ sources:
     dat_curator_usage: |
       dat-curator retrieves Pleasuredome's NonMAME index and examines the individual category pages to identify their available DAT collections. Users can select DATs from DEMUL, FinalBurn Neo, Kawaks, RAINE, PinMAME, Pinball and Fruit Machines independently within the same source.
 
-      Selected DAT archives are downloaded and retained locally before their contents are deployed to the configured RomVault DatRoot folders. Each collection remains organised under its corresponding category, allowing users to maintain DATs for different emulators without combining their definitions.
+      Selected DAT archives are downloaded and retained locally before their contents are deployed to the configured DAT deployment folders. Each collection remains organised under its corresponding category, allowing users to maintain DATs for different emulators without combining their definitions.
 
       HBMAME is deliberately excluded from NonMAME acquisition because it has its own dedicated dat-curator source.
 
@@ -218,14 +221,14 @@ sources:
     overview: |
       TeknoParrot is a Windows-based arcade game launcher and compatibility layer that allows games originally developed for specialised arcade hardware to run on modern PCs. It supports numerous arcade systems, including Sega Lindbergh, RingEdge, RingWide and Nu, Taito Type X, and Namco ES3.
 
-      Eggman's TeknoParrot Collection provides curated RomVault DAT files for organising and verifying arcade game dumps associated with the TeknoParrot ecosystem.
+      Eggman's TeknoParrot Collection provides curated DAT files for organising and verifying arcade game dumps associated with the TeknoParrot ecosystem.
 
       The collection is divided into main and supplementary DATs, allowing users to select and maintain either independently.
 
     dat_curator_usage: |
-      dat-curator checks Eggman's GitHub releases for updated collections, archives the downloaded files, and deploys the selected DATs to RomVault.
+      dat-curator checks Eggman's GitHub releases for updated collections, archives the downloaded files, and deploys the selected DATs to the configured destination.
 
-      Recognised supporting archives are copied unchanged to RomVault's ToSort folder when at least one DAT collection is selected.
+      Recognised supporting archives are copied unchanged to the configured ToSort folder when at least one DAT collection is selected.
 
     links:
       - label: TeknoParrot official website

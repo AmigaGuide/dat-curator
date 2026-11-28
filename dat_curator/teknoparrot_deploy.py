@@ -546,7 +546,7 @@ def deploy_selected_teknoparrot_entries(project_root, sources_dir, state_dir, lo
         message="Extracting and deploying selected TeknoParrot DATs...",
     )
     logger.log("")
-    logger.log("Deploying TeknoParrot DATs to RomVault...")
+    logger.log("Deploying TeknoParrot DATs to the configured destination...")
     logger.log(f"Destination root: {datroot_folder}")
     logger.log(f"ToSort folder: {tosort_folder}")
 

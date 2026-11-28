@@ -889,14 +889,14 @@ class DatCuratorGUI:
         )
 
         row_number = 0
-
         self.create_section(
             content,
             row_number,
-            "RomVault folders",
+            "DAT deployment folders",
             self.format_metadata_value(
                 romvault_guidance
-                or "Choose the RomVault folders that dat-curator should use."
+                or "Choose the destination folders used for DAT deployment "
+                   "and supported ancillary files."
             ),
         )
         row_number += 2
@@ -4854,13 +4854,13 @@ class DatCuratorGUI:
             0,
             "Overview",
             (
-                "dat-curator helps obtain, review, archive and deploy DAT files "
-                "for RomVault from supported preservation projects.\n\n"
-                "Use Sources to choose which DAT collections dat-curator should "
-                "manage. Use Settings to configure RomVault folders, archive "
-                "retention and safety options.\n\n"
-                "Sources marked as needing review require attention before they "
-                "can run."
+                "dat-curator helps obtain, organise, archive and deploy "
+                "DAT files from supported preservation projects.\n\n"
+                "Use Sources to choose which DAT collections dat-curator "
+                "should manage. Use Settings to configure DAT deployment "
+                "folders, archive retention and safety options.\n\n"
+                "Sources marked as needing review require attention "
+                "before they can run."
             ),
         )
 
@@ -4894,10 +4894,14 @@ class DatCuratorGUI:
             "dat-curator",
             (
                 f"Version: {__version__}\n\n"
-                "dat-curator is a free DAT acquisition and deployment helper "
-                "for RomVault.\n\n"
+                "dat-curator is a free, independent application for "
+                "acquiring, organising, archiving and deploying DAT files "
+                "from supported preservation projects.\n\n"
                 "It supports Redump, No-Intro, MAME, MAME Reference Sets, "
-                "HBMAME, NonMAME and TeknoParrot."
+                "HBMAME, NonMAME and TeknoParrot.\n\n"
+                "DAT files can be used with compatible ROM management "
+                "software, including RomVault, clrmamepro and RomCenter. "
+                "dat-curator does not scan or manage ROM collections."
             ),
         )
 

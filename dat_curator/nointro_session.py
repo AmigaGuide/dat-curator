@@ -242,7 +242,7 @@ class NointroSession:
         """Download a supplemental DAT using the persistent session.
 
         Returns (filename, payload). Does not write files or
-        modify the archive or RomVault destination.
+        modify the archive or configured DAT destination.
         """
         dat_url = entry.get("dat_url")
         system_name = entry.get("system_name")

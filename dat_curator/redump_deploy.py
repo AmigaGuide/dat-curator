@@ -455,7 +455,7 @@ def deploy_selected_redump_entries(
     )
 
     logger.log("")
-    logger.log("Deploying Redump DATs to RomVault...")
+    logger.log("Deploying Redump DATs to the configured destination...")
     logger.log(f"Destination root: {redump_root}")
 
     if config["allow_datroot_cleanup"]:

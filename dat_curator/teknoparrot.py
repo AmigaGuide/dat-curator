@@ -116,7 +116,7 @@ def write_teknoparrot_yaml(path, inventory):
         "",
         "    TeknoParrot DAT collections are selected by folder name. The",
         "    selected folders are extracted from the TeknoParrot collection ZIP",
-        "    and deployed to RomVault.",
+        "    and deployed to the configured DAT destination.",
         "",
         "    Known extras archives are informational only. They are obtained",
         "    automatically when at least one TeknoParrot DAT folder is selected,",

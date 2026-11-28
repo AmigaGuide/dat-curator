@@ -709,7 +709,7 @@ def deploy_selected_mame_entries(project_root, sources_dir, state_dir, logger):
     )
 
     logger.log("")
-    logger.log("Deploying MAME DATs to RomVault...")
+    logger.log("Deploying MAME DATs to the configured destination...")
     logger.log(f"Destination root: {mame_root}")
 
     if config["allow_datroot_cleanup"]:

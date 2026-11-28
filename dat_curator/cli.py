@@ -16,12 +16,12 @@ def build_parser():
 
     subparsers.add_parser(
         "redump",
-        help="Check/download Redump content and deploy it to RomVault.",
+        help="Check/download Redump content and deploy it to configured folders.",
     )
 
     subparsers.add_parser(
         "nointro",
-        help="Check/import No-Intro content and deploy it to RomVault.",
+        help="Check/import No-Intro content and deploy it to configured folders.",
     )
 
     subparsers.add_parser(
@@ -31,27 +31,27 @@ def build_parser():
 
     subparsers.add_parser(
         "mame",
-        help="Check/import MAME DAT content. Deployment is not implemented yet.",
+        help="Check/download MAME DAT content and deploy to configured folders.",
     )
 
     subparsers.add_parser(
         "mameref",
-        help="Check/download MAME Reference Sets and deploy them to RomVault.",
+        help="Check/download MAME Reference Sets and deploy them to configured folders.",
     )
 
     subparsers.add_parser(
         "hbmame",
-        help="Check/download HBMAME content and deploy it to RomVault.",
+        help="Check/download HBMAME content and deploy it to configured folders.",
     )
 
     subparsers.add_parser(
         "nonmame",
-        help="Check/download NonMAME content and deploy it to RomVault.",
+        help="Check/download NonMAME content and deploy it to configured folders.",
     )
 
     subparsers.add_parser(
         "teknoparrot",
-        help="Check/download TeknoParrot content and deploy it to RomVault.",
+        help="Check/download TeknoParrot content and deploy it to configured folders.",
     )
 
     subparsers.add_parser(

@@ -1093,7 +1093,7 @@ def process_selected_redump_entries(redump_yaml, inventory, project_root, logger
         print()
         logger.log("Redump processing completed with errors.")
         logger.log(
-            "Deployment skipped to avoid updating RomVault "
+            "Deployment skipped to avoid updating the DAT destination "
             "from a partial source run."
         )
 
@@ -1121,7 +1121,7 @@ def process_selected_redump_entries(redump_yaml, inventory, project_root, logger
             outcome=outcome,
             message=message,
             details=[
-                "Deployment was skipped to avoid updating RomVault "
+                "Deployment was skipped to avoid updating the DAT destination "
                 "from a partial source run."
             ],
         )
@@ -1129,7 +1129,7 @@ def process_selected_redump_entries(redump_yaml, inventory, project_root, logger
     logger.report_progress(
         source="redump",
         phase="deploying",
-        message="Deploying selected Redump DATs to RomVault...",
+        message="Deploying selected Redump DATs to the configured destination...",
     )
 
     try:

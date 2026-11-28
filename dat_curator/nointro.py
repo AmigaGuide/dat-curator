@@ -871,11 +871,11 @@ def write_first_run_nointro_yaml(nointro_yaml, entries):
         "destinations:",
         "  guidance_notes: >",
         "    These values control where dat-curator deploys No-Intro DAT files.",
-        "    Folder names are relative to the parent No-Intro RomVault folder.",
+        "    Folder names are relative to the configured No-Intro destination.",
         "",
         "    The default structure mirrors the Love Pack ZIP folders.",
         "    For DAT-o-MATIC-only entries, subcategory names are used directly.",
-        "    Edit these values if you prefer different RomVault folder names.",
+        "    Edit these values if you prefer different destination folder names.",
         "",
     ])
 
@@ -885,7 +885,7 @@ def write_first_run_nointro_yaml(nointro_yaml, entries):
         "",
         "download:",
         "  guidance_notes: >",
-        "    Platforms listed here will be deployed to RomVault.",
+        "    Platforms listed here will be deployed to the configured destination.",
         "    Categories are provided as empty placeholders.",
         "    Empty categories are ignored during deployment.",
         "    Move wanted platforms from skip into the matching category.",

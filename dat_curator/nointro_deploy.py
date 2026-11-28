@@ -487,7 +487,7 @@ def prepare_supplemental_archives(
     """Acquire and validate selected supplemental DATs.
 
     Returns a mapping from inventory keys to archive paths.
-    Does not modify RomVault or deploy any DAT files.
+    Does not modify the DAT destination or deploy any DAT files.
     """
     prepared = {}
 
@@ -665,7 +665,7 @@ def deploy_selected_nointro_platforms(
         if not love_pack_path or not love_pack_path.is_file():
             raise NointroDeploymentError(
                 "The Love Pack required for deployment could not be found. "
-                "RomVault cleanup has been cancelled."
+                "DAT destination cleanup has been cancelled."
             )
 
         try:
@@ -711,7 +711,7 @@ def deploy_selected_nointro_platforms(
         if supplemental_download is None:
             raise NointroDeploymentError(
                 "Supplemental archive acquisition is not yet "
-                "configured. RomVault deployment has been cancelled."
+                "configured. DAT deployment has been cancelled."
             )
 
         supplemental_archive_root = (
@@ -753,7 +753,7 @@ def deploy_selected_nointro_platforms(
         logger.log("Existing files in the No-Intro DatRoot folder will not be removed.")
 
     logger.log("")
-    logger.log("Deploying No-Intro DATs to RomVault...")
+    logger.log("Deploying No-Intro DATs to the configured destination...")
     logger.log(f"Selected No-Intro DATs: {len(selected_entries)}")
     logger.log(f"Destination root: {nointro_root}")
 

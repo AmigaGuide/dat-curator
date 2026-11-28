@@ -1,14 +1,36 @@
 # dat-curator
 
-**DAT acquisition, curation and deployment preparation for RomVault.**
+**Free, independent DAT acquisition, curation and archive management.**
 
-`dat-curator` is a Python application that brings DAT files from several preservation projects into a single, repeatable workflow. It checks source inventories, obtains or imports supported DAT collections, retains versioned archives and prepares selected DATs for use with [RomVault](https://www.romvault.com/).
+`dat-curator` is an open-source Python application for obtaining,
+organising, archiving and deploying DAT files published by game
+preservation projects and other freely accessible sources.
 
-It provides both a graphical interface and a command-line interface, with human-readable YAML configuration and review gates for changes that need a person's attention.
+It brings multiple DAT sources into a consistent, repeatable workflow,
+allowing users to discover available collections, select the DATs they
+require, download or import supported releases, maintain versioned
+archives and deploy the resulting files into configurable folders.
 
-**dat-curator is not a ROM manager and does not manage game ROMs.** It complements tools such as RomVault rather than replacing their scanning, verification or repair functions.
+The application provides both a graphical interface and a command-line
+interface, with human-readable YAML configuration, progress reporting
+and review mechanisms for changes in upstream inventories.
 
-> **Project status:** Active development · **Current version:** v0.8.0 · **Python:** 3.10+
+DAT files obtained through dat-curator can be used with compatible
+ROM management applications, including
+[RomVault](https://www.romvault.com/),
+[clrmamepro](https://mamedev.emulab.it/clrmamepro/) and
+[RomCenter](https://www.romcenter.com/), subject to the DAT formats
+and folder structures supported by those applications.
+
+**dat-curator is not a ROM manager.** It does not scan, verify, rebuild
+or modify ROM collections. Instead, it focuses on obtaining and
+maintaining the metadata files used by applications that perform
+those tasks.
+
+dat-curator is independently developed and does not require a paid
+DAT subscription service.
+
+> **Project status:** Active development · **Current version:** v0.9.0 · **Python:** 3.10+
 >
 > This is a personal project under active development. Configuration formats and source-specific workflows may evolve.
 
@@ -18,7 +40,7 @@ It provides both a graphical interface and a command-line interface, with human-
 - **Keeps configuration readable.** Source YAML files retain their `download` and `skip` sections; GUI selections can be saved or discarded.
 - **Checks before deploying.** First-run and upstream-change review gates help prevent unfamiliar material from being silently processed.
 - **Archives source versions.** Downloads are retained in source-specific folders, with configurable archive pruning.
-- **Prepares RomVault's DatRoot.** Selected DATs are deployed to configured source folders; supported ancillary files can be placed in `ToSort`.
+- **Prepares DAT collections for downstream use.** Selected DATs are deployed into configurable source folders, with supported ancillary files placed in a separate destination where required.
 - **Reports what happened.** The CLI and GUI share source processing, logs and persisted run outcomes.
 
 ## Supported sources
@@ -101,7 +123,7 @@ Main application settings are stored in:
 config/config.yaml
 ```
 
-This file holds RomVault paths, source enablement, archive retention and deployment safety options. It is initially copied from `dat_curator/templates/config.example.yaml`.
+This file holds DAT deployment paths, source enablement, archive retention and deployment safety options. It is initially copied from `dat_curator/templates/config.example.yaml`.
 
 Source selections and source-specific settings are stored in:
 
@@ -127,13 +149,29 @@ Each source YAML keeps separate **`download`** and **`skip`** sections. They can
 
 | Setting | Purpose |
 | --- | --- |
-| `romvault.datroot_parent` | Parent folder containing the RomVault DAT collections managed by dat-curator |
-| `romvault.tosort` | RomVault ToSort destination |
+| `romvault.datroot_parent` | Parent folder for deployed DAT collections |
+| `romvault.tosort` | Destination for supported ancillary files, such as Redump CUE and SBI archives |
 | `sources.<source>.enabled` | Enables or disables each supported source |
 | `archive.keep_versions` | Number of archive versions to retain (`-1` retains all; `0` is invalid) |
 | `safety.allow_datroot_cleanup` | Permits cleanup of managed source deployment folders before replacement |
 
-**Safety warning:** When `safety.allow_datroot_cleanup: true`, dat-curator can remove existing files and subfolders *inside the managed source folders* beneath DatRoot during deployment. Set the RomVault paths carefully and do not point managed folders at locations containing unrelated files. The default setting is `false`.
+The `romvault` configuration section reflects dat-curator's original
+deployment workflow. These keys are retained for compatibility and
+do not restrict the intended use of acquired DAT files to RomVault.
+
+The current deployment layout has been developed and tested primarily
+with RomVault. Users of other ROM management applications may need to
+configure their destination folders or adapt the resulting directory
+structure to their preferred software.
+
+**Safety warning:** When `safety.allow_datroot_cleanup: true`,
+dat-curator can remove existing files and subfolders inside the
+configured managed DAT deployment folders.
+
+Configure deployment paths carefully. Do not point managed folders
+at locations containing unrelated files or data you wish to retain.
+
+The default setting is `false`.
 
 ## First runs and review gates
 
@@ -209,9 +247,17 @@ data/archive/mame/<version>/
 
 Archive version retention is controlled by `archive.keep_versions`. Pruning rules vary where a source requires special version or release handling.
 
-Deployed DATs are organised under the configured RomVault DatRoot parent, using the source folder names in `config/config.yaml`. Ancillary files are copied to the configured `ToSort` location only where that source supports it.
+Deployed DATs are organised beneath the configured destination
+parent folder, using the source folder names defined in
+`config/config.yaml`.
 
-**DAT acquisition and deployment are separate from ROM auditing.** RomVault remains responsible for processing DATs and managing the corresponding ROM collections.
+Supported ancillary files are placed in the configured `ToSort`
+destination where applicable. The current folder conventions
+originate from dat-curator's RomVault-oriented deployment workflow.
+
+**DAT acquisition and deployment are separate from ROM auditing.**
+Scanning, verifying, rebuilding and managing ROM collections remain
+the responsibility of dedicated ROM management applications.
 
 ## Logs, state and troubleshooting
 
@@ -230,14 +276,24 @@ If something does not run as expected:
 - Run `python -m dat_curator status` for an overview of source states.
 - Check for an outstanding `config/sources/*_changes.yaml` review gate.
 - Confirm that the source is enabled and that its `download` selections are saved.
-- Verify the configured RomVault paths and available disk space.
+- Verify the configured DAT deployment paths and available disk space.
 - Inspect the source's latest log before retrying downloads or deployment.
 
 Source run outcomes distinguish successful completion, review requirements, disabled sources and several failure categories, including network, archive, metadata, configuration and deployment errors.
 
 ## Scope and development
 
-The project is deliberately focused on **DAT curation**, not ROM scanning, rebuilding or replacement of RomVault. Its priorities are safe defaults, predictable upstream-change handling, manageable archive history, clear configuration and consistency between CLI and GUI operation.
+The project focuses on DAT acquisition, curation, archiving and
+deployment preparation rather than ROM scanning, verification
+or rebuilding.
+
+Its priorities are safe defaults, predictable upstream-change
+handling, manageable archive history, clear configuration and
+consistency between CLI and GUI operation.
+
+Although the initial deployment workflow was designed around
+RomVault, dat-curator is intended to remain independent of any
+particular ROM management application.
 
 Potential future improvements include richer source guidance, more comprehensive review workflows, additional preservation sources and further reporting. These are areas of interest, not promised features.
 

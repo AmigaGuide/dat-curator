@@ -11,14 +11,17 @@ metadata:
 
 safety:
   guidance_notes: >
-    Controls whether dat-curator may clean managed RomVault folders.
+    Controls whether dat-curator may clean managed DAT deployment
+    folders.
 
   warning: >
-    When allow_datroot_cleanup is true, dat-curator may delete files and
-    folders inside configured romset folders such as DatRoot/Redump and
-    DatRoot/No-Intro. dat-curator will never intentionally delete DatRoot
-    itself. Only enable this if you understand that dat-curator will fully
-    manage the romset folders it deploys into.
+    When allow_datroot_cleanup is true, dat-curator may delete files
+    and subfolders inside configured managed DAT deployment folders,
+    such as DatRoot/Redump and DatRoot/No-Intro.
+
+    dat-curator will not intentionally delete the configured parent
+    DAT folder itself. Only enable this option if you understand that
+    dat-curator will fully manage the source folders it deploys into.
 
   allow_datroot_cleanup: false
 
@@ -32,8 +35,15 @@ archive:
 
 romvault:
   guidance_notes: >
-    Configure the RomVault folders used for DAT deployment and ToSort
-    content. Forward slashes are recommended for Windows paths.
+    Configure the destination folders used for DAT deployment and
+    supported ancillary files.
+
+    The configuration section retains its original name for
+    compatibility. The current folder layout was developed primarily
+    for RomVault, but acquired DAT files may also be used with other
+    compatible ROM management applications.
+
+    Forward slashes are recommended for Windows paths.
 
   datroot_parent: ""
   tosort: ""

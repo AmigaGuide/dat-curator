@@ -431,7 +431,7 @@ def deploy_selected_hbmame_entries(project_root, sources_dir, state_dir, logger)
     )
 
     logger.log("")
-    logger.log("Deploying HBMAME DATs to RomVault...")
+    logger.log("Deploying HBMAME DATs to the configured destination...")
     logger.log(f"Destination root: {hbmame_root}")
 
     if config["allow_datroot_cleanup"]:

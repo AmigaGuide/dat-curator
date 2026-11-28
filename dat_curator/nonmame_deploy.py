@@ -565,7 +565,7 @@ def deploy_selected_nonmame_entries(project_root, sources_dir, state_dir, logger
     )
 
     logger.log("")
-    logger.log("Deploying NonMAME DATs to RomVault...")
+    logger.log("Deploying NonMAME DATs to the configured destination...")
     logger.log(f"Destination root: {nonmame_root}")
 
     if config["allow_datroot_cleanup"]:
