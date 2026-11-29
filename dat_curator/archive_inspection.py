@@ -5,65 +5,26 @@ metadata without extracting archives or modifying DatRoot.
 """
 
 import hashlib
-import re
 import stat
 import zipfile
 from pathlib import Path
 
-from .deployment_manifest import validate_relative_path
+from .path_safety import PathSafetyError
+from .path_safety import validate_windows_parts as check_windows_parts
 
 
 class ArchiveInspectionError(Exception):
     """Raised when an archive or destination path is unsafe."""
 
 
-RESERVED_NAMES = {
-    "CON", "PRN", "AUX", "NUL",
-    *(f"COM{i}" for i in range(1, 10)),
-    *(f"LPT{i}" for i in range(1, 10)),
-}
-
-INVALID_WINDOWS_CHARACTERS = set('<>:"\\|?*')
-
-
 def validate_windows_parts(value):
-    """Validate a relative path for ordinary Windows file deployment.
-
-    The path must use forward slashes, including for ZIP members.
-    Returns its individual pathname components.
-    """
+    """Validate a Windows deployment path for archive inspection."""
     try:
-        validate_relative_path(value)
-    except Exception as exc:
+        return check_windows_parts(value)
+    except PathSafetyError as exc:
         raise ArchiveInspectionError(
             f"Unsafe relative path: {value!r}"
         ) from exc
-
-    parts = value.split("/")
-
-    for part in parts:
-        if part.endswith((" ", ".")):
-            raise ArchiveInspectionError(
-                f"Trailing space or dot in path: {value!r}"
-            )
-
-        if any(
-            character in INVALID_WINDOWS_CHARACTERS
-            or ord(character) < 32
-            for character in part
-        ):
-            raise ArchiveInspectionError(
-                f"Invalid Windows filename: {value!r}"
-            )
-
-        base_name = part.split(".", 1)[0].upper()
-
-        if base_name in RESERVED_NAMES:
-            raise ArchiveInspectionError(
-                f"Reserved Windows device name: {value!r}"
-            )
-
-    return parts
 
 
 def validate_destination(value):

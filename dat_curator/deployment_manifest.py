@@ -7,7 +7,9 @@ import json
 import os
 import re
 import tempfile
-from pathlib import Path, PurePosixPath
+from pathlib import Path
+
+from .path_safety import PathSafetyError, validate_windows_parts
 
 
 SCHEMA = "dat-curator.deployment.v1"
@@ -50,23 +52,12 @@ def normalise_root(root):
 
 def validate_relative_path(value):
     """Validate a DAT destination path stored relative to its root."""
-    if not isinstance(value, str) or not value:
-        raise DeploymentManifestError("Invalid deployed file path.")
-
-    if "\\" in value or "\x00" in value or ":" in value:
-        raise DeploymentManifestError(
-            f"Invalid deployed file path: {value!r}"
-        )
-
-    path = PurePosixPath(value)
-
-    if (
-        path.is_absolute()
-        or any(part in ("", ".", "..") for part in value.split("/"))
-    ):
+    try:
+        validate_windows_parts(value)
+    except PathSafetyError as exc:
         raise DeploymentManifestError(
             f"Unsafe deployed file path: {value!r}"
-        )
+        ) from exc
 
     return value
 
