@@ -4,84 +4,19 @@ Reads selected local ZIP archives without modifying DatRoot,
 extracting files, or saving ownership manifests.
 """
 
-import hashlib
-import stat
-import zipfile
-from pathlib import Path
-
+from .archive_inspection import (
+    ArchiveInspectionError,
+    inspect_zip,
+    validate_deployment_paths,
+)
 from .deployment_manifest import (
     new_manifest,
     validate_manifest,
-    validate_relative_path,
 )
 
 
 class MameRefPreparationError(Exception):
     """Raised when a proposed deployment cannot be prepared safely."""
-
-
-def destination_parts(value):
-    """Validate a configured folder relative to the source root."""
-    if not isinstance(value, str):
-        raise MameRefPreparationError(
-            "Deployment destination must be a string."
-        )
-
-    if value in ("", "."):
-        return []
-
-    try:
-        validate_relative_path(value)
-    except Exception as exc:
-        raise MameRefPreparationError(
-            f"Unsafe deployment destination: {value!r}"
-        ) from exc
-
-    return value.split("/")
-
-
-def member_parts(member):
-    """Validate a ZIP member's original relative pathname."""
-    name = member.filename
-
-    try:
-        validate_relative_path(name)
-    except Exception as exc:
-        raise MameRefPreparationError(
-            f"Unsafe ZIP member: {name!r}"
-        ) from exc
-
-    unix_mode = member.external_attr >> 16
-
-    if stat.S_ISLNK(unix_mode):
-        raise MameRefPreparationError(
-            f"ZIP symbolic link is not supported: {name!r}"
-        )
-
-    return name.split("/")
-
-
-def member_digest(archive, member):
-    """Read and hash an uncompressed ZIP member in chunks."""
-    digest = hashlib.sha256()
-    size = 0
-
-    with archive.open(member, "r") as stream:
-        while True:
-            block = stream.read(1024 * 1024)
-
-            if not block:
-                break
-
-            digest.update(block)
-            size += len(block)
-
-    if size != member.file_size:
-        raise MameRefPreparationError(
-            f"ZIP member size mismatch: {member.filename!r}"
-        )
-
-    return size, digest.hexdigest()
 
 
 def prepare_mameref_manifest(
@@ -104,7 +39,7 @@ def prepare_mameref_manifest(
     Returns a validated, in-memory deployment manifest.
     """
     manifest = new_manifest("mameref", destination_root)
-    occupied = set()
+    all_paths = []
 
     for collection_name, selection in selected.items():
         if (
@@ -120,70 +55,40 @@ def prepare_mameref_manifest(
                 f"Invalid selection: {collection_name}"
             )
 
-        prefix = destination_parts(
-            selection.get("destination")
-        )
-
         if collection_name not in archive_paths:
             raise MameRefPreparationError(
                 f"Missing archive for selected entry: {collection_name}"
             )
 
-        zip_path = Path(archive_paths[collection_name])
-
-        files = []
-
         try:
-            with zipfile.ZipFile(zip_path, "r") as archive:
-                for member in archive.infolist():
-                    if member.is_dir():
-                        continue
-
-                    parts = prefix + member_parts(member)
-                    relative_path = "/".join(parts)
-                    key = relative_path.casefold()
-
-                    if key in occupied:
-                        raise MameRefPreparationError(
-                            f"Duplicate deployment path: {relative_path}"
-                        )
-
-                    size, digest = member_digest(archive, member)
-
-                    occupied.add(key)
-                    files.append({
-                        "path": relative_path,
-                        "size": size,
-                        "sha256": digest,
-                    })
-
-        except (OSError, zipfile.BadZipFile, RuntimeError) as exc:
+            files = inspect_zip(
+                archive_paths[collection_name],
+                destination=selection.get("destination"),
+            )
+        except ArchiveInspectionError as exc:
             raise MameRefPreparationError(
-                f"Unable to inspect archive: {zip_path}"
+                f"Unable to prepare {collection_name}: {exc}"
             ) from exc
 
         if not files:
             raise MameRefPreparationError(
-                f"Archive contains no deployable files: {zip_path}"
+                f"Archive contains no deployable files: "
+                f"{archive_paths[collection_name]}"
             )
 
+        all_paths.extend(item["path"] for item in files)
+
         manifest["collections"][collection_name] = {
-            # Preserve the upstream identity until version extraction
-            # is standardised across sources.
             "version": collection_name,
             "files": files,
         }
 
-    # Reject file/directory collisions (e.g. A.dat and A.dat/B.dat).
-    for key in occupied:
-        parts = key.split("/")
-
-        for end in range(1, len(parts)):
-            if "/".join(parts[:end]) in occupied:
-                raise MameRefPreparationError(
-                    "A proposed file conflicts with a "
-                    f"deployment directory: {key}"
-                )
+    try:
+        validate_deployment_paths(all_paths)
+    except ArchiveInspectionError as exc:
+        raise MameRefPreparationError(
+            f"Invalid combined deployment: {exc}"
+        ) from exc
 
     validate_manifest(
         manifest,
