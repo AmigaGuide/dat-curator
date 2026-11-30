@@ -1,11 +1,14 @@
-"""Prepare verified DAT deployment files and recovery snapshots.
+"""Manage transaction workspaces and prepare verified deployment files.
 
-All writes are confined to a caller-provided transaction workspace.
-This module never modifies DatRoot.
+Managed workspaces and the project-wide lock live under data/state.
+Preparation writes only into transaction workspaces, never DatRoot.
 """
 
 import hashlib
+import os
+import stat
 import zipfile
+from contextlib import contextmanager
 from pathlib import Path
 
 from .archive_inspection import (
@@ -15,29 +18,132 @@ from .archive_inspection import (
     validate_zip_member,
 )
 from .deployment_manifest import validate_manifest
-from .deployment_plan import file_location, flatten_collections
+from .deployment_plan import (
+    REPARSE_POINT,
+    file_location,
+    flatten_collections,
+)
+
+
+LOCK_FILENAME = ".deployment.lock"
 
 
 class TransactionPreparationError(Exception):
     """Raised when transaction preparation cannot be completed safely."""
 
 
-def check_workspace(destination_root, workspace):
-    """Require an existing workspace outside the deployment root."""
-    root = Path(destination_root).resolve()
-    workspace = Path(workspace).resolve()
+def require_transaction_directory(path):
+    """Require an existing ordinary directory, not a reparse point."""
+    path = Path(path)
 
-    if not workspace.is_dir():
+    try:
+        info = path.lstat()
+    except OSError as exc:
         raise TransactionPreparationError(
-            f"Transaction workspace does not exist: {workspace}"
+            f"Transaction directory missing or inaccessible: {path}"
+        ) from exc
+
+    if (
+        not stat.S_ISDIR(info.st_mode)
+        or stat.S_ISLNK(info.st_mode)
+        or getattr(info, "st_file_attributes", 0) & REPARSE_POINT
+    ):
+        raise TransactionPreparationError(
+            f"Unsafe transaction directory: {path}"
         )
 
-    if workspace == root or workspace.is_relative_to(root):
+    return path
+
+
+def check_workspace(destination_root, workspace):
+    """Require an ordinary workspace separate from the deployment root."""
+    root = Path(destination_root).resolve()
+    workspace = require_transaction_directory(workspace).resolve()
+
+    if workspace.is_relative_to(root) or root.is_relative_to(workspace):
         raise TransactionPreparationError(
-            "Transaction workspace must be outside DatRoot."
+            "Transaction workspace and DatRoot must not overlap."
         )
 
     return workspace
+
+
+def _transaction_root(project_root, destination_root):
+    """Create the managed state directory without following unsafe children."""
+    project = require_transaction_directory(project_root).absolute()
+    root = project / "data" / "state" / "transactions"
+    destination = Path(destination_root).resolve()
+    resolved_root = root.resolve()
+
+    if (
+        resolved_root.is_relative_to(destination)
+        or destination.is_relative_to(resolved_root)
+    ):
+        raise TransactionPreparationError(
+            "Transaction state and DatRoot must not overlap."
+        )
+
+    current = project
+
+    for part in ("data", "state", "transactions"):
+        current = current / part
+
+        try:
+            current.mkdir(exist_ok=True)
+        except OSError as exc:
+            raise TransactionPreparationError(
+                f"Unable to create transaction directory: {current}"
+            ) from exc
+
+        require_transaction_directory(current)
+
+    return current.resolve()
+
+
+@contextmanager
+def deployment_lock(project_root, destination_root):
+    """Acquire a non-blocking project-wide OS lock.
+
+    The lock file is retained permanently; closing its handle (including
+    on process exit) releases the operating-system lock.
+    All cooperating deployment and recovery callers must hold this lock.
+    """
+    root = _transaction_root(project_root, destination_root)
+    status, lock_path = file_location(root, LOCK_FILENAME)
+
+    if status not in ("missing", "file"):
+        raise TransactionPreparationError(
+            f"Unsafe deployment lock: {lock_path}"
+        )
+
+    try:
+        handle = lock_path.open("a+b")
+    except OSError as exc:
+        raise TransactionPreparationError(
+            f"Unable to open deployment lock: {lock_path}"
+        ) from exc
+
+    with handle:
+        try:
+            handle.seek(0)
+
+            if os.name == "nt":
+                import msvcrt
+
+                msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+
+                fcntl.flock(
+                    handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB
+                )
+
+        except OSError as exc:
+            raise TransactionPreparationError(
+                "Deployment lock unavailable; another process may be running."
+            ) from exc
+
+        yield root
 
 
 def copy_verified(source, destination, expected):

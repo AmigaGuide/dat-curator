@@ -1,23 +1,32 @@
 """Persistent intent journal for prepared DAT deployments.
 
 Records validated transaction intentions before filesystem changes.
-Does not execute, recover or update deployment operations.
+Provides locked workspace creation and unfinished transaction discovery.
+Does not execute or recover deployment operations.
 """
 
 import copy
 import json
 import os
 import stat
-from pathlib import Path
 import tempfile
+from pathlib import Path
+from contextlib import contextmanager
 
 from .deployment_manifest import (
+    SOURCES,
     normalise_root,
     validate_manifest,
 )
 from .deployment_plan import flatten_collections
 from .deployment_preflight import verify_prepared_transaction
-from .deployment_transaction import check_workspace
+from .deployment_transaction import (
+    LOCK_FILENAME,
+    TransactionPreparationError,
+    check_workspace,
+    deployment_lock,
+    require_transaction_directory,
+)
 
 
 SCHEMA = "dat-curator.transaction.v1"
@@ -244,7 +253,13 @@ def load_transaction_journal(
 ):
     """Load an existing journal without changing its recorded phase."""
     path = journal_path(destination_root, workspace)
+    journal = _read_journal_file(path)
 
+    return validate_journal(journal, source, destination_root)
+
+
+def _read_journal_file(path):
+    """Read an ordinary journal file before validating its contents."""
     try:
         info = path.lstat()
 
@@ -265,11 +280,7 @@ def load_transaction_journal(
             f"Unable to read transaction journal: {path}"
         ) from exc
 
-    return validate_journal(
-        journal,
-        source,
-        destination_root,
-    )
+    return journal
 
 
 def write_journal_update(path, journal):
@@ -382,3 +393,107 @@ def transition_transaction_journal(
     write_journal_update(path, updated)
 
     return updated
+
+
+def find_unfinished_transactions(transaction_root):
+    """List blocking workspace paths and reasons, without modifying state.
+
+    Valid terminal journals are historical records. Missing, invalid,
+    unsafe and non-terminal journals all require attention.
+    Call under the project deployment lock for a stable cooperative view.
+    """
+    root = require_transaction_directory(transaction_root)
+    blockers = []
+
+    for source_dir in sorted(root.iterdir(), key=lambda p: p.name):
+        if source_dir.name == LOCK_FILENAME:
+            continue
+
+        source = source_dir.name
+
+        if source not in SOURCES:
+            blockers.append(
+                (source_dir, "Unrecognised transaction source")
+            )
+            continue
+
+        try:
+            require_transaction_directory(source_dir)
+        except TransactionPreparationError as exc:
+            blockers.append((source_dir, str(exc)))
+            continue
+
+        for workspace in sorted(
+            source_dir.iterdir(), key=lambda p: p.name
+        ):
+            try:
+                require_transaction_directory(workspace)
+                journal = _read_journal_file(
+                    workspace / JOURNAL_FILENAME
+                )
+
+                recorded_root = (
+                    journal.get("destination_root")
+                    if isinstance(journal, dict) else None
+                )
+
+                if (
+                    not isinstance(recorded_root, str)
+                    or not Path(recorded_root).is_absolute()
+                ):
+                    raise DeploymentJournalError(
+                        "Missing or invalid recorded deployment root."
+                    )
+
+                journal_path(recorded_root, workspace)
+                validate_journal(journal, source, recorded_root)
+
+            except Exception as exc:
+                # Any journal that cannot be verified is a blocker.
+                blockers.append(
+                    (workspace, f"Unverifiable journal: {exc}")
+                )
+                continue
+
+            if journal["phase"] not in ("committed", "rolled_back"):
+                blockers.append(
+                    (workspace, f"Phase: {journal['phase']}")
+                )
+
+    return blockers
+
+
+@contextmanager
+def new_transaction_workspace(project_root, source, destination_root):
+    """Create a unique persistent workspace while holding the project lock.
+
+    Refuses to start if any existing workspace requires attention.
+    Retains the workspace on both success and failure.
+    """
+    if source not in SOURCES:
+        raise TransactionPreparationError(
+            f"Unsupported deployment source: {source}"
+        )
+
+    with deployment_lock(project_root, destination_root) as root:
+        blockers = find_unfinished_transactions(root)
+
+        if blockers:
+            path, reason = blockers[0]
+
+            raise TransactionPreparationError(
+                f"Unfinished transaction state: {path}: {reason}"
+            )
+
+        source_dir = root / source
+        source_dir.mkdir(exist_ok=True)
+        require_transaction_directory(source_dir)
+
+        workspace = Path(
+            tempfile.mkdtemp(prefix="txn-", dir=source_dir)
+        )
+
+        (workspace / "staged").mkdir()
+        (workspace / "backups").mkdir()
+
+        yield workspace
