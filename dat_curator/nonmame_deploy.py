@@ -11,7 +11,28 @@ from urllib.parse import quote, unquote, urlparse
 from . import __version__
 from .utils import safe_folder_name, unquote_yaml_value
 from .yaml_utils import load_yaml, remove_metadata_keys
-from .result import RESULT_COMPLETED, SourceResult
+from .result import (
+    RESULT_COMPLETED, RESULT_DEPLOYMENT_FAILURE, RESULT_NETWORK_FAILURE,
+    RESULT_ARCHIVE_FAILURE, SourceResult,
+)
+from .archive_inspection import (
+    ArchiveInspectionError, inspect_zip, validate_destination,
+    validate_deployment_paths,
+)
+from .deployment_manifest import (
+    DeploymentManifestError, load_manifest, manifest_path, new_manifest,
+    validate_manifest,
+)
+from .deployment_plan import build_deployment_plan, file_location
+from .deployment_transaction import TransactionPreparationError, deployment_lock
+from .deployment_journal import (
+    DeploymentJournalError, require_no_unfinished_transactions,
+)
+from .deployment_preflight import DeploymentPreflightError
+from .deployment_execute import DeploymentExecutionError, validate_deployment_root
+from .deployment_recovery import DeploymentRecoveryError, deploy_zip_transaction
+from .path_safety import validate_windows_parts
+from yaml import YAMLError
 
 
 class NonMameDeploymentError(Exception):
@@ -198,40 +219,47 @@ def load_nonmame_config(config_path):
     }
 
 
-def clear_folder_contents(folder, logger):
-    if not folder.exists():
-        folder.mkdir(parents=True, exist_ok=True)
-        return
-
-    logger.log(f"Cleaning existing deployment folder: {folder}")
-
-    for item in folder.iterdir():
-        if item.is_dir():
-            shutil.rmtree(item)
-            logger.log(f"  Removed folder: {item}")
-        else:
-            item.unlink()
-            logger.log(f"  Removed file: {item}")
+def nonmame_collection_id(category, name):
+    """Encode the category and stable DAT identity as an unambiguous JSON key."""
+    return json.dumps(
+        [category, normalise_nonmame_entry_name(name)], ensure_ascii=False
+    )
 
 
-def parse_nonmame_download_mappings(nonmame_yaml):
+def parse_nonmame_download_mappings(nonmame_yaml, *, config=None):
     """Parse selected NonMAME download mappings."""
-    config = load_yaml(nonmame_yaml)
+    if config is None:
+        config = load_yaml(nonmame_yaml)
+    if not isinstance(config, dict) or "download" not in config:
+        raise NonMameDeploymentError("Invalid or missing NonMAME download mapping.")
+    return nonmame_selection_mapping(config["download"])
 
-    download_section = config.get("download", {})
 
-    if not isinstance(download_section, dict):
+def nonmame_selection_mapping(section):
+    if section is None or section == []:
         return {}
-
-    return remove_metadata_keys(download_section)
+    if not isinstance(section, dict):
+        raise NonMameDeploymentError("Invalid NonMAME selection mapping.")
+    return remove_metadata_keys(section)
 
 
 def flatten_download_mappings(grouped):
     """Preserve selections using category and DAT name together."""
     selected = {}
+    identities = set()
 
     for category, entries in grouped.items():
+        if not isinstance(category, str) or not category or not isinstance(entries, dict):
+            raise NonMameDeploymentError(f"Invalid NonMAME category: {category}")
         for name, destination in entries.items():
+            if not isinstance(name, str) or not name or not isinstance(destination, str):
+                raise NonMameDeploymentError(f"Invalid NonMAME selection: {category} / {name}")
+            identity = nonmame_collection_id(category, name)
+            if identity in identities:
+                raise NonMameDeploymentError(
+                    f"Duplicate stable NonMAME selection: {category} / {name}"
+                )
+            identities.add(identity)
             selected[(category, name)] = {
                 "category": category,
                 "destination": destination,
@@ -246,13 +274,27 @@ def load_nonmame_inventory(inventory_json):
 
 
 def inventory_entries_by_name(inventory):
+    """Index unique stable identities; never silently select an ambiguous version."""
+    items = inventory.get("entries") if isinstance(inventory, dict) else None
+    if not isinstance(items, list):
+        raise NonMameDeploymentError("Invalid NonMAME inventory.")
     entries = {}
-
-    for entry in inventory.get("entries", []):
+    for entry in items:
+        if (
+            not isinstance(entry, dict)
+            or not isinstance(entry.get("category"), str)
+            or not entry["category"]
+            or not isinstance(entry.get("name"), str)
+            or not entry["name"]
+        ):
+            raise NonMameDeploymentError("Invalid NonMAME inventory entry.")
         category = entry["category"]
         stable_name = normalise_nonmame_entry_name(entry["name"])
-
         key = (category, stable_name)
+        if key in entries:
+            raise NonMameDeploymentError(
+                f"Ambiguous NonMAME inventory identity: {category} / {stable_name}"
+            )
         entries[key] = entry
 
     return entries
@@ -320,10 +362,12 @@ def archive_folder_for_entry(archive_root, category, name):
     )
 
 
-def prune_nonmame_archive_folder(archive_folder, keep_versions, logger):
+def prune_nonmame_archive_folder(archive_folder, keep_versions, logger, *, protected_archive=None):
     """Prune old NonMAME ZIP versions from one stable archive folder."""
     if keep_versions == -1:
         return
+    if keep_versions < 1:
+        raise NonMameDeploymentError("Invalid NonMAME archive retention setting.")
 
     zip_files = sorted(
         (
@@ -334,6 +378,17 @@ def prune_nonmame_archive_folder(archive_folder, keep_versions, logger):
         key=lambda item: item.stat().st_mtime,
         reverse=True,
     )
+
+    # Always retain the archive used by the verified deployment, even if
+    # its modification time is older than another cached version.
+    if protected_archive is not None:
+        protected_archive = Path(protected_archive)
+        if protected_archive not in zip_files:
+            raise NonMameDeploymentError(
+                f"Current NonMAME archive is missing: {protected_archive}"
+            )
+        zip_files.remove(protected_archive)
+        zip_files.insert(0, protected_archive)
 
     old_files = zip_files[keep_versions:]
 
@@ -399,13 +454,14 @@ def obtain_selected_nonmame_archives(selected, entries_by_name, archive_root, lo
             category=category,
             name=stable_name,
         )
-        archive_folder.mkdir(parents=True, exist_ok=True)
 
         filename = Path(unquote(urlparse(url).path)).name
 
         if not filename.lower().endswith(".zip"):
             filename = f"{safe_folder_name(name)}.zip"
 
+        validate_windows_parts(filename)
+        archive_folder.mkdir(parents=True, exist_ok=True)
         destination = archive_folder / filename
 
         if destination.exists():
@@ -450,174 +506,220 @@ def obtain_selected_nonmame_archives(selected, entries_by_name, archive_root, lo
     return archive_paths
 
 
-def extract_zip_to_destination(zip_path, destination_folder):
-    destination_folder.mkdir(parents=True, exist_ok=True)
+def prepare_nonmame_manifest(selected, entries_by_name, archive_paths, root):
+    """Describe the stable collection identities and actual acquired ZIP files."""
+    manifest = new_manifest("nonmame", root)
+    all_paths = []
+    archives = {}
+    for (category, name), selection in selected.items():
+        stable_name = normalise_nonmame_entry_name(name)
+        identity = nonmame_collection_id(category, name)
+        entry = entries_by_name[(category, stable_name)]
+        category_folder = safe_folder_name(category)
+        if not category_folder:
+            raise NonMameDeploymentError(f"Invalid NonMAME destination category: {category}")
+        prefix = "/".join(
+            [category_folder] + validate_destination(selection["destination"])
+        )
+        zip_path = archive_paths[(category, name)]
+        files = inspect_zip(zip_path, destination=prefix)
+        if not files:
+            raise NonMameArchiveError(f"Archive contains no deployable files: {category} / {name}")
+        manifest["collections"][identity] = {
+            "version": entry["name"],
+            "category": category,
+            "name": stable_name,
+            "files": files,
+        }
+        all_paths.extend(item["path"] for item in files)
+        archives[identity] = (zip_path, prefix)
 
-    extracted_count = 0
-
-    with zipfile.ZipFile(zip_path, "r") as archive:
-        for member in archive.infolist():
-            if member.is_dir():
-                continue
-
-            archive.extract(member, destination_folder)
-            extracted_count += 1
-
-    return extracted_count
+    validate_deployment_paths(all_paths)
+    validate_manifest(manifest, "nonmame", root)
+    return manifest, archives
 
 
 def deploy_selected_nonmame_entries(project_root, sources_dir, state_dir, logger):
+    """Acquire archives and deploy a verified ownership transaction."""
+    try:
+        return _deploy_selected_nonmame_entries(
+            Path(project_root), sources_dir, state_dir, logger
+        )
+    except NonMameDownloadError as error:
+        outcome, message = RESULT_NETWORK_FAILURE, "NonMAME archive download failed."
+        details = str(error)
+    except (NonMameArchiveError, ArchiveInspectionError) as error:
+        outcome, message = RESULT_ARCHIVE_FAILURE, "NonMAME archive validation failed."
+        details = str(error)
+    except (
+        NonMameDeploymentError, DeploymentManifestError, TransactionPreparationError,
+        DeploymentJournalError, DeploymentPreflightError, DeploymentExecutionError,
+        DeploymentRecoveryError, OSError, ValueError, YAMLError,
+    ) as error:
+        outcome = RESULT_DEPLOYMENT_FAILURE
+        message = "NonMAME deployment could not be completed safely."
+        details = str(error)
+
+    logger.log(f"NonMAME deployment stopped: {details}")
+    return SourceResult(
+        source_name="nonmame", source_label="NonMAME", outcome=outcome,
+        message=message, details=[details],
+    )
+
+
+def _deploy_selected_nonmame_entries(project_root, sources_dir, state_dir, logger):
     config_path = project_root / "config" / "config.yaml"
     nonmame_yaml = sources_dir / "nonmame.yaml"
+    changes_yaml = sources_dir / "nonmame_changes.yaml"
     inventory_json = state_dir / "nonmame_inventory.json"
     archive_root = project_root / "data" / "archive" / "nonmame"
 
     config = load_nonmame_config(config_path)
+    keep_versions = config["keep_versions"]
+    if keep_versions != -1 and keep_versions < 1:
+        raise NonMameDeploymentError("Invalid NonMAME archive retention setting.")
 
-    nonmame_root = Path(config["datroot_parent"]) / config["nonmame_folder"]
+    parent = Path(config["datroot_parent"])
+    root = validate_deployment_root(project_root, parent, config["nonmame_folder"])
 
-    grouped_downloads = parse_nonmame_download_mappings(nonmame_yaml)
-    selected = flatten_download_mappings(grouped_downloads)
+    with deployment_lock(project_root, root) as transaction_root:
+        require_no_unfinished_transactions(transaction_root)
+        if changes_yaml.exists():
+            raise NonMameDeploymentError("NonMAME review is pending.")
 
-    if not selected:
-        logger.log("No NonMAME DAT entries selected for download.")
-        logger.log("Edit config/sources/nonmame.yaml and move entries into download.")
-        return SourceResult(
-            source_name="nonmame",
-            source_label="NonMAME",
-            outcome=RESULT_COMPLETED,
-            message="No NonMAME DAT entries selected for processing.",
+        raw = load_yaml(nonmame_yaml)
+        selected = flatten_download_mappings(
+            parse_nonmame_download_mappings(nonmame_yaml, config=raw)
         )
+        if not selected:
+            logger.log("No NonMAME DAT entries selected; retaining existing DATs.")
+            return SourceResult(
+                source_name="nonmame", source_label="NonMAME",
+                outcome=RESULT_COMPLETED,
+                message="No NonMAME DAT entries selected for processing.",
+            )
 
-    inventory = load_nonmame_inventory(inventory_json)
-    entries_by_name = inventory_entries_by_name(inventory)
+        relative = manifest_path(project_root, "nonmame").relative_to(project_root)
+        status, path = file_location(project_root, relative.as_posix())
+        if status not in ("file", "missing"):
+            raise NonMameDeploymentError(f"Unsafe ownership manifest: {path}")
+        existing = load_manifest(project_root, "nonmame", root)
+        for identity, collection in existing["collections"].items():
+            category, name = collection.get("category"), collection.get("name")
+            if (
+                not isinstance(category, str) or not category
+                or not isinstance(name, str) or not name
+                or name != normalise_nonmame_entry_name(name)
+                or identity != nonmame_collection_id(category, name)
+            ):
+                raise NonMameDeploymentError(f"Invalid NonMAME ownership identity: {identity}")
 
-    logger.report_progress(
-        source="nonmame",
-        phase="preparing_archives",
-        message="Preparing selected NonMAME archive acquisition...",
-    )
+        inventory = load_nonmame_inventory(inventory_json)
+        entries_by_name = inventory_entries_by_name(inventory)
+        selected_ids = {
+            nonmame_collection_id(category, name) for category, name in selected
+        }
+        skipped = flatten_download_mappings(nonmame_selection_mapping(raw.get("skip", {})))
+        skipped_ids = {
+            nonmame_collection_id(category, name) for category, name in skipped
+        }
+        if selected_ids & skipped_ids:
+            raise NonMameDeploymentError("A stable collection appears in download and skip.")
+        archive_folders = set()
+        for (category, name), selection in selected.items():
+            stable_name = normalise_nonmame_entry_name(name)
+            entry = entries_by_name.get((category, stable_name))
+            if entry is None or not isinstance(entry.get("url"), str) or not entry["url"]:
+                raise NonMameDeploymentError(f"Selected entry not in current inventory: {category} / {name}")
 
-    archive_paths = obtain_selected_nonmame_archives(
-        selected=selected,
-        entries_by_name=entries_by_name,
-        archive_root=archive_root,
-        logger=logger,
-    )
-
-    total_entries = len(selected)
-
-    logger.report_progress(
-        source="nonmame",
-        phase="pruning_archives",
-        current=0,
-        total=total_entries,
-        message=f"Preparing archive retention for {total_entries} NonMAME collections...",
-    )
-
-    logger.log("")
-    logger.log(
-        "Applying NonMAME archive retention policy "
-        f"(keep_versions={config['keep_versions']})"
-    )
-
-    for index, ((category, name), selection) in enumerate(
-        selected.items(), start=1
-    ):
-        stable_name = normalise_nonmame_entry_name(name)
+            # Validate both generated archive components and the configured
+            # DatRoot destination before attempting archive acquisition.
+            category_folder = safe_folder_name(category)
+            identity_folder = safe_folder_name(stable_name)
+            validate_windows_parts(category_folder)
+            validate_windows_parts(identity_folder)
+            validate_destination(selection["destination"])
+            archive_key = (category_folder.casefold(), identity_folder.casefold())
+            if archive_key in archive_folders:
+                raise NonMameDeploymentError("NonMAME archive folder collision.")
+            archive_folders.add(archive_key)
 
         logger.report_progress(
-            source="nonmame",
-            phase="pruning_archives",
-            current=index - 1,
-            total=total_entries,
-            item=f"{category} / {name}",
-            message=f"Checking archive retention {index}/{total_entries}: {category} / {name}",
+            source="nonmame", phase="preparing_archives",
+            message="Preparing selected NonMAME archive acquisition...",
+        )
+        archive_paths = obtain_selected_nonmame_archives(
+            selected, entries_by_name, archive_root, logger
+        )
+        proposed, archives = prepare_nonmame_manifest(
+            selected, entries_by_name, archive_paths, root
+        )
+        actions = build_deployment_plan(existing, proposed, "nonmame", root)
+
+        for action in actions:
+            logger.log(f"  {action['action']}: {action['path']}")
+            if action["action"] == "conflict":
+                raise NonMameDeploymentError(f"{action['path']}: {action['reason']}")
+
+        removals = [action for action in actions if action["action"] in ("remove", "missing")]
+        if removals:
+            if not config["allow_datroot_cleanup"]:
+                raise NonMameDeploymentError(
+                    "Owned DAT removal requires safety.allow_datroot_cleanup."
+                )
+            for identity in {action["collection"] for action in removals} - selected_ids:
+                collection = existing["collections"][identity]
+                category, name = collection["category"], collection["name"]
+                entry = entries_by_name.get((category, name))
+                if (
+                    identity not in skipped_ids
+                    or entry is None
+                    or not isinstance(entry.get("url"), str)
+                    or not entry["url"]
+                ):
+                    raise NonMameDeploymentError(
+                        f"No explicit deselection in current inventory: {category} / {name}"
+                    )
+
+        if (
+            changes_yaml.exists()
+            or load_yaml(nonmame_yaml) != raw
+            or load_nonmame_config(config_path) != config
+        ):
+            raise NonMameDeploymentError("Configuration or review state changed during acquisition.")
+
+        deploy_zip_transaction(
+            project_root, "nonmame", root, parent,
+            transaction_root, existing, proposed, actions, archives, logger,
+            removals_approved=bool(removals),
         )
 
-        archive_folder = archive_folder_for_entry(
-            archive_root=archive_root,
-            category=category,
-            name=stable_name,
-        )
-
-        prune_nonmame_archive_folder(
-            archive_folder=archive_folder,
-            keep_versions=config["keep_versions"],
-            logger=logger,
-        )
-
-        logger.report_progress(
-            source="nonmame",
-            phase="pruning_archives",
-            current=index,
-            total=total_entries,
-            item=f"{category} / {name}",
-            message=f"Archive retention checked: {category} / {name}",
-        )
-
-    logger.report_progress(
-        source="nonmame",
-        phase="deploying_dats",
-        current=0,
-        total=total_entries,
-        message=f"Preparing to deploy {total_entries} NonMAME DAT entries...",
-    )
-
-    logger.log("")
-    logger.log("Deploying NonMAME DATs to the configured destination...")
-    logger.log(f"Destination root: {nonmame_root}")
-
-    if config["allow_datroot_cleanup"]:
-        logger.log("Safety cleanup enabled for NonMAME deployment.")
-        clear_folder_contents(nonmame_root, logger)
-    else:
-        logger.log("Safety cleanup disabled for NonMAME deployment.")
-        logger.log("Existing files in the NonMAME DatRoot folder will not be removed.")
-
-    for index, ((category, name), selection) in enumerate(
-        selected.items(), start=1
-    ):
-        zip_path = archive_paths[(category, name)]
-
-        logger.report_progress(
-            source="nonmame",
-            phase="deploying_dats",
-            current=index - 1,
-            total=total_entries,
-            item=f"{category} / {name}",
-            message=f"Extracting DAT entry {index}/{total_entries}: {category} / {name}",
-        )
-
-        destination_folder = (
-            nonmame_root
-            / safe_folder_name(category)
-            / selection["destination"]
-        )
-
-        logger.log("")
-        logger.log(f"Deploying NonMAME DAT entry: {category} / {name}")
-        logger.log(f"  Destination folder: {destination_folder}")
-
-        extracted_count = extract_zip_to_destination(
-            zip_path=zip_path,
-            destination_folder=destination_folder,
-        )
-
-        logger.log(f"  Extracted files: {extracted_count}")
-
-        logger.report_progress(
-            source="nonmame",
-            phase="deploying_dats",
-            current=index,
-            total=total_entries,
-            item=f"{category} / {name}",
-            message=f"DAT entry deployed: {category} / {name}",
-        )
+        # Only prune archives after a verified, successful deployment.
+        total_entries = len(selected)
+        logger.log(f"Applying NonMAME archive retention policy (keep_versions={keep_versions})")
+        for index, (category, name) in enumerate(selected, start=1):
+            logger.report_progress(
+                source="nonmame", phase="pruning_archives",
+                current=index - 1, total=total_entries,
+                item=f"{category} / {name}",
+                message=f"Checking archive retention {index}/{total_entries}: {category} / {name}",
+            )
+            archive_folder = archive_folder_for_entry(
+                archive_root, category, normalise_nonmame_entry_name(name)
+            )
+            prune_nonmame_archive_folder(
+                archive_folder, keep_versions, logger,
+                protected_archive=archive_paths[(category, name)],
+            )
+            logger.report_progress(
+                source="nonmame", phase="pruning_archives",
+                current=index, total=total_entries,
+                item=f"{category} / {name}",
+                message=f"Archive retention checked: {category} / {name}",
+            )
 
     return SourceResult(
-        source_name="nonmame",
-        source_label="NonMAME",
+        source_name="nonmame", source_label="NonMAME",
         outcome=RESULT_COMPLETED,
         message="NonMAME completed successfully.",
     )
