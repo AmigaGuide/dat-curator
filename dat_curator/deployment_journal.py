@@ -27,12 +27,15 @@ PHASES = {
     "prepared",
     "applying",
     "recovery_required",
+    "committed",
 }
 
+# The committed phase may only be written by transaction finalisation.
 ALLOWED_TRANSITIONS = {
     "prepared": {"applying"},
     "applying": {"recovery_required"},
     "recovery_required": set(),
+    "committed": set(),
 }
 
 class DeploymentJournalError(Exception):
@@ -128,6 +131,13 @@ def validate_journal(journal, source, destination_root):
     proposed_files = flatten_collections(proposed)
 
     key = relative_path.casefold()
+
+    # Preparation permits exactly one action across both manifests.
+    if set(previous_files) | set(proposed_files) != {key}:
+        raise DeploymentJournalError(
+            "Journal describes files outside its single operation."
+        )
+
     new_entry = proposed_files.get(key)
     old_entry = previous_files.get(key)
 

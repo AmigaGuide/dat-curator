@@ -1,20 +1,26 @@
-"""Read-only classification of interrupted DAT deployment transactions.
+"""Inspect, reconcile and finalise recorded DAT deployment transactions.
 
-Compares the destination file against the original and proposed
-ownership records stored in a persistent transaction journal.
-
-Never modifies DatRoot, transaction workspaces or ownership manifests.
+Inspection and reconciliation are read-only. Finalisation persists
+verified ownership and updates the journal phase without modifying
+DatRoot or deleting recovery information.
 """
 
 import json
+from pathlib import Path
 
 from .deployment_manifest import (
     DeploymentManifestError,
     manifest_path,
     new_manifest,
+    save_manifest,
     validate_manifest,
 )
-from .deployment_journal import load_transaction_journal
+from .deployment_journal import (
+    journal_path,
+    load_transaction_journal,
+    validate_journal,
+    write_journal_update,
+)
 from .deployment_plan import (
     file_location,
     flatten_collections,
@@ -23,7 +29,7 @@ from .deployment_plan import (
 
 
 class DeploymentRecoveryError(Exception):
-    """Raised when a recovery transaction cannot be classified."""
+    """Raised when recovery inspection or finalisation cannot proceed."""
 
 
 def inspect_transaction_recovery(
@@ -201,6 +207,13 @@ def reconcile_transaction_recovery(
     journal = load_transaction_journal(
         source, destination_root, workspace
     )
+    return _reconcile_journal(
+        project_root, source, destination_root, journal
+    )
+
+
+def _reconcile_journal(project_root, source, destination_root, journal):
+    """Reconcile an already loaded transaction journal."""
     result = _inspect_journal_destination(journal, destination_root)
 
     location, manifest_state = _inspect_persistent_manifest(
@@ -221,7 +234,13 @@ def reconcile_transaction_recovery(
         or (operation == "add" and state == "indistinguishable")
     )
 
-    if before and manifest_state in ("original", "both"):
+    if result["phase"] == "committed":
+        reconciliation = (
+            "consistent"
+            if after and manifest_state in ("proposed", "both")
+            else "investigate"
+        )
+    elif before and manifest_state in ("original", "both"):
         reconciliation = "not_applied"
     elif after and result["phase"] != "prepared":
         if manifest_state in ("proposed", "both"):
@@ -235,3 +254,107 @@ def reconcile_transaction_recovery(
 
     result["reconciliation"] = reconciliation
     return result
+
+
+def finalise_transaction(
+    project_root,
+    source,
+    destination_root,
+    workspace,
+):
+    """Persist verified ownership before marking a transaction committed.
+
+    Safe to retry after an interrupted manifest or journal write.
+    Does not modify DatRoot or delete any recovery information.
+    Requires exclusive access by the caller; locking is not implemented.
+    """
+    project_root = Path(project_root)
+    ownership_path = manifest_path(project_root, source).resolve()
+
+    if (
+        ownership_path.is_relative_to(Path(destination_root).resolve())
+        or ownership_path.is_relative_to(Path(workspace).resolve())
+    ):
+        raise DeploymentRecoveryError(
+            "Ownership manifest must be outside DatRoot and the workspace."
+        )
+
+    if not project_root.is_dir():
+        raise DeploymentRecoveryError("Project root does not exist.")
+
+    journal = load_transaction_journal(
+        source, destination_root, workspace
+    )
+
+    result = _reconcile_journal(
+        project_root, source, destination_root, journal
+    )
+
+    if journal["phase"] == "committed":
+        if result["reconciliation"] == "consistent":
+            return journal
+
+        raise DeploymentRecoveryError(
+            "Committed transaction no longer matches recorded ownership."
+        )
+
+    if (
+        journal["phase"] not in ("applying", "recovery_required")
+        or result["reconciliation"] not in (
+            "ownership_pending", "consistent"
+        )
+    ):
+        raise DeploymentRecoveryError(
+            f"Transaction cannot be finalised: {result['reconciliation']}"
+        )
+
+    # Check that the recorded intention has not changed.
+    if load_transaction_journal(
+        source, destination_root, workspace
+    ) != journal:
+        raise DeploymentRecoveryError(
+            "Transaction journal changed during finalisation."
+        )
+
+    if result["reconciliation"] == "ownership_pending":
+        try:
+            save_manifest(
+                project_root,
+                source,
+                destination_root,
+                journal["proposed_manifest"],
+            )
+        except OSError as exc:
+            raise DeploymentRecoveryError(
+                "Unable to persist transaction ownership."
+            ) from exc
+
+    # Do not mark the journal committed merely because saving returned.
+    # Verify the actual DAT and persistent ownership again.
+    result = _reconcile_journal(
+        project_root, source, destination_root, journal
+    )
+
+    if (
+        result["reconciliation"] != "consistent"
+        or result["manifest_location"] != "file"
+    ):
+        raise DeploymentRecoveryError(
+            "Transaction is not consistent after ownership persistence."
+        )
+
+    if load_transaction_journal(
+        source, destination_root, workspace
+    ) != journal:
+        raise DeploymentRecoveryError(
+            "Transaction journal changed during finalisation."
+        )
+
+    updated = {**journal, "phase": "committed"}
+    validate_journal(updated, source, destination_root)
+
+    write_journal_update(
+        journal_path(destination_root, workspace), updated
+    )
+
+    return updated
