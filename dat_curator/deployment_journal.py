@@ -9,6 +9,7 @@ import json
 import os
 import stat
 from pathlib import Path
+import tempfile
 
 from .deployment_manifest import (
     normalise_root,
@@ -22,7 +23,17 @@ from .deployment_transaction import check_workspace
 SCHEMA = "dat-curator.transaction.v1"
 JOURNAL_FILENAME = "transaction.json"
 REPARSE_POINT = 0x400
+PHASES = {
+    "prepared",
+    "applying",
+    "recovery_required",
+}
 
+ALLOWED_TRANSITIONS = {
+    "prepared": {"applying"},
+    "applying": {"recovery_required"},
+    "recovery_required": set(),
+}
 
 class DeploymentJournalError(Exception):
     """Raised when a transaction journal is invalid or unavailable."""
@@ -53,7 +64,7 @@ def validate_journal(journal, source, destination_root):
             "Unrecognised transaction journal schema."
         )
 
-    if journal.get("phase") != "prepared":
+    if journal.get("phase") not in PHASES:
         raise DeploymentJournalError(
             "Unsupported transaction journal phase."
         )
@@ -244,3 +255,115 @@ def load_transaction_journal(
         source,
         destination_root,
     )
+
+
+def write_journal_update(path, journal):
+    """Atomically replace a journal using a temporary sibling file.
+
+    The original journal is preserved if writing or replacing fails.
+    This does not provide transaction locking or power-loss guarantees.
+    """
+    temporary_path = None
+
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            dir=path.parent,
+            prefix=".transaction-",
+            suffix=".tmp",
+            delete=False,
+        ) as output:
+            temporary_path = Path(output.name)
+
+            json.dump(
+                journal,
+                output,
+                indent=2,
+                ensure_ascii=False,
+                allow_nan=False,
+            )
+            output.write("\n")
+            output.flush()
+            os.fsync(output.fileno())
+
+        # Recheck the journal immediately before replacing its entry.
+        info = path.lstat()
+
+        if (
+            not stat.S_ISREG(info.st_mode)
+            or stat.S_ISLNK(info.st_mode)
+            or getattr(info, "st_file_attributes", 0) & REPARSE_POINT
+        ):
+            raise DeploymentJournalError(
+                f"Unsafe transaction journal: {path}"
+            )
+
+        os.replace(temporary_path, path)
+        temporary_path = None
+
+    except OSError as exc:
+        raise DeploymentJournalError(
+            f"Unable to update transaction journal: {path}"
+        ) from exc
+
+    finally:
+        if temporary_path is not None:
+            temporary_path.unlink(missing_ok=True)
+
+
+def transition_transaction_journal(
+    source,
+    destination_root,
+    workspace,
+    expected_phase,
+    new_phase,
+):
+    """Perform a permitted journal phase transition.
+
+    Moving from prepared to applying requires a fresh deployment
+    preflight. Moving from applying to recovery_required does not,
+    because the filesystem may already have changed.
+
+    Does not execute deployment operations or update manifests.
+    """
+    path = journal_path(destination_root, workspace)
+
+    journal = load_transaction_journal(
+        source,
+        destination_root,
+        workspace,
+    )
+
+    current_phase = journal["phase"]
+
+    if current_phase != expected_phase:
+        raise DeploymentJournalError(
+            f"Journal phase changed: expected {expected_phase!r}, "
+            f"found {current_phase!r}."
+        )
+
+    if new_phase not in ALLOWED_TRANSITIONS[current_phase]:
+        raise DeploymentJournalError(
+            f"Invalid journal transition: "
+            f"{current_phase!r} -> {new_phase!r}"
+        )
+
+    if new_phase == "applying":
+        # We must not authorise execution from an outdated plan.
+        verify_prepared_transaction(
+            journal["existing_manifest"],
+            journal["proposed_manifest"],
+            journal["actions"],
+            source,
+            destination_root,
+            workspace,
+        )
+
+    updated = copy.deepcopy(journal)
+    updated["phase"] = new_phase
+
+    validate_journal(updated, source, destination_root)
+    write_journal_update(path, updated)
+
+    return updated
