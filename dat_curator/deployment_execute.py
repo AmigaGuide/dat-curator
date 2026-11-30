@@ -1,6 +1,6 @@
 """Controlled execution of ownership-aware DAT deployments.
 
-Initial implementation: one file addition or replacement per call.
+Individual verified file operations for single-file and batch transactions.
 
 Not connected to existing source deployment workflows.
 Does not remove files, provide automatic rollback or update manifests.
@@ -18,7 +18,10 @@ from .deployment_plan import (
     flatten_collections,
     matches_record,
 )
-from .deployment_preflight import verify_prepared_transaction
+from .deployment_preflight import (
+    require_matching_file,
+    verify_prepared_transaction,
+)
 from .deployment_transaction import copy_verified, check_workspace
 from .path_safety import validate_windows_parts
 
@@ -128,11 +131,20 @@ def apply_single_addition(
     proposed_files = flatten_collections(proposed_manifest)
     record = proposed_files[relative_path.casefold()]["record"]
 
-    staged_root = workspace / "staged"
+    return apply_verified_addition(relative_path, record, root, workspace)
 
-    # Preflight verified this file; inspect its location again.
+
+def apply_verified_addition(relative_path, record, root, workspace):
+    """Apply one validated and preflighted addition under exclusive access."""
+    root = Path(root)
+    workspace = check_workspace(root, workspace)
+    validate_windows_parts(relative_path)
+
+    if record["path"] != relative_path:
+        raise DeploymentExecutionError("Addition record path differs.")
+
     staged_status, staged_path = file_location(
-        staged_root, relative_path
+        workspace, f"staged/{relative_path}"
     )
 
     if staged_status != "file":
@@ -169,9 +181,9 @@ def apply_single_addition(
         ) from exc
 
     # Confirm the newly written destination is still ordinary.
-    status, _ = file_location(root, relative_path)
+    status, deployed = file_location(root, relative_path)
 
-    if status != "file":
+    if status != "file" or not matches_record(deployed, record):
         raise DeploymentExecutionError(
             f"Unexpected destination state after addition: {relative_path}"
         )
@@ -237,6 +249,24 @@ def apply_single_replacement(
     previous = flatten_collections(existing_manifest)[key]["record"]
     proposed = flatten_collections(proposed_manifest)[key]["record"]
 
+    return apply_verified_replacement(
+        relative_path, previous, proposed, root, workspace
+    )
+
+
+def apply_verified_replacement(relative_path, previous, proposed, root, workspace):
+    """Apply one validated and preflighted replacement under exclusive access."""
+    root = Path(root)
+    workspace = check_workspace(root, workspace)
+    validate_windows_parts(relative_path)
+
+    if previous["path"] != relative_path or proposed["path"] != relative_path:
+        raise DeploymentExecutionError("Replacement record path differs.")
+
+    require_matching_file(
+        workspace, f"backups/{relative_path}", previous, "Recovery snapshot"
+    )
+
     status, destination = file_location(root, relative_path)
 
     if status != "file":
@@ -244,8 +274,7 @@ def apply_single_replacement(
             f"Owned destination is missing or unsafe: {relative_path}"
         )
 
-    staged_root = workspace / "staged"
-    status, staged = file_location(staged_root, relative_path)
+    status, staged = file_location(workspace, f"staged/{relative_path}")
 
     if status != "file":
         raise DeploymentExecutionError(
@@ -309,15 +338,12 @@ def apply_single_replacement(
                 f"Replacement integrity mismatch: {relative_path}"
             )
 
-        # Recheck all transaction inputs and the deployment plan
-        # immediately before performing the final rename.
-        verify_prepared_transaction(
-            existing_manifest,
-            proposed_manifest,
-            actions,
-            source,
-            root,
-            workspace,
+        # Recheck this operation, not the original full deployment plan.
+        require_matching_file(
+            workspace, f"staged/{relative_path}", proposed, "Staged DAT"
+        )
+        require_matching_file(
+            workspace, f"backups/{relative_path}", previous, "Recovery snapshot"
         )
 
         status, current_destination = file_location(

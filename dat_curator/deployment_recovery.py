@@ -1,9 +1,8 @@
-"""Inspect, reconcile, finalise and roll back recorded DAT deployments.
+"""Apply, inspect, reconcile, finalise and roll back recorded DAT deployments.
 
-Inspection and reconciliation are read-only. Explicit finalisation
-and rollback coordinate ownership and journal updates. Rollback may
-restore or remove a verified transaction destination; neither operation
-deletes recovery information.
+Inspection and reconciliation are read-only. Explicit application,
+finalisation and rollback act on verified journalled destinations.
+Recovery information is retained.
 """
 
 import json
@@ -22,10 +21,16 @@ from .deployment_manifest import (
 from .deployment_journal import (
     journal_path,
     load_transaction_journal,
+    transition_transaction_journal,
     validate_journal,
     write_journal_update,
 )
-from .deployment_execute import require_directory
+from .deployment_execute import (
+    apply_verified_addition,
+    apply_verified_replacement,
+    require_directory,
+)
+from .deployment_preflight import require_matching_file
 from .deployment_plan import (
     file_location,
     flatten_collections,
@@ -375,17 +380,124 @@ def _check_recovery_project(
     return project_root
 
 
-def _require_single_file_recovery(journal):
-    """Prevent batch journals from reaching the legacy mutation functions."""
-    actions = journal["actions"]
+def _check_transaction_intent(project_root, source, root, workspace, journal,
+                              allowed_manifest_states):
+    """Confirm journal identity and ownership before an individual operation."""
+    require_directory(Path(root))
+    require_directory(Path(workspace))
 
-    if (
-        len(actions) != 1
-        or actions[0]["action"] not in ("add", "replace")
-    ):
+    if load_transaction_journal(source, root, workspace) != journal:
+        raise DeploymentRecoveryError("Transaction journal changed.")
+
+    _, state = _inspect_persistent_manifest(
+        project_root, source, root, journal
+    )
+
+    if state not in allowed_manifest_states:
         raise DeploymentRecoveryError(
-            "Multi-file or unchanged-only recovery is not yet enabled."
+            f"Unexpected persistent ownership state: {state}"
         )
+
+
+def apply_transaction(project_root, source, destination_root, workspace):
+    """Apply or resume a verified batch without persisting ownership.
+
+    Caller must hold the project deployment lock throughout the lifecycle.
+    Already-applied and unchanged DATs are not rewritten.
+    """
+    project_root = _check_recovery_project(
+        project_root, source, destination_root, workspace
+    )
+    root = Path(destination_root)
+    workspace = Path(workspace)
+    require_directory(root)
+    require_directory(workspace)
+
+    journal = load_transaction_journal(source, root, workspace)
+    result = _reconcile_journal(project_root, source, root, journal)
+
+    if journal["phase"] == "prepared":
+        if result["reconciliation"] != "not_applied":
+            raise DeploymentRecoveryError("Prepared transaction is inconsistent.")
+
+        journal = transition_transaction_journal(
+            source, root, workspace, "prepared", "applying"
+        )
+        result = _reconcile_journal(project_root, source, root, journal)
+
+    if journal["phase"] not in ("applying", "recovery_required"):
+        raise DeploymentRecoveryError("Transaction cannot be applied in this phase.")
+
+    if result["reconciliation"] in ("ownership_pending", "consistent"):
+        return journal
+
+    if result["reconciliation"] not in ("not_applied", "partially_applied"):
+        raise DeploymentRecoveryError("Deployment requires investigation.")
+
+    old_files = flatten_collections(journal["existing_manifest"])
+    new_files = flatten_collections(journal["proposed_manifest"])
+    files = result.get("files", [result])
+    pending = []
+
+    # Verify all outstanding staging and replacement backups before changing
+    # another DAT. Keep backups for replacements already applied as well.
+    for action, item in zip(journal["actions"], files):
+        relative = action["path"]
+        key = relative.casefold()
+        _, after = _file_progress(item)
+
+        if action["action"] == "replace":
+            require_matching_file(
+                workspace, f"backups/{relative}",
+                old_files[key]["record"], "Recovery snapshot",
+            )
+
+        if not after:
+            require_matching_file(
+                workspace, f"staged/{relative}",
+                new_files[key]["record"], "Staged DAT",
+            )
+            pending.append(action)
+
+    for action in pending:
+        _check_transaction_intent(
+            project_root, source, root, workspace, journal,
+            ("original", "both"),
+        )
+        item = _inspect_action(
+            journal["phase"], action, root, old_files, new_files
+        )
+        before, after = _file_progress(item)
+
+        if not before or after:
+            raise DeploymentRecoveryError(
+                f"Pending destination changed: {action['path']}"
+            )
+
+        relative = action["path"]
+        key = relative.casefold()
+
+        if action["action"] == "add":
+            apply_verified_addition(
+                relative, new_files[key]["record"], root, workspace
+            )
+        elif action["action"] == "replace":
+            apply_verified_replacement(
+                relative, old_files[key]["record"],
+                new_files[key]["record"], root, workspace
+            )
+        else:
+            raise DeploymentRecoveryError("Unexpected pending operation.")
+
+    _check_transaction_intent(
+        project_root, source, root, workspace, journal, ("original", "both")
+    )
+    result = _reconcile_journal(project_root, source, root, journal)
+
+    if result["reconciliation"] not in ("ownership_pending", "consistent"):
+        raise DeploymentRecoveryError("Deployment did not reach proposed state.")
+
+    return journal
 
 
 def finalise_transaction(
@@ -398,7 +510,7 @@ def finalise_transaction(
 
     Safe to retry after an interrupted manifest or journal write.
     Does not modify DatRoot or delete any recovery information.
-    Requires exclusive access by the caller; locking is not implemented.
+    Caller must hold the project deployment lock.
     """
     project_root = _check_recovery_project(
         project_root, source, destination_root, workspace
@@ -407,7 +519,6 @@ def finalise_transaction(
     journal = load_transaction_journal(
         source, destination_root, workspace
     )
-    _require_single_file_recovery(journal)
 
     result = _reconcile_journal(
         project_root, source, destination_root, journal
@@ -483,9 +594,8 @@ def finalise_transaction(
     return updated
 
 
-def _verified_rollback_backup(workspace, journal):
+def _verified_rollback_backup(workspace, journal, relative):
     """Locate and verify the original DAT snapshot for a replacement."""
-    relative = journal["actions"][0]["path"]
     original = flatten_collections(
         journal["existing_manifest"]
     )[relative.casefold()]["record"]
@@ -534,15 +644,44 @@ def _check_rollback_progress(
     return result
 
 
+def _verify_rollback_backups(workspace, journal, result):
+    """Verify every backup needed before beginning or resuming rollback."""
+    for item in result.get("files", [result]):
+        if item["operation"] == "replace" and item["state"] == "proposed":
+            _verified_rollback_backup(workspace, journal, item["path"])
+
+
+def _check_rollback_file(project_root, source, root, workspace, journal, action):
+    """Recheck one applied destination before undoing it."""
+    _check_transaction_intent(
+        project_root, source, root, workspace, journal,
+        ("original", "proposed", "both"),
+    )
+    item = _inspect_action(
+        journal["phase"], action, root,
+        flatten_collections(journal["existing_manifest"]),
+        flatten_collections(journal["proposed_manifest"]),
+    )
+    before, after = _file_progress(item)
+
+    if before or not after:
+        raise DeploymentRecoveryError(
+            f"Destination changed before rollback: {action['path']}"
+        )
+
+
 def _restore_rollback_backup(
     project_root,
     source,
     root,
     workspace,
     journal,
+    action,
 ):
     """Prepare a verified sibling file before replacing proposed content."""
-    backup, original = _verified_rollback_backup(workspace, journal)
+    backup, original = _verified_rollback_backup(
+        workspace, journal, action["path"]
+    )
     destination = Path(root).joinpath(*original["path"].split("/"))
     temporary = None
 
@@ -567,14 +706,9 @@ def _restore_rollback_backup(
                 "Recovery copy does not match original ownership."
             )
 
-        result = _check_rollback_progress(
-            project_root, source, root, workspace, journal
+        _check_rollback_file(
+            project_root, source, root, workspace, journal, action
         )
-
-        if result["state"] != "proposed":
-            raise DeploymentRecoveryError(
-                "Destination changed before rollback replacement."
-            )
 
         os.replace(temporary, destination)
         temporary = None
@@ -590,9 +724,9 @@ def rollback_transaction(
     destination_root,
     workspace,
 ):
-    """Explicitly undo an uncommitted single-file deployment.
+    """Explicitly undo an uncommitted deployment.
 
-    Requires exclusive access and a trusted transaction workspace.
+    Caller must hold the project deployment lock; workspace must be trusted.
     Never rolls back committed transactions or changes unexpected files.
     Retains the journal, staging and recovery snapshots.
     """
@@ -607,7 +741,6 @@ def rollback_transaction(
     require_directory(workspace)
 
     journal = load_transaction_journal(source, root, workspace)
-    _require_single_file_recovery(journal)
     result = _reconcile_journal(project_root, source, root, journal)
     phase = journal["phase"]
 
@@ -621,15 +754,14 @@ def rollback_transaction(
 
     if phase in ("applying", "recovery_required"):
         if result["reconciliation"] not in (
-            "not_applied", "ownership_pending", "consistent"
+            "not_applied", "partially_applied", "ownership_pending", "consistent"
         ):
             raise DeploymentRecoveryError(
                 "Transaction cannot safely begin rollback."
             )
 
-        # Verify the necessary backup before recording rollback intent.
-        if result["operation"] == "replace" and result["state"] == "proposed":
-            _verified_rollback_backup(workspace, journal)
+        # Verify every necessary backup before recording rollback intent.
+        _verify_rollback_backups(workspace, journal, result)
 
         if load_transaction_journal(source, root, workspace) != journal:
             raise DeploymentRecoveryError(
@@ -650,26 +782,38 @@ def rollback_transaction(
         project_root, source, root, workspace, journal
     )
 
-    before_state = (
-        "missing" if result["operation"] == "add" else "original"
-    )
+    _verify_rollback_backups(workspace, journal, result)
+    files = result.get("files", [result])
 
     try:
-        if result["state"] != before_state:
-            if result["operation"] == "replace":
+        # Undo applied operations in reverse deployment order.
+        for action, item in reversed(list(zip(journal["actions"], files))):
+            before, _ = _file_progress(item)
+
+            if before:
+                continue
+
+            _check_rollback_file(
+                project_root, source, root, workspace, journal, action
+            )
+
+            if action["action"] == "replace":
                 _restore_rollback_backup(
-                    project_root, source, root, workspace, journal
+                    project_root, source, root, workspace, journal, action
                 )
-            else:
-                # Only verified proposed content may be removed.
-                destination = root.joinpath(*result["path"].split("/"))
+            elif action["action"] == "add":
+                destination = root.joinpath(*action["path"].split("/"))
                 destination.unlink()
+            else:
+                raise DeploymentRecoveryError("Unexpected rollback operation.")
 
         result = _check_rollback_progress(
             project_root, source, root, workspace, journal
         )
 
-        if result["state"] != before_state:
+        before, _, _ = _transaction_progress(result.get("files", [result]))
+
+        if not before:
             raise DeploymentRecoveryError(
                 "Original filesystem state was not restored."
             )
