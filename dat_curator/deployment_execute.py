@@ -1,17 +1,23 @@
 """Controlled execution of ownership-aware DAT deployments.
 
-Initial implementation: one verified file addition only.
+Initial implementation: one file addition or replacement per call.
 
-Not connected to the existing source deployment workflows.
-Does not replace or remove files or update ownership manifests.
+Not connected to existing source deployment workflows.
+Does not remove files, provide automatic rollback or update manifests.
 """
 
+import hashlib
 import os
 import stat
+import tempfile
 from pathlib import Path
 
 from .deployment_manifest import validate_manifest
-from .deployment_plan import file_location, flatten_collections
+from .deployment_plan import (
+    file_location,
+    flatten_collections,
+    matches_record,
+)
 from .deployment_preflight import verify_prepared_transaction
 from .deployment_transaction import copy_verified, check_workspace
 from .path_safety import validate_windows_parts
@@ -175,4 +181,175 @@ def apply_single_addition(
         "path": relative_path,
         "size": record["size"],
         "sha256": record["sha256"],
+    }
+
+
+def apply_single_replacement(
+    existing_manifest,
+    proposed_manifest,
+    actions,
+    source,
+    destination_root,
+    workspace,
+):
+    """Replace exactly one previously owned DAT.
+
+    Requires verified staging and a verified recovery snapshot.
+    The replacement is prepared in the destination directory
+    before being atomically renamed over the original.
+
+    Does not update manifests or provide automatic rollback.
+    """
+    validate_manifest(
+        existing_manifest, source, destination_root
+    )
+    validate_manifest(
+        proposed_manifest, source, destination_root
+    )
+
+    root = Path(destination_root)
+    workspace = check_workspace(root, workspace)
+
+    verified_actions = verify_prepared_transaction(
+        existing_manifest,
+        proposed_manifest,
+        actions,
+        source,
+        root,
+        workspace,
+    )
+
+    if len(verified_actions) != 1:
+        raise DeploymentExecutionError(
+            "Replacement requires exactly one deployment action."
+        )
+
+    action = verified_actions[0]
+
+    if action["action"] != "replace":
+        raise DeploymentExecutionError(
+            "This operation supports replacements only."
+        )
+
+    relative_path = action["path"]
+    key = relative_path.casefold()
+
+    previous = flatten_collections(existing_manifest)[key]["record"]
+    proposed = flatten_collections(proposed_manifest)[key]["record"]
+
+    status, destination = file_location(root, relative_path)
+
+    if status != "file":
+        raise DeploymentExecutionError(
+            f"Owned destination is missing or unsafe: {relative_path}"
+        )
+
+    staged_root = workspace / "staged"
+    status, staged = file_location(staged_root, relative_path)
+
+    if status != "file":
+        raise DeploymentExecutionError(
+            f"Staged replacement is missing or unsafe: {relative_path}"
+        )
+
+    # Revalidate the original immediately before preparing a replacement.
+    try:
+        if not matches_record(destination, previous):
+            raise DeploymentExecutionError(
+                f"Owned destination has changed: {relative_path}"
+            )
+    except OSError as exc:
+        raise DeploymentExecutionError(
+            f"Unable to read owned destination: {relative_path}"
+        ) from exc
+
+    temporary = None
+
+    try:
+        # Place the temporary file beside the original so the final
+        # rename remains on the same filesystem.
+        descriptor, temporary_name = tempfile.mkstemp(
+            prefix=".dat-curator-",
+            suffix=".tmp",
+            dir=destination.parent,
+        )
+        temporary = Path(temporary_name)
+
+        digest = hashlib.sha256()
+        size = 0
+
+        with os.fdopen(descriptor, "wb") as output:
+            with staged.open("rb") as source_file:
+                while True:
+                    block = source_file.read(1024 * 1024)
+
+                    if not block:
+                        break
+
+                    size += len(block)
+
+                    if size > proposed["size"]:
+                        raise DeploymentExecutionError(
+                            f"Replacement exceeds expected size: "
+                            f"{relative_path}"
+                        )
+
+                    digest.update(block)
+                    output.write(block)
+
+            output.flush()
+            os.fsync(output.fileno())
+
+        if (
+            size != proposed["size"]
+            or digest.hexdigest().casefold()
+            != proposed["sha256"].casefold()
+        ):
+            raise DeploymentExecutionError(
+                f"Replacement integrity mismatch: {relative_path}"
+            )
+
+        # Recheck all transaction inputs and the deployment plan
+        # immediately before performing the final rename.
+        verify_prepared_transaction(
+            existing_manifest,
+            proposed_manifest,
+            actions,
+            source,
+            root,
+            workspace,
+        )
+
+        status, current_destination = file_location(
+            root, relative_path
+        )
+
+        if status != "file":
+            raise DeploymentExecutionError(
+                f"Destination changed before replacement: {relative_path}"
+            )
+
+        if not matches_record(current_destination, previous):
+            raise DeploymentExecutionError(
+                f"Destination content changed: {relative_path}"
+            )
+
+        # The prepared replacement is complete and verified.
+        os.replace(temporary, current_destination)
+        temporary = None
+
+    except OSError as exc:
+        raise DeploymentExecutionError(
+            f"Unable to replace DAT: {relative_path}: {exc}"
+        ) from exc
+
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+
+    return {
+        "action": "replace",
+        "path": relative_path,
+        "size": proposed["size"],
+        "sha256": proposed["sha256"],
     }
