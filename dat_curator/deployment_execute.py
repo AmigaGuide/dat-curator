@@ -1,0 +1,178 @@
+"""Controlled execution of ownership-aware DAT deployments.
+
+Initial implementation: one verified file addition only.
+
+Not connected to the existing source deployment workflows.
+Does not replace or remove files or update ownership manifests.
+"""
+
+import os
+import stat
+from pathlib import Path
+
+from .deployment_manifest import validate_manifest
+from .deployment_plan import file_location, flatten_collections
+from .deployment_preflight import verify_prepared_transaction
+from .deployment_transaction import copy_verified, check_workspace
+from .path_safety import validate_windows_parts
+
+
+REPARSE_POINT = 0x400
+
+
+class DeploymentExecutionError(Exception):
+    """Raised when a deployment operation cannot safely proceed."""
+
+
+def require_directory(path):
+    """Require an ordinary directory, not a link or reparse point."""
+    try:
+        info = path.lstat()
+    except OSError as exc:
+        raise DeploymentExecutionError(
+            f"Directory is missing or inaccessible: {path}"
+        ) from exc
+
+    if (
+        not stat.S_ISDIR(info.st_mode)
+        or stat.S_ISLNK(info.st_mode)
+        or getattr(info, "st_file_attributes", 0) & REPARSE_POINT
+    ):
+        raise DeploymentExecutionError(
+            f"Unsafe deployment directory: {path}"
+        )
+
+
+def ensure_safe_parents(root, relative_path):
+    """Create missing parent folders, rejecting unexpected objects.
+
+    Only called after transaction preflight has succeeded.
+    Does not remove or replace existing directories.
+    """
+    parts = validate_windows_parts(relative_path)
+
+    require_directory(root)
+    current = root
+
+    for part in parts[:-1]:
+        current = current / part
+
+        try:
+            current.mkdir()
+        except FileExistsError:
+            pass
+        except OSError as exc:
+            raise DeploymentExecutionError(
+                f"Unable to create deployment directory: {current}"
+            ) from exc
+
+        require_directory(current)
+
+
+def apply_single_addition(
+    existing_manifest,
+    proposed_manifest,
+    actions,
+    source,
+    destination_root,
+    workspace,
+):
+    """Deploy exactly one new, previously unowned file.
+
+    Requires a prepared and verified transaction.
+
+    The destination must not exist. File creation is exclusive,
+    so this function never intentionally overwrites an existing
+    destination.
+
+    The ownership manifest is not saved by this function.
+    """
+    validate_manifest(
+        existing_manifest, source, destination_root
+    )
+    validate_manifest(
+        proposed_manifest, source, destination_root
+    )
+
+    root = Path(destination_root)
+    workspace = check_workspace(root, workspace)
+
+    verified_actions = verify_prepared_transaction(
+        existing_manifest,
+        proposed_manifest,
+        actions,
+        source,
+        root,
+        workspace,
+    )
+
+    if len(verified_actions) != 1:
+        raise DeploymentExecutionError(
+            "This stage supports exactly one deployment action."
+        )
+
+    action = verified_actions[0]
+
+    if action["action"] != "add":
+        raise DeploymentExecutionError(
+            "This stage supports additions only."
+        )
+
+    relative_path = action["path"]
+    proposed_files = flatten_collections(proposed_manifest)
+    record = proposed_files[relative_path.casefold()]["record"]
+
+    staged_root = workspace / "staged"
+
+    # Preflight verified this file; inspect its location again.
+    staged_status, staged_path = file_location(
+        staged_root, relative_path
+    )
+
+    if staged_status != "file":
+        raise DeploymentExecutionError(
+            f"Staged DAT is missing or unsafe: {relative_path}"
+        )
+
+    # Verify that the destination is still absent.
+    status, destination = file_location(root, relative_path)
+
+    if status != "missing":
+        raise DeploymentExecutionError(
+            f"Destination is no longer available: {relative_path}"
+        )
+
+    # Create only the required destination directories.
+    ensure_safe_parents(root, relative_path)
+
+    # Check again after directory creation.
+    status, destination = file_location(root, relative_path)
+
+    if status != "missing":
+        raise DeploymentExecutionError(
+            f"Destination changed during preparation: {relative_path}"
+        )
+
+    try:
+        with staged_path.open("rb") as source_file:
+            copy_verified(source_file, destination, record)
+
+    except (OSError, ValueError) as exc:
+        raise DeploymentExecutionError(
+            f"Unable to add DAT file: {relative_path}"
+        ) from exc
+
+    # Confirm the newly written destination is still ordinary.
+    status, _ = file_location(root, relative_path)
+
+    if status != "file":
+        raise DeploymentExecutionError(
+            f"Unexpected destination state after addition: {relative_path}"
+        )
+
+    return {
+        "action": "add",
+        "path": relative_path,
+        "size": record["size"],
+        "sha256": record["sha256"],
+    }
