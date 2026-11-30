@@ -12,22 +12,20 @@ from .deployment_manifest import (
 )
 from .deployment_plan import build_deployment_plan, file_location
 from .deployment_transaction import (
-    TransactionPreparationError, deployment_lock, stage_zip_files,
-    snapshot_owned_files,
+    TransactionPreparationError, deployment_lock,
 )
 from .deployment_journal import (
     DeploymentJournalError, require_no_unfinished_transactions,
-    create_transaction_workspace, create_transaction_journal,
 )
 from .deployment_preflight import DeploymentPreflightError
 from .deployment_execute import (
-    DeploymentExecutionError, require_directory, ensure_safe_parents,
+    DeploymentExecutionError, validate_deployment_root,
 )
 from .deployment_recovery import (
-    DeploymentRecoveryError, apply_transaction, finalise_transaction,
+    DeploymentRecoveryError, deploy_zip_transaction,
 )
 from .mameref_prepare import MameRefPreparationError, prepare_mameref_manifest
-from .path_safety import PathSafetyError, validate_windows_parts
+from .path_safety import PathSafetyError
 from yaml import YAMLError
 
 
@@ -297,30 +295,9 @@ def _deploy_selected_mameref_entries(project_root, sources_dir, state_dir, logge
     archive_root = project_root / "data" / "archive" / "mameref"
 
     parent = Path(config["datroot_parent"])
-    folder_parts = validate_windows_parts(config["mameref_folder"])
-    if not parent.is_absolute() or ".." in parent.parts:
-        raise MameRefDeploymentError("Configure an absolute DatRoot parent.")
-
-    for directory in (*reversed(parent.parents), parent):
-        require_directory(directory)
-
-    mameref_root = parent.joinpath(*folder_parts)
-    current = parent
-    for part in folder_parts:
-        current = current / part
-        try:
-            current.lstat()
-        except FileNotFoundError:
-            break
-        require_directory(current)
-    root_identity = mameref_root.resolve()
-    for protected in (project_root / "data", project_root / "config"):
-        protected = protected.resolve()
-        if (
-            root_identity.is_relative_to(protected)
-            or protected.is_relative_to(root_identity)
-        ):
-            raise MameRefDeploymentError("DatRoot overlaps project data or config.")
+    mameref_root = validate_deployment_root(
+        project_root, parent, config["mameref_folder"]
+    )
 
     with deployment_lock(project_root, mameref_root) as transaction_root:
         require_no_unfinished_transactions(transaction_root)
@@ -414,47 +391,13 @@ def _deploy_selected_mameref_entries(project_root, sources_dir, state_dir, logge
                 "Configuration or review state changed during acquisition."
             )
 
-        if existing == proposed and all(
-            action["action"] == "unchanged" for action in actions
-        ):
-            logger.log("MAME Reference Sets deployment is already current.")
-        else:
-            # The executor requires an ordinary root directory.
-            # Create only missing folders and never clear existing ones.
-            ensure_safe_parents(parent, "/".join(folder_parts + ["placeholder"]))
-            workspace = create_transaction_workspace(transaction_root, "mameref")
-            logger.log(f"Transaction workspace: {workspace}")
-
-            changed = {
-                action["collection"] for action in actions
-                if action["action"] in ("add", "replace")
-            }
-            for name in sorted(changed):
-                stage_zip_files(
-                    archive_paths[name], selected[name]["destination"],
-                    proposed["collections"][name]["files"],
-                    mameref_root, workspace,
-                )
-
-            snapshot_owned_files(
-                existing, actions, "mameref", mameref_root, workspace
-            )
-            create_transaction_journal(
-                existing, proposed, actions, "mameref", mameref_root,
-                workspace, removals_approved=bool(removals),
-            )
-            logger.report_progress(
-                source="mameref", phase="deploying_dats",
-                current=0, total=len(actions),
-                message="Applying verified MAME Reference Sets transaction...",
-            )
-            apply_transaction(project_root, "mameref", mameref_root, workspace)
-            finalise_transaction(project_root, "mameref", mameref_root, workspace)
-            logger.report_progress(
-                source="mameref", phase="deploying_dats",
-                current=len(actions), total=len(actions),
-                message="MAME Reference Sets ownership committed.",
-            )
+        deploy_zip_transaction(
+            project_root, "mameref", mameref_root, parent,
+            transaction_root, existing, proposed, actions,
+            {name: (archive_paths[name], selected[name]["destination"])
+             for name in selected},
+            logger, removals_approved=bool(removals),
+        )
 
     return SourceResult(
         source_name="mameref",

@@ -19,6 +19,8 @@ from .deployment_manifest import (
     validate_manifest,
 )
 from .deployment_journal import (
+    create_transaction_journal,
+    create_transaction_workspace,
     journal_path,
     load_transaction_journal,
     transition_transaction_journal,
@@ -31,8 +33,10 @@ from .deployment_execute import (
     apply_verified_removal,
     DeploymentExecutionError,
     require_directory,
+    ensure_safe_parents,
 )
 from .deployment_preflight import require_matching_file
+from .deployment_transaction import stage_zip_files, snapshot_owned_files
 from .deployment_plan import (
     file_location,
     flatten_collections,
@@ -886,3 +890,64 @@ def rollback_transaction(
     write_journal_update(journal_path(root, workspace), updated)
 
     return updated
+
+
+def deploy_zip_transaction(
+    project_root, source, destination_root, datroot_parent,
+    transaction_root, existing, proposed, actions, archives, logger,
+    *, removals_approved=False,
+):
+    """Stage, journal, apply and finalise an approved ZIP deployment.
+
+    Caller holds the deployment lock, checks source-specific acquisition
+    and removal approval, and supplies collection -> (ZIP, prefix).
+    No workspace is created for an unchanged deployment.
+    """
+    if any(action["action"] == "conflict" for action in actions):
+        raise DeploymentRecoveryError("Deployment contains unresolved conflicts.")
+
+    if any(action["action"] in ("remove", "missing") for action in actions):
+        if removals_approved is not True:
+            raise DeploymentRecoveryError("Removal approval is required.")
+
+    if existing == proposed and all(
+        action["action"] == "unchanged" for action in actions
+    ):
+        logger.log(f"{source} deployment is already current.")
+        return None
+
+    root = Path(destination_root)
+    parent = Path(datroot_parent)
+    ensure_safe_parents(parent, root.relative_to(parent).as_posix() + "/placeholder")
+
+    workspace = create_transaction_workspace(transaction_root, source)
+    logger.log(f"Transaction workspace: {workspace}")
+
+    changed = {
+        action["collection"] for action in actions
+        if action["action"] in ("add", "replace")
+    }
+    for name in sorted(changed):
+        zip_path, prefix = archives[name]
+        stage_zip_files(
+            zip_path, prefix, proposed["collections"][name]["files"],
+            root, workspace,
+        )
+
+    snapshot_owned_files(existing, actions, source, root, workspace)
+    create_transaction_journal(
+        existing, proposed, actions, source, root, workspace,
+        removals_approved=removals_approved,
+    )
+    logger.report_progress(
+        source=source, phase="deploying_dats", current=0, total=len(actions),
+        message=f"Applying verified {source} transaction...",
+    )
+    apply_transaction(project_root, source, root, workspace)
+    finalise_transaction(project_root, source, root, workspace)
+    logger.report_progress(
+        source=source, phase="deploying_dats",
+        current=len(actions), total=len(actions),
+        message=f"{source} ownership committed.",
+    )
+    return workspace

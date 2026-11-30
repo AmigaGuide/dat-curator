@@ -2,7 +2,6 @@
 
 Verified individual additions, replacements and removals.
 
-Not connected to existing source deployment workflows.
 Does not persist ownership or provide automatic rollback.
 """
 
@@ -50,6 +49,38 @@ def require_directory(path):
         raise DeploymentExecutionError(
             f"Unsafe deployment directory: {path}"
         )
+
+
+def validate_deployment_root(project_root, datroot_parent, folder):
+    """Validate an absolute source root without creating directories."""
+    parent = Path(datroot_parent)
+    parts = validate_windows_parts(folder)
+    if not parent.is_absolute() or ".." in parent.parts:
+        raise DeploymentExecutionError("Configure an absolute DatRoot parent.")
+
+    for directory in (*reversed(parent.parents), parent):
+        require_directory(directory)
+
+    root = parent.joinpath(*parts)
+    current = parent
+    for part in parts:
+        current = current / part
+        try:
+            current.lstat()
+        except FileNotFoundError:
+            break
+        require_directory(current)
+
+    identity = root.resolve()
+    for protected in (project_root / "data", project_root / "config"):
+        protected = protected.resolve()
+        if (
+            identity.is_relative_to(protected)
+            or protected.is_relative_to(identity)
+        ):
+            raise DeploymentExecutionError("DatRoot overlaps project data or config.")
+
+    return root
 
 
 def ensure_safe_parents(root, relative_path):

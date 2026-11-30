@@ -2,14 +2,29 @@ import json
 import re
 import shutil
 import urllib.request
-import zipfile
 from pathlib import Path
 from urllib.parse import quote, unquote, urlparse
 
 from . import __version__
 from .utils import safe_folder_name, unquote_yaml_value
 from .yaml_utils import METADATA_KEYS, load_yaml, remove_metadata_keys
-from .result import RESULT_COMPLETED, SourceResult
+from .result import RESULT_COMPLETED, RESULT_DEPLOYMENT_FAILURE, SourceResult
+from .archive_inspection import (
+    ArchiveInspectionError, inspect_zip, validate_deployment_paths,
+)
+from .deployment_manifest import (
+    DeploymentManifestError, load_manifest, manifest_path, new_manifest,
+    validate_manifest,
+)
+from .deployment_plan import build_deployment_plan, file_location
+from .deployment_transaction import TransactionPreparationError, deployment_lock
+from .deployment_journal import (
+    DeploymentJournalError, require_no_unfinished_transactions,
+)
+from .deployment_preflight import DeploymentPreflightError
+from .deployment_execute import DeploymentExecutionError, validate_deployment_root
+from .deployment_recovery import DeploymentRecoveryError, deploy_zip_transaction
+from yaml import YAMLError
 
 
 class HBMameDeploymentError(Exception):
@@ -145,32 +160,20 @@ def load_hbmame_config(config_path):
     }
 
 
-def clear_folder_contents(folder, logger):
-    if not folder.exists():
-        folder.mkdir(parents=True, exist_ok=True)
-        return
-
-    logger.log(f"Cleaning existing deployment folder: {folder}")
-
-    for item in folder.iterdir():
-        if item.is_dir():
-            shutil.rmtree(item)
-            logger.log(f"  Removed folder: {item}")
-        else:
-            item.unlink()
-            logger.log(f"  Removed file: {item}")
-
-
 def normalise_hbmame_download_section(download_section):
     """Normalise HBMAME download YAML into category/subsection mappings."""
+    if download_section is None or download_section == []:
+        return {}
+    if not isinstance(download_section, dict):
+        raise HBMameDeploymentError("Invalid HBMAME selection mapping.")
     normalised = {}
 
     for category, value in download_section.items():
         if category in METADATA_KEYS:
             continue
 
-        if not isinstance(value, dict):
-            continue
+        if not isinstance(category, str) or not isinstance(value, dict):
+            raise HBMameDeploymentError(f"Invalid HBMAME category: {category}")
 
         normalised.setdefault(category, {})
 
@@ -186,16 +189,13 @@ def normalise_hbmame_download_section(download_section):
     return normalised
 
 
-def parse_hbmame_download_mappings(hbmame_yaml):
+def parse_hbmame_download_mappings(hbmame_yaml, *, config=None):
     """Parse selected HBMAME download mappings from hbmame.yaml."""
-    config = load_yaml(hbmame_yaml)
-
-    download_section = config.get("download", {})
-
-    if not isinstance(download_section, dict):
-        return {}
-
-    return normalise_hbmame_download_section(download_section)
+    if config is None:
+        config = load_yaml(hbmame_yaml)
+    if not isinstance(config, dict) or "download" not in config:
+        raise HBMameDeploymentError("Invalid or missing HBMAME download mapping.")
+    return normalise_hbmame_download_section(config["download"])
 
 
 def flatten_download_mappings(grouped):
@@ -204,6 +204,15 @@ def flatten_download_mappings(grouped):
     for category, subsections in grouped.items():
         for subsection, entries in subsections.items():
             for name, destination in entries.items():
+                if (
+                    not isinstance(name, str) or not name
+                    or not isinstance(destination, str)
+                    or name in selected
+                    or (subsection is not None and not isinstance(subsection, str))
+                ):
+                    raise HBMameDeploymentError(
+                        f"Invalid or duplicate HBMAME selection: {name}"
+                    )
                 selected[name] = {
                     "category": category,
                     "subsection": subsection,
@@ -267,16 +276,6 @@ def obtain_selected_hbmame_archives(selected, entries_by_name, archive_root, log
 
         entry = entries_by_name.get(name)
 
-        if entry is None:
-            selection = selected[name]
-
-            if is_hbmame_update_category(selection["category"]):
-                match_key = update_set_family_name(name)
-            else:
-                match_key = versionless_hbmame_entry_name(name)
-
-            entry = entries_by_name.get(match_key)
-
         logger.log("")
         logger.log(f"Checking HBMAME DAT entry: {name}")
 
@@ -339,23 +338,12 @@ def obtain_selected_hbmame_archives(selected, entries_by_name, archive_root, log
     return archive_paths
 
 
-def extract_zip_to_destination(zip_path, destination_folder):
-    destination_folder.mkdir(parents=True, exist_ok=True)
-
-    extracted_count = 0
-
-    with zipfile.ZipFile(zip_path, "r") as archive:
-        for member in archive.infolist():
-            if member.is_dir():
-                continue
-
-            archive.extract(member, destination_folder)
-            extracted_count += 1
-
-    return extracted_count
-
-
 def prune_hbmame_archives(archive_root, keep_versions, logger):
+    if keep_versions == -1:
+        logger.log("HBMAME archive pruning: retaining all versions")
+        return
+    if keep_versions < 1:
+        raise HBMameDeploymentError("Invalid HBMAME archive retention setting.")
     if not archive_root.exists():
         logger.log("HBMAME archive pruning: archive folder does not exist")
         return
@@ -381,131 +369,211 @@ def prune_hbmame_archives(archive_root, keep_versions, logger):
         logger.log("HBMAME archive pruning: nothing to remove")
 
 
+def resolve_hbmame_entry(name, selection, inventory):
+    """Prefer an exact entry, otherwise require a unique same-category family."""
+    entries = inventory.get("entries") if isinstance(inventory, dict) else None
+    if not isinstance(entries, list):
+        raise HBMameDeploymentError("Invalid HBMAME inventory.")
+
+    category = selection["category"]
+    candidates = []
+    exact = []
+    family_name = (
+        update_set_family_name if is_hbmame_update_category(category)
+        else versionless_hbmame_entry_name
+    )
+
+    for entry in entries:
+        if (
+            not isinstance(entry, dict)
+            or not isinstance(entry.get("name"), str)
+            or not entry["name"]
+            or not isinstance(entry.get("category"), str)
+        ):
+            raise HBMameDeploymentError("Invalid HBMAME inventory entry.")
+        if entry["category"] != category:
+            continue
+        if entry["name"] == name:
+            exact.append(entry)
+        if family_name(entry["name"]) == family_name(name):
+            candidates.append(entry)
+
+    matches = exact or candidates
+    if len(matches) != 1:
+        raise HBMameDeploymentError(
+            f"Missing or ambiguous HBMAME inventory match: {name}"
+        )
+    entry = matches[0]
+    if not isinstance(entry.get("url"), str) or not entry["url"]:
+        raise HBMameDeploymentError(f"HBMAME inventory entry has no URL: {name}")
+    return entry
+
+
+def prepare_hbmame_manifest(selected, archive_paths, root):
+    """Build ownership using configured selection identities and matched versions."""
+    manifest = new_manifest("hbmame", root)
+    all_paths = []
+    archives = {}
+    for name, selection in selected.items():
+        matched = selection["matched_name"]
+        prefix = (
+            matched if is_hbmame_update_category(selection["category"])
+            else selection["destination"]
+        )
+        files = inspect_zip(archive_paths[name], destination=prefix)
+        if not files:
+            raise HBMameDeploymentError(f"Archive contains no deployable files: {name}")
+        manifest["collections"][name] = {
+            "version": matched,
+            "category": selection["category"],
+            "files": files,
+        }
+        all_paths.extend(item["path"] for item in files)
+        archives[name] = (archive_paths[name], prefix)
+
+    validate_deployment_paths(all_paths)
+    validate_manifest(manifest, "hbmame", root)
+    return manifest, archives
+
+
 def deploy_selected_hbmame_entries(project_root, sources_dir, state_dir, logger):
+    """Acquire HBMAME archives and deploy a verified ownership transaction."""
+    try:
+        return _deploy_selected_hbmame_entries(
+            Path(project_root), sources_dir, state_dir, logger
+        )
+    except (
+        HBMameDeploymentError, ArchiveInspectionError, DeploymentManifestError,
+        TransactionPreparationError, DeploymentJournalError, DeploymentPreflightError,
+        DeploymentExecutionError, DeploymentRecoveryError, OSError, ValueError, YAMLError,
+    ) as error:
+        logger.log(f"HBMAME deployment stopped: {error}")
+        return SourceResult(
+            source_name="hbmame", source_label="HBMAME",
+            outcome=RESULT_DEPLOYMENT_FAILURE,
+            message="HBMAME deployment could not be completed safely.",
+            details=[str(error)],
+        )
+
+
+def _deploy_selected_hbmame_entries(project_root, sources_dir, state_dir, logger):
     config_path = project_root / "config" / "config.yaml"
     hbmame_yaml = sources_dir / "hbmame.yaml"
+    changes_yaml = sources_dir / "hbmame_changes.yaml"
     inventory_json = state_dir / "hbmame_inventory.json"
     archive_root = project_root / "data" / "archive" / "hbmame"
 
     config = load_hbmame_config(config_path)
-
-    hbmame_root = Path(config["datroot_parent"]) / config["hbmame_folder"]
-
-    grouped_downloads = parse_hbmame_download_mappings(hbmame_yaml)
-    selected = flatten_download_mappings(grouped_downloads)
-
-    if not selected:
-        logger.log("No HBMAME DAT entries selected for download.")
-        logger.log("Edit config/sources/hbmame.yaml and move entries into download.")
-        return SourceResult(
-            source_name="hbmame",
-            source_label="HBMAME",
-            outcome=RESULT_COMPLETED,
-            message="No HBMAME DAT entries selected for processing.",
-        )
-
-    inventory = load_hbmame_inventory(inventory_json)
-    entries_by_name = inventory_entries_by_matching_key(inventory)
-
-    logger.report_progress(
-        source="hbmame",
-        phase="preparing_archives",
-        message="Preparing selected HBMAME archive acquisition...",
-    )
-
-    archive_paths = obtain_selected_hbmame_archives(
-        selected=selected,
-        entries_by_name=entries_by_name,
-        archive_root=archive_root,
-        logger=logger,
-    )
-
-    total_entries = len(selected)
-
-    logger.report_progress(
-        source="hbmame",
-        phase="deploying_dats",
-        current=0,
-        total=total_entries,
-        message=f"Preparing to deploy {total_entries} HBMAME DAT entries...",
-    )
-
-    logger.log("")
-    logger.log("Deploying HBMAME DATs to the configured destination...")
-    logger.log(f"Destination root: {hbmame_root}")
-
-    if config["allow_datroot_cleanup"]:
-        logger.log("Safety cleanup enabled for HBMAME deployment.")
-        clear_folder_contents(hbmame_root, logger)
-    else:
-        logger.log("Safety cleanup disabled for HBMAME deployment.")
-        logger.log("Existing files in the HBMAME DatRoot folder will not be removed.")
-
-    for index, (name, selection) in enumerate(selected.items(), start=1):
-        zip_path = archive_paths[name]
-
-        deploy_name = selection.get("matched_name", name)
-
-        logger.report_progress(
-            source="hbmame",
-            phase="deploying_dats",
-            current=index - 1,
-            total=total_entries,
-            item=deploy_name,
-            message=(
-                f"Extracting DAT entry {index}/{total_entries}: "
-                f"{deploy_name}"
-            ),
-        )
-
-        if is_hbmame_update_category(selection["category"]):
-            destination_folder = hbmame_root / deploy_name
-        else:
-            destination_folder = hbmame_root / selection["destination"]
-
-        logger.log("")
-        logger.log(f"Deploying HBMAME DAT entry: {deploy_name}")
-        logger.log(f"  Destination folder: {destination_folder}")
-
-        extracted_count = extract_zip_to_destination(
-            zip_path=zip_path,
-            destination_folder=destination_folder,
-        )
-
-        logger.log(f"  Extracted files: {extracted_count}")
-
-        logger.report_progress(
-            source="hbmame",
-            phase="deploying_dats",
-            current=index,
-            total=total_entries,
-            item=deploy_name,
-            message=f"DAT entry deployed: {deploy_name}",
-        )
-
-    logger.report_progress(
-        source="hbmame",
-        phase="pruning_archives",
-        message="Applying HBMAME archive retention policy...",
-    )
-
     keep_versions = load_keep_versions(config_path)
+    if keep_versions != -1 and keep_versions < 1:
+        raise HBMameDeploymentError("Invalid HBMAME archive retention setting.")
 
-    logger.log("")
-    logger.log(
-        f"Applying HBMAME archive retention policy "
-        f"(keep_versions={keep_versions})"
+    parent = Path(config["datroot_parent"])
+    root = validate_deployment_root(
+        project_root, parent, config["hbmame_folder"]
     )
 
-    prune_hbmame_archives(
-        archive_root=archive_root,
-        keep_versions=keep_versions,
-        logger=logger,
-    )
+    with deployment_lock(project_root, root) as transaction_root:
+        require_no_unfinished_transactions(transaction_root)
+        if changes_yaml.exists():
+            raise HBMameDeploymentError("HBMAME review is pending.")
+
+        raw = load_yaml(hbmame_yaml)
+        selected = flatten_download_mappings(
+            parse_hbmame_download_mappings(hbmame_yaml, config=raw)
+        )
+        if not selected:
+            logger.log("No HBMAME DAT entries selected; retaining existing DATs.")
+            return SourceResult(
+                source_name="hbmame", source_label="HBMAME",
+                outcome=RESULT_COMPLETED,
+                message="No HBMAME DAT entries selected for processing.",
+            )
+
+        relative = manifest_path(project_root, "hbmame").relative_to(project_root)
+        status, path = file_location(project_root, relative.as_posix())
+        if status not in ("file", "missing"):
+            raise HBMameDeploymentError(f"Unsafe ownership manifest: {path}")
+        existing = load_manifest(project_root, "hbmame", root)
+        for name, collection in existing["collections"].items():
+            if not isinstance(collection.get("category"), str):
+                raise HBMameDeploymentError(f"Missing ownership category: {name}")
+            if name in selected and collection["category"] != selected[name]["category"]:
+                raise HBMameDeploymentError(f"Owned collection category changed: {name}")
+
+        inventory = load_hbmame_inventory(inventory_json)
+        entries_by_name = {
+            name: resolve_hbmame_entry(name, selection, inventory)
+            for name, selection in selected.items()
+        }
+        identities = [
+            (entry["category"], entry["name"]) for entry in entries_by_name.values()
+        ]
+        if len(set(identities)) != len(identities):
+            raise HBMameDeploymentError("Multiple selections match the same HBMAME entry.")
+
+        logger.report_progress(
+            source="hbmame", phase="preparing_archives",
+            message="Preparing selected HBMAME archive acquisition...",
+        )
+        archive_paths = obtain_selected_hbmame_archives(
+            selected, entries_by_name, archive_root, logger
+        )
+        proposed, archives = prepare_hbmame_manifest(selected, archive_paths, root)
+        actions = build_deployment_plan(existing, proposed, "hbmame", root)
+
+        for action in actions:
+            logger.log(f"  {action['action']}: {action['path']}")
+            if action["action"] == "conflict":
+                raise HBMameDeploymentError(f"{action['path']}: {action['reason']}")
+
+        removals = [action for action in actions if action["action"] in ("remove", "missing")]
+        if removals:
+            if not config["allow_datroot_cleanup"]:
+                raise HBMameDeploymentError(
+                    "Owned DAT removal requires safety.allow_datroot_cleanup."
+                )
+            skip = raw.get("skip", {})
+            skipped = flatten_download_mappings(normalise_hbmame_download_section(skip))
+            if set(skipped) & set(selected):
+                raise HBMameDeploymentError("An entry appears in download and skip.")
+            for name in {action["collection"] for action in removals} - set(selected):
+                if (
+                    name not in skipped
+                    or skipped[name]["category"] != existing["collections"][name]["category"]
+                ):
+                    raise HBMameDeploymentError(f"No explicit deselection in owned category: {name}")
+                entry = resolve_hbmame_entry(name, skipped[name], inventory)
+                if (entry["category"], entry["name"]) in identities:
+                    raise HBMameDeploymentError(
+                        f"Deselected entry also matches a selected HBMAME entry: {name}"
+                    )
+
+        if (
+            changes_yaml.exists()
+            or load_yaml(hbmame_yaml) != raw
+            or load_hbmame_config(config_path) != config
+            or load_keep_versions(config_path) != keep_versions
+        ):
+            raise HBMameDeploymentError("Configuration or review state changed during acquisition.")
+
+        deploy_zip_transaction(
+            project_root, "hbmame", root, parent,
+            transaction_root, existing, proposed, actions, archives, logger,
+            removals_approved=bool(removals),
+        )
+
+        # Preserve the existing retention workflow, but never prune on a
+        # failed or unfinished deployment.
+        logger.report_progress(
+            source="hbmame", phase="pruning_archives",
+            message="Applying HBMAME archive retention policy...",
+        )
+        logger.log(f"Applying HBMAME archive retention policy (keep_versions={keep_versions})")
+        prune_hbmame_archives(archive_root, keep_versions, logger)
 
     return SourceResult(
-        source_name="hbmame",
-        source_label="HBMAME",
+        source_name="hbmame", source_label="HBMAME",
         outcome=RESULT_COMPLETED,
         message="HBMAME completed successfully.",
     )
