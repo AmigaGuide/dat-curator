@@ -134,7 +134,7 @@ def validate_journal(journal, source, destination_root):
         operation = action["action"]
         relative_path = action["path"]
 
-        if operation not in ("add", "replace", "unchanged"):
+        if operation not in ("add", "replace", "unchanged", "remove", "missing"):
             raise DeploymentJournalError(
                 "Journal operation is not yet supported."
             )
@@ -160,6 +160,24 @@ def validate_journal(journal, source, destination_root):
 
         old_entry = previous_files.get(key)
         new_entry = proposed_files.get(key)
+
+        if operation in ("remove", "missing"):
+            if journal.get("removals_approved") is not True:
+                raise DeploymentJournalError(
+                    "Removal or relinquishment of ownership is not approved."
+                )
+
+            if (
+                old_entry is None
+                or new_entry is not None
+                or old_entry["record"]["path"] != relative_path
+                or old_entry["collection"] != action["collection"]
+            ):
+                raise DeploymentJournalError(
+                    "Removal differs from previous or proposed ownership."
+                )
+
+            continue
 
         if new_entry is None:
             raise DeploymentJournalError(
@@ -230,10 +248,13 @@ def create_transaction_journal(
     source,
     destination_root,
     workspace,
+    *,
+    removals_approved=False,
 ):
     """Create a prepared journal, refusing to overwrite an existing one.
 
     All transaction inputs must pass preflight before journal creation.
+    Approve removals only after a successful, complete, approved acquisition.
     """
     path = journal_path(destination_root, workspace)
 
@@ -255,6 +276,15 @@ def create_transaction_journal(
         "proposed_manifest": copy.deepcopy(proposed_manifest),
         "actions": copy.deepcopy(verified_actions),
     }
+
+    if any(
+        action["action"] in ("remove", "missing")
+        for action in verified_actions
+    ):
+        if removals_approved is not True:
+            raise DeploymentJournalError("Removal approval is required.")
+
+        journal["removals_approved"] = True
 
     validate_journal(journal, source, destination_root)
 

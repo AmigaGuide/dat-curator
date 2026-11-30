@@ -28,6 +28,8 @@ from .deployment_journal import (
 from .deployment_execute import (
     apply_verified_addition,
     apply_verified_replacement,
+    apply_verified_removal,
+    DeploymentExecutionError,
     require_directory,
 )
 from .deployment_preflight import require_matching_file
@@ -88,6 +90,13 @@ def _file_progress(result):
 
     if operation == "replace":
         return state == "original", state == "proposed"
+
+    if operation == "remove":
+        return state == "original", state == "missing"
+
+    if operation == "missing":
+        matches = state == "missing"
+        return matches, matches
 
     return False, False
 
@@ -157,7 +166,7 @@ def _inspect_action(
     previous_entry = previous_files.get(key)
     proposed_entry = proposed_files.get(key)
 
-    if proposed_entry is None:
+    if proposed_entry is None and action["action"] not in ("remove", "missing"):
         raise DeploymentRecoveryError(
             f"Missing proposed file record: {relative_path}"
         )
@@ -167,7 +176,11 @@ def _inspect_action(
         if previous_entry is not None
         else None
     )
-    new_record = proposed_entry["record"]
+    new_record = (
+        proposed_entry["record"]
+        if proposed_entry is not None
+        else None
+    )
 
     result = {
         "phase": phase,
@@ -188,6 +201,15 @@ def _inspect_action(
         return result
 
     if status == "missing":
+        if action["action"] == "remove":
+            # A removal never deletes directories. A missing parent
+            # indicates a separate filesystem change.
+            try:
+                require_directory(destination.parent)
+            except DeploymentExecutionError:
+                result["state"] = "unexpected"
+                return result
+
         result["state"] = "missing"
         return result
 
@@ -202,10 +224,11 @@ def _inspect_action(
                 old_record,
             )
 
-        result["matches_proposed"] = matches_record(
-            destination,
-            new_record,
-        )
+        if new_record is not None:
+            result["matches_proposed"] = matches_record(
+                destination,
+                new_record,
+            )
 
     except OSError:
         result["state"] = "unreadable"
@@ -439,24 +462,26 @@ def apply_transaction(project_root, source, destination_root, workspace):
     files = result.get("files", [result])
     pending = []
 
-    # Verify all outstanding staging and replacement backups before changing
-    # another DAT. Keep backups for replacements already applied as well.
+    # Verify all outstanding staging and required backups before changing
+    # another DAT, including backups for operations already applied.
     for action, item in zip(journal["actions"], files):
         relative = action["path"]
         key = relative.casefold()
         _, after = _file_progress(item)
 
-        if action["action"] == "replace":
+        if action["action"] in ("replace", "remove"):
             require_matching_file(
                 workspace, f"backups/{relative}",
                 old_files[key]["record"], "Recovery snapshot",
             )
 
         if not after:
-            require_matching_file(
-                workspace, f"staged/{relative}",
-                new_files[key]["record"], "Staged DAT",
-            )
+            if action["action"] in ("add", "replace"):
+                require_matching_file(
+                    workspace, f"staged/{relative}",
+                    new_files[key]["record"], "Staged DAT",
+                )
+
             pending.append(action)
 
     for action in pending:
@@ -485,6 +510,10 @@ def apply_transaction(project_root, source, destination_root, workspace):
             apply_verified_replacement(
                 relative, old_files[key]["record"],
                 new_files[key]["record"], root, workspace
+            )
+        elif action["action"] == "remove":
+            apply_verified_removal(
+                relative, old_files[key]["record"], root, workspace
             )
         else:
             raise DeploymentRecoveryError("Unexpected pending operation.")
@@ -515,6 +544,9 @@ def finalise_transaction(
     project_root = _check_recovery_project(
         project_root, source, destination_root, workspace
     )
+
+    require_directory(Path(destination_root))
+    require_directory(Path(workspace))
 
     journal = load_transaction_journal(
         source, destination_root, workspace
@@ -595,7 +627,7 @@ def finalise_transaction(
 
 
 def _verified_rollback_backup(workspace, journal, relative):
-    """Locate and verify the original DAT snapshot for a replacement."""
+    """Locate and verify the original DAT snapshot for recovery."""
     original = flatten_collections(
         journal["existing_manifest"]
     )[relative.casefold()]["record"]
@@ -647,7 +679,10 @@ def _check_rollback_progress(
 def _verify_rollback_backups(workspace, journal, result):
     """Verify every backup needed before beginning or resuming rollback."""
     for item in result.get("files", [result]):
-        if item["operation"] == "replace" and item["state"] == "proposed":
+        if (
+            (item["operation"] == "replace" and item["state"] == "proposed")
+            or (item["operation"] == "remove" and item["state"] == "missing")
+        ):
             _verified_rollback_backup(workspace, journal, item["path"])
 
 
@@ -804,6 +839,14 @@ def rollback_transaction(
             elif action["action"] == "add":
                 destination = root.joinpath(*action["path"].split("/"))
                 destination.unlink()
+            elif action["action"] == "remove":
+                _, original = _verified_rollback_backup(
+                    workspace, journal, action["path"]
+                )
+                apply_verified_addition(
+                    action["path"], original, root, workspace,
+                    from_backup=True,
+                )
             else:
                 raise DeploymentRecoveryError("Unexpected rollback operation.")
 

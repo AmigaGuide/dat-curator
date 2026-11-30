@@ -1,9 +1,9 @@
 """Controlled execution of ownership-aware DAT deployments.
 
-Individual verified file operations for single-file and batch transactions.
+Verified individual additions, replacements and removals.
 
 Not connected to existing source deployment workflows.
-Does not remove files, provide automatic rollback or update manifests.
+Does not persist ownership or provide automatic rollback.
 """
 
 import hashlib
@@ -134,8 +134,10 @@ def apply_single_addition(
     return apply_verified_addition(relative_path, record, root, workspace)
 
 
-def apply_verified_addition(relative_path, record, root, workspace):
-    """Apply one validated and preflighted addition under exclusive access."""
+def apply_verified_addition(
+    relative_path, record, root, workspace, *, from_backup=False
+):
+    """Create an absent destination from verified staging or recovery data."""
     root = Path(root)
     workspace = check_workspace(root, workspace)
     validate_windows_parts(relative_path)
@@ -143,13 +145,19 @@ def apply_verified_addition(relative_path, record, root, workspace):
     if record["path"] != relative_path:
         raise DeploymentExecutionError("Addition record path differs.")
 
-    staged_status, staged_path = file_location(
-        workspace, f"staged/{relative_path}"
+    folder = "backups" if from_backup else "staged"
+    status, source_path = file_location(
+        workspace, f"{folder}/{relative_path}"
     )
 
-    if staged_status != "file":
+    if status != "file":
         raise DeploymentExecutionError(
-            f"Staged DAT is missing or unsafe: {relative_path}"
+            f"DAT source is missing or unsafe: {relative_path}"
+        )
+
+    if from_backup:
+        require_matching_file(
+            workspace, f"backups/{relative_path}", record, "Recovery snapshot"
         )
 
     # Verify that the destination is still absent.
@@ -160,8 +168,12 @@ def apply_verified_addition(relative_path, record, root, workspace):
             f"Destination is no longer available: {relative_path}"
         )
 
-    # Create only the required destination directories.
-    ensure_safe_parents(root, relative_path)
+    # Removals never delete directories; do not recreate a missing
+    # directory hierarchy when restoring a removed file.
+    if from_backup:
+        require_directory(destination.parent)
+    else:
+        ensure_safe_parents(root, relative_path)
 
     # Check again after directory creation.
     status, destination = file_location(root, relative_path)
@@ -172,7 +184,7 @@ def apply_verified_addition(relative_path, record, root, workspace):
         )
 
     try:
-        with staged_path.open("rb") as source_file:
+        with source_path.open("rb") as source_file:
             copy_verified(source_file, destination, record)
 
     except (OSError, ValueError) as exc:
@@ -379,3 +391,48 @@ def apply_verified_replacement(relative_path, previous, proposed, root, workspac
         "size": proposed["size"],
         "sha256": proposed["sha256"],
     }
+
+
+def apply_verified_removal(relative_path, previous, root, workspace):
+    """Remove one preflighted, previously owned DAT under exclusive access.
+
+    Caller must validate the approved journal and hold the deployment lock.
+    The verified backup is retained, and directories are never removed.
+    """
+    root = Path(root)
+    workspace = check_workspace(root, workspace)
+    require_directory(root)
+    validate_windows_parts(relative_path)
+
+    if previous["path"] != relative_path:
+        raise DeploymentExecutionError("Removal record path differs.")
+
+    require_matching_file(
+        workspace, f"backups/{relative_path}", previous, "Recovery snapshot"
+    )
+
+    try:
+        status, destination = file_location(root, relative_path)
+
+        if status != "file" or not matches_record(destination, previous):
+            raise DeploymentExecutionError(
+                f"Owned destination missing, unsafe or changed: {relative_path}"
+            )
+
+        destination.unlink()
+
+        status, destination = file_location(root, relative_path)
+
+        if status != "missing":
+            raise DeploymentExecutionError(
+                f"Unexpected destination after removal: {relative_path}"
+            )
+
+        require_directory(destination.parent)
+
+    except OSError as exc:
+        raise DeploymentExecutionError(
+            f"Unable to remove owned DAT: {relative_path}"
+        ) from exc
+
+    return {"action": "remove", "path": relative_path}
