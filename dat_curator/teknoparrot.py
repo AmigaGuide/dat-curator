@@ -4,7 +4,6 @@ import re
 
 from . import __version__
 from .result import (
-    RESULT_COMPLETED,
     RESULT_NETWORK_FAILURE,
     RESULT_REVIEW_REQUIRED,
     SourceResult,
@@ -389,16 +388,9 @@ def run_teknoparrot(logger, sources_dir, state_dir, project_root):
             details=[str(changes_yaml)],
         )
 
-    deploy_selected_teknoparrot_entries(
+    return deploy_selected_teknoparrot_entries(
         project_root=project_root,
         sources_dir=sources_dir,
         state_dir=state_dir,
         logger=logger,
-    )
-
-    return SourceResult(
-        source_name="teknoparrot",
-        source_label="TeknoParrot",
-        outcome=RESULT_COMPLETED,
-        message="TeknoParrot completed successfully.",
     )

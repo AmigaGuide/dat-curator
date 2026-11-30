@@ -124,9 +124,12 @@ def validate_deployment_paths(paths):
                 )
 
 
-def zip_deployment_members(archive, destination="", *, inner_file=None):
-    """Validate every ZIP path and select all files or exactly one named member."""
+def zip_deployment_members(archive, destination="", *, inner_file=None, dat_folder=None):
+    """Validate every ZIP path and select all files, one named member or DATs in one folder."""
     prefix = validate_destination(destination)
+    if dat_folder is not None:
+        if inner_file is not None or len(validate_windows_parts(dat_folder)) != 1:
+            raise ArchiveInspectionError("DAT folder selector must be one top-level folder.")
     if inner_file is not None and len(validate_windows_parts(inner_file)) != 1:
         raise ArchiveInspectionError("Selected ZIP member must be a filename.")
 
@@ -152,11 +155,18 @@ def zip_deployment_members(archive, destination="", *, inner_file=None):
                 f"Missing or ambiguous selected ZIP member: {inner_file!r}"
             )
 
+    if dat_folder is not None:
+        members = [
+            (path, member) for path, member in members
+            if member.filename.startswith(dat_folder + "/")
+            and member.filename.casefold().endswith(".dat")
+        ]
+
     return members
 
 
-def inspect_zip(zip_path, destination="", *, inner_file=None):
-    """Describe all or one explicitly selected ZIP file without extracting it.
+def inspect_zip(zip_path, destination="", *, inner_file=None, dat_folder=None):
+    """Describe selected ZIP contents without extracting them.
 
     Returns file records with paths relative to the source DatRoot.
     """
@@ -165,7 +175,7 @@ def inspect_zip(zip_path, destination="", *, inner_file=None):
     try:
         with zipfile.ZipFile(Path(zip_path), "r") as archive:
             for relative_path, member in zip_deployment_members(
-                archive, destination, inner_file=inner_file
+                archive, destination, inner_file=inner_file, dat_folder=dat_folder
             ):
                 metadata = hash_zip_member(archive, member)
 

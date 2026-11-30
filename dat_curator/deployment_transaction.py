@@ -193,9 +193,9 @@ def stage_zip_files(
     expected_records,
     destination_root,
     workspace,
-    *, inner_file=None,
+    *, inner_file=None, dat_folder=None,
 ):
-    """Stage and verify all or one explicitly selected ZIP member."""
+    """Stage and verify the explicitly selected ZIP contents."""
     workspace = check_workspace(destination_root, workspace)
 
     try:
@@ -213,7 +213,7 @@ def stage_zip_files(
             members = {
                 relative_path.casefold(): (relative_path, member)
                 for relative_path, member in zip_deployment_members(
-                    archive, destination_prefix, inner_file=inner_file
+                    archive, destination_prefix, inner_file=inner_file, dat_folder=dat_folder
                 )
             }
 
