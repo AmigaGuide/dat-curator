@@ -528,6 +528,36 @@ def find_unfinished_transactions(transaction_root):
     return blockers
 
 
+def require_no_unfinished_transactions(transaction_root):
+    """Block new deployment work until outstanding state is resolved."""
+    blockers = find_unfinished_transactions(transaction_root)
+    if blockers:
+        path, reason = blockers[0]
+        raise TransactionPreparationError(
+            f"Unfinished transaction state: {path}: {reason}"
+        )
+
+
+def create_transaction_workspace(transaction_root, source):
+    """Allocate a persistent workspace; caller must hold the project lock."""
+    if source not in SOURCES:
+        raise TransactionPreparationError(
+            f"Unsupported deployment source: {source}"
+        )
+
+    require_no_unfinished_transactions(transaction_root)
+    source_dir = transaction_root / source
+    source_dir.mkdir(exist_ok=True)
+    require_transaction_directory(source_dir)
+
+    workspace = Path(
+        tempfile.mkdtemp(prefix="txn-", dir=source_dir)
+    )
+    (workspace / "staged").mkdir()
+    (workspace / "backups").mkdir()
+    return workspace
+
+
 @contextmanager
 def new_transaction_workspace(project_root, source, destination_root):
     """Create a unique persistent workspace while holding the project lock.
@@ -541,24 +571,4 @@ def new_transaction_workspace(project_root, source, destination_root):
         )
 
     with deployment_lock(project_root, destination_root) as root:
-        blockers = find_unfinished_transactions(root)
-
-        if blockers:
-            path, reason = blockers[0]
-
-            raise TransactionPreparationError(
-                f"Unfinished transaction state: {path}: {reason}"
-            )
-
-        source_dir = root / source
-        source_dir.mkdir(exist_ok=True)
-        require_transaction_directory(source_dir)
-
-        workspace = Path(
-            tempfile.mkdtemp(prefix="txn-", dir=source_dir)
-        )
-
-        (workspace / "staged").mkdir()
-        (workspace / "backups").mkdir()
-
-        yield workspace
+        yield create_transaction_workspace(root, source)

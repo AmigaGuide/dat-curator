@@ -1,14 +1,34 @@
 import json
-import shutil
 import urllib.request
-import zipfile
 from pathlib import Path
 from urllib.parse import quote, unquote, urlparse
 
 from . import __version__
 from .utils import safe_folder_name, unquote_yaml_value
 from .yaml_utils import load_yaml, remove_metadata_keys
-from .result import RESULT_COMPLETED, SourceResult
+from .result import RESULT_COMPLETED, RESULT_DEPLOYMENT_FAILURE, SourceResult
+from .deployment_manifest import (
+    DeploymentManifestError, load_manifest, manifest_path,
+)
+from .deployment_plan import build_deployment_plan, file_location
+from .deployment_transaction import (
+    TransactionPreparationError, deployment_lock, stage_zip_files,
+    snapshot_owned_files,
+)
+from .deployment_journal import (
+    DeploymentJournalError, require_no_unfinished_transactions,
+    create_transaction_workspace, create_transaction_journal,
+)
+from .deployment_preflight import DeploymentPreflightError
+from .deployment_execute import (
+    DeploymentExecutionError, require_directory, ensure_safe_parents,
+)
+from .deployment_recovery import (
+    DeploymentRecoveryError, apply_transaction, finalise_transaction,
+)
+from .mameref_prepare import MameRefPreparationError, prepare_mameref_manifest
+from .path_safety import PathSafetyError, validate_windows_parts
+from yaml import YAMLError
 
 
 class MameRefDeploymentError(Exception):
@@ -82,31 +102,15 @@ def load_mameref_config(config_path):
     }
 
 
-def clear_folder_contents(folder, logger):
-    if not folder.exists():
-        folder.mkdir(parents=True, exist_ok=True)
-        return
-
-    logger.log(f"Cleaning existing deployment folder: {folder}")
-
-    for item in folder.iterdir():
-        if item.is_dir():
-            shutil.rmtree(item)
-            logger.log(f"  Removed folder: {item}")
-        else:
-            item.unlink()
-            logger.log(f"  Removed file: {item}")
-
-
-def parse_mameref_download_mappings(mameref_yaml):
+def parse_mameref_download_mappings(mameref_yaml, *, config=None):
     """Parse selected MAME Reference Set download mappings."""
-    config = load_yaml(mameref_yaml)
-
-    download_section = config.get("download", {})
-
+    if config is None:
+        config = load_yaml(mameref_yaml)
+    if not isinstance(config, dict):
+        raise MameRefDeploymentError("Invalid MAME Reference Sets configuration.")
+    download_section = config.get("download")
     if not isinstance(download_section, dict):
-        return {}
-
+        raise MameRefDeploymentError("Invalid or missing download mapping.")
     return remove_metadata_keys(download_section)
 
 
@@ -114,7 +118,17 @@ def flatten_download_mappings(grouped):
     selected = {}
 
     for category, entries in grouped.items():
+        if not isinstance(category, str) or not isinstance(entries, dict):
+            raise MameRefDeploymentError("Invalid MAME Reference Sets category.")
         for name, destination in entries.items():
+            if (
+                not isinstance(name, str) or not name
+                or not isinstance(destination, str)
+                or name in selected
+            ):
+                raise MameRefDeploymentError(
+                    f"Invalid or duplicate MAME Reference Sets entry: {name}"
+                )
             selected[name] = {
                 "category": category,
                 "destination": destination,
@@ -129,11 +143,20 @@ def load_mameref_inventory(inventory_json):
 
 
 def inventory_entries_by_name(inventory):
-    return {
-        entry["name"]: entry
-        for entry in inventory.get("entries", [])
-    }
-
+    if not isinstance(inventory, dict) or not isinstance(inventory.get("entries"), list):
+        raise MameRefDeploymentError("Invalid inventory.")
+    entries_by_name = {}
+    for entry in inventory["entries"]:
+        if (
+            not isinstance(entry, dict)
+            or not isinstance(entry.get("name"), str)
+            or not entry["name"]
+            or entry["name"] in entries_by_name
+            or not isinstance(entry.get("category"), str)
+        ):
+            raise MameRefDeploymentError("Invalid or duplicate inventory entry.")
+        entries_by_name[entry["name"]] = entry
+    return entries_by_name
 
 def download_zip(url, destination):
     encoded_url = encode_url_path(url)
@@ -244,124 +267,194 @@ def obtain_selected_mameref_archives(selected, entries_by_name, archive_root, lo
     return archive_paths
 
 
-def extract_zip_to_destination(zip_path, destination_folder):
-    destination_folder.mkdir(parents=True, exist_ok=True)
-
-    extracted_count = 0
-
-    with zipfile.ZipFile(zip_path, "r") as archive:
-        for member in archive.infolist():
-            if member.is_dir():
-                continue
-
-            archive.extract(member, destination_folder)
-            extracted_count += 1
-
-    return extracted_count
-
-
 def deploy_selected_mameref_entries(project_root, sources_dir, state_dir, logger):
-    config_path = project_root / "config" / "config.yaml"
+    """Acquire archives and deploy a single verified ownership transaction."""
+    try:
+        return _deploy_selected_mameref_entries(
+            Path(project_root), sources_dir, state_dir, logger
+        )
+    except (
+        MameRefDeploymentError, MameRefPreparationError,
+        DeploymentManifestError, TransactionPreparationError,
+        DeploymentJournalError, DeploymentPreflightError,
+        DeploymentExecutionError, DeploymentRecoveryError,
+        PathSafetyError, OSError, ValueError, YAMLError,
+    ) as error:
+        logger.log(f"MAME Reference Sets deployment stopped: {error}")
+        return SourceResult(
+            source_name="mameref",
+            source_label="MAME Reference Sets",
+            outcome=RESULT_DEPLOYMENT_FAILURE,
+            message="MAME Reference Sets deployment could not be completed safely.",
+            details=[str(error)],
+        )
+
+
+def _deploy_selected_mameref_entries(project_root, sources_dir, state_dir, logger):
+    config = load_mameref_config(project_root / "config" / "config.yaml")
     mameref_yaml = sources_dir / "mameref.yaml"
     inventory_json = state_dir / "mameref_inventory.json"
     archive_root = project_root / "data" / "archive" / "mameref"
 
-    config = load_mameref_config(config_path)
+    parent = Path(config["datroot_parent"])
+    folder_parts = validate_windows_parts(config["mameref_folder"])
+    if not parent.is_absolute() or ".." in parent.parts:
+        raise MameRefDeploymentError("Configure an absolute DatRoot parent.")
 
-    mameref_root = Path(config["datroot_parent"]) / config["mameref_folder"]
+    for directory in (*reversed(parent.parents), parent):
+        require_directory(directory)
 
-    grouped_downloads = parse_mameref_download_mappings(mameref_yaml)
-    selected = flatten_download_mappings(grouped_downloads)
+    mameref_root = parent.joinpath(*folder_parts)
+    current = parent
+    for part in folder_parts:
+        current = current / part
+        try:
+            current.lstat()
+        except FileNotFoundError:
+            break
+        require_directory(current)
+    root_identity = mameref_root.resolve()
+    for protected in (project_root / "data", project_root / "config"):
+        protected = protected.resolve()
+        if (
+            root_identity.is_relative_to(protected)
+            or protected.is_relative_to(root_identity)
+        ):
+            raise MameRefDeploymentError("DatRoot overlaps project data or config.")
 
-    if not selected:
-        logger.log("No MAME Reference Set DAT entries selected for download.")
-        logger.log("Edit config/sources/mameref.yaml and move entries into download.")
-        return SourceResult(
-            source_name="mameref",
-            source_label="MAME Reference Sets",
-            outcome=RESULT_COMPLETED,
-            message="No MAME Reference Set DAT entries selected for processing.",
+    with deployment_lock(project_root, mameref_root) as transaction_root:
+        require_no_unfinished_transactions(transaction_root)
+        if (sources_dir / "mameref_changes.yaml").exists():
+            raise MameRefDeploymentError("MAME Reference Sets review is pending.")
+
+        raw = load_yaml(mameref_yaml)
+        selected = flatten_download_mappings(
+            parse_mameref_download_mappings(mameref_yaml, config=raw)
         )
+        if not selected:
+            logger.log("No MAME Reference Set DAT entries selected; retaining existing DATs.")
+            return SourceResult(
+                source_name="mameref",
+                source_label="MAME Reference Sets",
+                outcome=RESULT_COMPLETED,
+                message="No MAME Reference Set DAT entries selected for processing.",
+            )
 
-    inventory = load_mameref_inventory(inventory_json)
-    entries_by_name = inventory_entries_by_name(inventory)
+        relative = manifest_path(project_root, "mameref").relative_to(project_root)
+        status, path = file_location(project_root, relative.as_posix())
+        if status not in ("file", "missing"):
+            raise MameRefDeploymentError(f"Unsafe ownership manifest: {path}")
 
-    logger.report_progress(
-        source="mameref",
-        phase="preparing_archives",
-        message="Preparing MAME Reference Set archive acquisition...",
-    )
+        existing = load_manifest(project_root, "mameref", mameref_root)
+        inventory = load_mameref_inventory(inventory_json)
+        entries_by_name = inventory_entries_by_name(inventory)
 
-    archive_paths = obtain_selected_mameref_archives(
-        selected=selected,
-        entries_by_name=entries_by_name,
-        archive_root=archive_root,
-        logger=logger,
-    )
-
-    total_entries = len(selected)
-
-    logger.report_progress(
-        source="mameref",
-        phase="deploying_dats",
-        current=0,
-        total=total_entries,
-        message=(
-            f"Preparing to deploy {total_entries} "
-            "MAME Reference Set DAT entries..."
-        ),
-    )
-
-    logger.log("")
-    logger.log("Deploying MAME Reference Sets to the configured destination...")
-    logger.log(f"Destination root: {mameref_root}")
-
-    if config["allow_datroot_cleanup"]:
-        logger.log("Safety cleanup enabled for MAME Reference Sets deployment.")
-        clear_folder_contents(mameref_root, logger)
-    else:
-        logger.log("Safety cleanup disabled for MAME Reference Sets deployment.")
-        logger.log(
-            "Existing files in the MAME Reference Sets DatRoot folder "
-            "will not be removed."
-        )
-
-    for index, (name, selection) in enumerate(
-        selected.items(), start=1
-    ):
-        zip_path = archive_paths[name]
-        destination_folder = mameref_root / selection["destination"]
+        for name, selection in selected.items():
+            entry = entries_by_name.get(name)
+            if entry is None or entry["category"] != selection["category"]:
+                raise MameRefDeploymentError(
+                    f"Selected entry does not match current inventory: {name}"
+                )
 
         logger.report_progress(
-            source="mameref",
-            phase="deploying_dats",
-            current=index - 1,
-            total=total_entries,
-            item=name,
-            message=(
-                f"Extracting DAT entry {index}/{total_entries}: {name}"
-            ),
+            source="mameref", phase="preparing_archives",
+            message="Preparing MAME Reference Set archive acquisition...",
+        )
+        archive_paths = obtain_selected_mameref_archives(
+            selected, entries_by_name, archive_root, logger
+        )
+        proposed = prepare_mameref_manifest(
+            selected, archive_paths, mameref_root
+        )
+        actions = build_deployment_plan(
+            existing, proposed, "mameref", mameref_root
         )
 
-        logger.log("")
-        logger.log(f"Deploying MAME Reference Set DAT entry: {name}")
-        logger.log(f"  Destination folder: {destination_folder}")
+        for action in actions:
+            logger.log(f"  {action['action']}: {action['path']}")
+            if action["action"] == "conflict":
+                raise MameRefDeploymentError(
+                    f"{action['path']}: {action['reason']}"
+                )
 
-        extracted_count = extract_zip_to_destination(
-            zip_path=zip_path,
-            destination_folder=destination_folder,
-        )
+        removals = [
+            action for action in actions
+            if action["action"] in ("remove", "missing")
+        ]
+        if removals:
+            if not config["allow_datroot_cleanup"]:
+                raise MameRefDeploymentError(
+                    "Owned DAT removal requires safety.allow_datroot_cleanup."
+                )
 
-        logger.log(f"  Extracted files: {extracted_count}")
+            # Omission alone is not authority to remove a collection.
+            # Require an explicit skip entry in the current inventory.
+            skip = raw.get("skip")
+            if not isinstance(skip, dict):
+                raise MameRefDeploymentError("Invalid or missing skip mapping.")
+            skipped = flatten_download_mappings(remove_metadata_keys(skip))
+            if set(skipped) & set(selected):
+                raise MameRefDeploymentError("An entry appears in download and skip.")
+            for action in removals:
+                name = action["collection"]
+                if name not in selected and (
+                    name not in skipped or name not in entries_by_name
+                    or skipped[name]["category"] != entries_by_name[name]["category"]
+                ):
+                    raise MameRefDeploymentError(
+                        f"No explicit deselection in current inventory: {name}"
+                    )
 
-        logger.report_progress(
-            source="mameref",
-            phase="deploying_dats",
-            current=index,
-            total=total_entries,
-            item=name,
-            message=f"DAT entry deployed: {name}",
-        )
+        if (
+            (sources_dir / "mameref_changes.yaml").exists()
+            or load_yaml(mameref_yaml) != raw
+            or load_mameref_config(project_root / "config" / "config.yaml") != config
+        ):
+            raise MameRefDeploymentError(
+                "Configuration or review state changed during acquisition."
+            )
+
+        if existing == proposed and all(
+            action["action"] == "unchanged" for action in actions
+        ):
+            logger.log("MAME Reference Sets deployment is already current.")
+        else:
+            # The executor requires an ordinary root directory.
+            # Create only missing folders and never clear existing ones.
+            ensure_safe_parents(parent, "/".join(folder_parts + ["placeholder"]))
+            workspace = create_transaction_workspace(transaction_root, "mameref")
+            logger.log(f"Transaction workspace: {workspace}")
+
+            changed = {
+                action["collection"] for action in actions
+                if action["action"] in ("add", "replace")
+            }
+            for name in sorted(changed):
+                stage_zip_files(
+                    archive_paths[name], selected[name]["destination"],
+                    proposed["collections"][name]["files"],
+                    mameref_root, workspace,
+                )
+
+            snapshot_owned_files(
+                existing, actions, "mameref", mameref_root, workspace
+            )
+            create_transaction_journal(
+                existing, proposed, actions, "mameref", mameref_root,
+                workspace, removals_approved=bool(removals),
+            )
+            logger.report_progress(
+                source="mameref", phase="deploying_dats",
+                current=0, total=len(actions),
+                message="Applying verified MAME Reference Sets transaction...",
+            )
+            apply_transaction(project_root, "mameref", mameref_root, workspace)
+            finalise_transaction(project_root, "mameref", mameref_root, workspace)
+            logger.report_progress(
+                source="mameref", phase="deploying_dats",
+                current=len(actions), total=len(actions),
+                message="MAME Reference Sets ownership committed.",
+            )
 
     return SourceResult(
         source_name="mameref",
