@@ -895,12 +895,13 @@ def rollback_transaction(
 def deploy_zip_transaction(
     project_root, source, destination_root, datroot_parent,
     transaction_root, existing, proposed, actions, archives, logger,
-    *, removals_approved=False,
+    *, removals_approved=False, inner_files=None,
 ):
     """Stage, journal, apply and finalise an approved ZIP deployment.
 
     Caller holds the deployment lock, checks source-specific acquisition
     and removal approval, and supplies collection -> (ZIP, prefix).
+    Optional inner_files maps collections to a single selected ZIP filename.
     No workspace is created for an unchanged deployment.
     """
     if any(action["action"] == "conflict" for action in actions):
@@ -932,6 +933,7 @@ def deploy_zip_transaction(
         stage_zip_files(
             zip_path, prefix, proposed["collections"][name]["files"],
             root, workspace,
+            inner_file=(inner_files or {}).get(name),
         )
 
     snapshot_owned_files(existing, actions, source, root, workspace)

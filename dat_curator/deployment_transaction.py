@@ -13,9 +13,8 @@ from pathlib import Path
 
 from .archive_inspection import (
     ArchiveInspectionError,
-    validate_destination,
     validate_deployment_paths,
-    validate_zip_member,
+    zip_deployment_members,
 )
 from .deployment_manifest import validate_manifest
 from .deployment_plan import (
@@ -194,12 +193,12 @@ def stage_zip_files(
     expected_records,
     destination_root,
     workspace,
+    *, inner_file=None,
 ):
-    """Stage and verify one ZIP archive's proposed destination files."""
+    """Stage and verify all or one explicitly selected ZIP member."""
     workspace = check_workspace(destination_root, workspace)
 
     try:
-        prefix = validate_destination(destination_prefix)
         expected = {}
 
         for record in expected_records:
@@ -211,24 +210,12 @@ def stage_zip_files(
         )
 
         with zipfile.ZipFile(zip_path, "r") as archive:
-            members = {}
-
-            # Validate the complete archive before writing staged files.
-            for member in archive.infolist():
-                parts = validate_zip_member(member)
-
-                if member.is_dir():
-                    continue
-
-                relative_path = "/".join(prefix + parts)
-                key = relative_path.casefold()
-
-                if key in members:
-                    raise TransactionPreparationError(
-                        f"Duplicate ZIP destination: {relative_path}"
-                    )
-
-                members[key] = (relative_path, member)
+            members = {
+                relative_path.casefold(): (relative_path, member)
+                for relative_path, member in zip_deployment_members(
+                    archive, destination_prefix, inner_file=inner_file
+                )
+            }
 
             if set(members) != set(expected):
                 raise TransactionPreparationError(

@@ -1,7 +1,6 @@
 import json
 import shutil
 import urllib.request
-import zipfile
 import re
 from pathlib import Path
 from urllib.parse import quote, urlparse, unquote
@@ -18,8 +17,26 @@ from .yaml_utils import (
 from .result import (
     RESULT_COMPLETED,
     RESULT_REVIEW_REQUIRED,
+    RESULT_DEPLOYMENT_FAILURE,
+    RESULT_ARCHIVE_FAILURE,
     SourceResult,
 )
+
+
+from .archive_inspection import (
+    ArchiveInspectionError, inspect_zip, validate_destination, validate_deployment_paths,
+)
+from .deployment_manifest import (
+    DeploymentManifestError, load_manifest, manifest_path, new_manifest, validate_manifest,
+)
+from .deployment_plan import build_deployment_plan, file_location
+from .deployment_transaction import TransactionPreparationError, deployment_lock
+from .deployment_journal import DeploymentJournalError, require_no_unfinished_transactions
+from .deployment_preflight import DeploymentPreflightError
+from .deployment_execute import DeploymentExecutionError, validate_deployment_root
+from .deployment_recovery import DeploymentRecoveryError, deploy_zip_transaction
+from .path_safety import validate_windows_parts
+from yaml import YAMLError
 
 
 class MameDeploymentError(Exception):
@@ -27,14 +44,17 @@ class MameDeploymentError(Exception):
 
 
 def current_mame_release_version(inventory):
-    for entry in inventory.get("entries", []):
-        if entry["name"].startswith("MAME ") and " ROMs (merged)" in entry["name"]:
-            version = extract_mame_version(entry["name"])
-
-            if version != "unknown":
-                return version
-
-    return "unknown"
+    versions = {
+        extract_mame_version(entry["name"])
+        for entry in inventory.get("entries", [])
+        if entry["category"] == "MAME full sets"
+        and entry["name"].startswith("MAME ")
+        and " ROMs (merged)" in entry["name"]
+    }
+    versions.discard("unknown")
+    if len(versions) != 1:
+        return "unknown"
+    return versions.pop()
 
 
 def stable_mame_archive_identity(entry):
@@ -175,7 +195,13 @@ def load_keep_versions(config_path):
     return 1
 
 
-def prune_mame_archives(archive_root, keep_versions, logger):
+def prune_mame_archives(archive_root, keep_versions, logger, *, protected_version=None):
+    if keep_versions == -1:
+        logger.log("MAME archive pruning: retaining all versions")
+        return
+    if keep_versions < 1:
+        raise MameDeploymentError("Invalid MAME archive retention setting.")
+
     version_folders = [
         folder for folder in archive_root.iterdir()
         if folder.is_dir() and re.fullmatch(r"0\.\d+", folder.name)
@@ -185,6 +211,13 @@ def prune_mame_archives(archive_root, keep_versions, logger):
         key=lambda folder: tuple(int(part) for part in folder.name.split(".")),
         reverse=True,
     )
+
+    if protected_version is not None:
+        protected = archive_root / protected_version
+        if protected not in version_folders:
+            raise MameDeploymentError(f"Current MAME archive version is missing: {protected_version}")
+        version_folders.remove(protected)
+        version_folders.insert(0, protected)
 
     removed_any = False
 
@@ -278,37 +311,27 @@ def load_mame_config(config_path):
     }
 
 
-def clear_folder_contents(folder, logger):
-    if not folder.exists():
-        folder.mkdir(parents=True, exist_ok=True)
-        return
-
-    logger.log(f"Cleaning existing deployment folder: {folder}")
-
-    for item in folder.iterdir():
-        if item.is_dir():
-            shutil.rmtree(item)
-            logger.log(f"  Removed folder: {item}")
-        else:
-            item.unlink()
-            logger.log(f"  Removed file: {item}")
-
-
 def normalise_mame_download_section(download_section):
     """Normalise MAME download YAML into category/subsection mappings."""
+    if download_section is None or download_section == []:
+        return {}
+    if not isinstance(download_section, dict):
+        raise MameDeploymentError("Invalid MAME selection mapping.")
     normalised = {}
 
     for category, value in download_section.items():
         if category in METADATA_KEYS:
             continue
 
-        if not isinstance(value, dict):
+        if value is None or value == []:
             continue
+        if not isinstance(category, str) or not category or not isinstance(value, dict):
+            raise MameDeploymentError(f"Invalid MAME category: {category}")
 
         normalised.setdefault(category, {})
 
         for key, item in value.items():
-            if key in METADATA_KEYS:
+            if key in METADATA_KEYS or item is None or item == []:
                 continue
 
             if isinstance(item, dict):
@@ -319,16 +342,13 @@ def normalise_mame_download_section(download_section):
     return normalised
 
 
-def parse_mame_download_mappings(mame_yaml):
+def parse_mame_download_mappings(mame_yaml, *, config=None):
     """Parse selected MAME download mappings from mame.yaml."""
-    config = load_yaml(mame_yaml)
-
-    download_section = config.get("download", {})
-
-    if not isinstance(download_section, dict):
-        return {}
-
-    return normalise_mame_download_section(download_section)
+    if config is None:
+        config = load_yaml(mame_yaml)
+    if not isinstance(config, dict) or "download" not in config:
+        raise MameDeploymentError("Invalid or missing MAME download mapping.")
+    return normalise_mame_download_section(config["download"])
 
 
 def flatten_download_mappings(grouped):
@@ -337,6 +357,13 @@ def flatten_download_mappings(grouped):
     for category, subsections in grouped.items():
         for subsection, entries in subsections.items():
             for name, destination in entries.items():
+                if (
+                    not isinstance(name, str) or not name
+                    or not isinstance(destination, str)
+                    or name in selected
+                    or (subsection is not None and not isinstance(subsection, str))
+                ):
+                    raise MameDeploymentError(f"Invalid or duplicate MAME selection: {name}")
                 selected[name] = {
                     "category": category,
                     "subsection": subsection,
@@ -352,25 +379,33 @@ def load_mame_inventory(inventory_json):
 
 
 def inventory_entries_by_name(inventory):
-    # This is a temporary hardcoded bridge.
-    # Better later: store the expanded EXTRAs entries in mame_inventory.json too,
-    # so deployment doesn’t need to know the filenames.
+    """Index the inventory and retain the existing three EXTRAs selections."""
+    items = inventory.get("entries") if isinstance(inventory, dict) else None
+    if not isinstance(items, list):
+        raise MameDeploymentError("Invalid MAME inventory.")
 
     entries = {}
-
-    for entry in inventory.get("entries", []):
-        entries[entry["name"]] = entry
-
+    for entry in items:
         if (
-            entry["category"] == "MAME EXTRAs full sets"
-            and entry["name"].endswith("EXTRAs")
+            not isinstance(entry, dict)
+            or not isinstance(entry.get("name"), str) or not entry["name"]
+            or not isinstance(entry.get("category"), str) or not entry["category"]
         ):
-            # These are derived from the already-inspected EXTRAs ZIP in mame.yaml.
-            # They all use the parent EXTRAs ZIP URL, but extract only one inner file.
+            raise MameDeploymentError("Invalid MAME inventory entry.")
+        name = entry["name"]
+        if name in entries:
+            raise MameDeploymentError(f"Duplicate MAME inventory entry: {name}")
+        entries[name] = entry
+
+        if entry["category"] == "MAME EXTRAs full sets" and name.endswith("EXTRAs"):
+            # Preserve the existing bridge for the independently selected
+            # EXTRAs DATs. The ZIP itself is checked before any deployment.
             for inner_file in ("artwork.dat", "samples.dat", "all_non-zipped_content.dat"):
+                if inner_file in entries:
+                    raise MameDeploymentError(f"Ambiguous MAME EXTRAs entry: {inner_file}")
                 inner_entry = dict(entry)
                 inner_entry["name"] = inner_file
-                inner_entry["parent_name"] = entry["name"]
+                inner_entry["parent_name"] = name
                 inner_entry["inner_file"] = inner_file
                 entries[inner_file] = inner_entry
 
@@ -421,20 +456,28 @@ def versionless_mame_name(name, category):
     return re.sub(r"\b0\.\d+\s+", "", name).strip()
 
 
-def find_entry_by_destination(inventory, destination):
+def find_entry_by_destination(inventory, destination, *, category=None):
+    matches = []
     for entry in inventory.get("entries", []):
-        candidate_destination = entry.get("destination_name")
+        if category is not None and entry["category"] != category:
+            continue
+        candidate = entry.get("destination_name") or versionless_mame_name(
+            entry["name"], entry["category"]
+        )
+        if candidate == destination:
+            matches.append(entry)
+    if len(matches) > 1:
+        raise MameDeploymentError(f"Ambiguous MAME destination match: {destination}")
+    return matches[0] if matches else None
 
-        if candidate_destination is None:
-            candidate_destination = versionless_mame_name(
-                entry["name"],
-                entry["category"],
-            )
 
-        if candidate_destination == destination:
-            return entry
+def mame_collection_id(category, name):
+    """Keep normal sets stable across releases; update ranges stay distinct."""
+    return json.dumps([category, versionless_mame_name(name, category)], ensure_ascii=False)
 
-    return None
+
+def mame_update_family(name):
+    return re.sub(r"\s+\(v0\.\d+\s+to\s+v0\.\d+\)", "", name).strip()
 
 
 def is_mame_update_entry_name(name):
@@ -452,9 +495,15 @@ def resolve_selected_mame_entries(selected, inventory, entries_by_name):
             entry = find_entry_by_destination(
                 inventory=inventory,
                 destination=selection["destination"],
+                category=selection["category"],
             )
 
-        if entry is None:
+        if (
+            entry is None
+            or entry["category"] != selection["category"]
+            or versionless_mame_name(entry["name"], entry["category"])
+            != versionless_mame_name(name, selection["category"])
+        ):
             unresolved.append(
                 {
                     "name": name,
@@ -493,6 +542,20 @@ def write_mame_deployment_changes_yaml(path, unresolved, added):
     lines.append("")
 
     path.write_text("\n".join(lines), encoding="utf-8")
+
+
+def mame_archive_location(archive_root, current_version, name, entry):
+    url = entry.get("url")
+    if not isinstance(url, str) or not url:
+        raise MameDeploymentError(f"Selected MAME entry has no download URL: {name}")
+    archive_identity = stable_mame_archive_identity(entry)
+    folder = safe_folder_name(archive_identity)
+    validate_windows_parts(folder)
+    filename = Path(unquote(urlparse(url).path)).name
+    if not filename.lower().endswith(".zip"):
+        filename = f"{safe_folder_name(name)}.zip"
+    validate_windows_parts(filename)
+    return archive_root / current_version / folder / filename
 
 
 def obtain_selected_mame_archives(
@@ -549,19 +612,8 @@ def obtain_selected_mame_archives(
         logger.log(f"  Archive identity: {archive_identity}")
         logger.log(f"  Archive version: {current_version}")
 
-        archive_folder = (
-            archive_root
-            / current_version
-            / safe_folder_name(archive_identity)
-        )
-
-        archive_folder.mkdir(parents=True, exist_ok=True)
-
-        filename = Path(unquote(urlparse(url).path)).name
-        if not filename.lower().endswith(".zip"):
-            filename = f"{safe_folder_name(name)}.zip"
-
-        destination = archive_folder / filename
+        destination = mame_archive_location(archive_root, current_version, name, entry)
+        destination.parent.mkdir(parents=True, exist_ok=True)
 
         if destination.exists():
             logger.log(f"  Status: skipped - already archived: {destination.name}")
@@ -591,192 +643,242 @@ def obtain_selected_mame_archives(
     return archive_paths
 
 
-def extract_zip_to_destination(zip_path, destination_folder, inner_file=None):
-    destination_folder.mkdir(parents=True, exist_ok=True)
+def prepare_mame_manifest(selected, resolved_entries, archive_paths, root):
+    """Build actual file ownership, including individual selected EXTRAs."""
+    manifest = new_manifest("mame", root)
+    all_paths = []
+    archives = {}
+    inner_files = {}
+    for name, selection in selected.items():
+        entry = resolved_entries[name]
+        category = selection["category"]
+        stable_name = versionless_mame_name(name, category)
+        identity = mame_collection_id(category, name)
+        if identity in manifest["collections"]:
+            raise MameDeploymentError(f"Duplicate stable MAME selection: {name}")
+        prefix = selection["destination"]
+        inner = entry.get("inner_file")
+        files = inspect_zip(archive_paths[name], destination=prefix, inner_file=inner)
+        if not files:
+            raise MameDeploymentError(f"Archive contains no deployable files: {name}")
+        manifest["collections"][identity] = {
+            "version": entry.get("parent_name") or entry["name"],
+            "category": category,
+            "name": stable_name,
+            "files": files,
+        }
+        all_paths.extend(item["path"] for item in files)
+        archives[identity] = (archive_paths[name], prefix)
+        if inner is not None:
+            inner_files[identity] = inner
 
-    extracted_count = 0
-
-    with zipfile.ZipFile(zip_path, "r") as archive:
-        for member in archive.infolist():
-            if member.is_dir():
-                continue
-
-            member_name = Path(member.filename).name
-
-            if inner_file and member_name != inner_file:
-                continue
-
-            archive.extract(member, destination_folder)
-            extracted_count += 1
-
-    return extracted_count
+    validate_deployment_paths(all_paths)
+    validate_manifest(manifest, "mame", root)
+    return manifest, archives, inner_files
 
 
 def deploy_selected_mame_entries(project_root, sources_dir, state_dir, logger):
+    """Acquire archives and deploy a verified ownership transaction."""
+    try:
+        return _deploy_selected_mame_entries(
+            Path(project_root), sources_dir, state_dir, logger
+        )
+    except ArchiveInspectionError as error:
+        outcome = RESULT_ARCHIVE_FAILURE
+        details = str(error)
+    except (
+        MameDeploymentError, DeploymentManifestError, TransactionPreparationError,
+        DeploymentJournalError, DeploymentPreflightError, DeploymentExecutionError,
+        DeploymentRecoveryError, OSError, ValueError, YAMLError,
+    ) as error:
+        outcome = RESULT_DEPLOYMENT_FAILURE
+        details = str(error)
+
+    logger.log(f"MAME deployment stopped: {details}")
+    return SourceResult(
+        source_name="mame", source_label="MAME", outcome=outcome,
+        message="MAME deployment could not be completed safely.", details=[details],
+    )
+
+
+def _deploy_selected_mame_entries(project_root, sources_dir, state_dir, logger):
     config_path = project_root / "config" / "config.yaml"
     mame_yaml = sources_dir / "mame.yaml"
+    changes_yaml = sources_dir / "mame_changes.yaml"
     inventory_json = state_dir / "mame_inventory.json"
     archive_root = project_root / "data" / "archive" / "mame"
 
     config = load_mame_config(config_path)
-
-    mame_root = Path(config["datroot_parent"]) / config["mame_folder"]
-
-    grouped_downloads = parse_mame_download_mappings(mame_yaml)
-    configured = flatten_download_mappings(grouped_downloads)
-
-    inventory = load_mame_inventory(inventory_json)
-    selected = select_current_mame_update_sets(
-        selected=configured,
-        inventory=inventory,
-        mame_yaml=mame_yaml,
-        logger=logger,
-    )
-
-    if not selected:
-        logger.log("No MAME DAT entries selected for download.")
-        logger.log("Choose ordinary MAME entries or enable MAME Update sets.")
-        return SourceResult(
-            source_name="mame",
-            source_label="MAME",
-            outcome=RESULT_COMPLETED,
-            message="No MAME DAT entries selected for processing.",
-        )
-
-    entries_by_name = inventory_entries_by_name(inventory)
-
-    changes_yaml = sources_dir / "mame_changes.yaml"
-
-    logger.progress("MAME: checking selected entries...")
-
-    resolved_entries, unresolved = resolve_selected_mame_entries(
-        selected=selected,
-        inventory=inventory,
-        entries_by_name=entries_by_name,
-    )
-
-    if unresolved:
-        logger.progress("MAME: review required before deployment.")
-        logger.log("MAME inventory changes detected before deployment.")
-        logger.log(f"Unresolved selected entries: {len(unresolved)}")
-
-        added = find_added_update_entries(inventory, selected)
-
-        write_mame_deployment_changes_yaml(
-            path=changes_yaml,
-            unresolved=unresolved,
-            added=added,
-        )
-
-        logger.log(f"Created review gate: {changes_yaml}")
-        logger.log("Deployment skipped until changes are reviewed.")
-        return SourceResult(
-            source_name="mame",
-            source_label="MAME",
-            outcome=RESULT_REVIEW_REQUIRED,
-            message="Selected MAME DAT entries require review.",
-            details=[
-                f"Unresolved entries: {len(unresolved)}",
-                str(changes_yaml),
-            ],
-        )
-
-    current_version = current_mame_release_version(inventory)
-    logger.log(f"Current MAME archive version: {current_version}")
-
-    logger.report_progress(
-        source="mame",
-        phase="preparing_archives",
-        message="Preparing selected MAME archive acquisition...",
-    )
-
-    archive_paths = obtain_selected_mame_archives(
-        selected=selected,
-        resolved_entries=resolved_entries,
-        archive_root=archive_root,
-        current_version=current_version,
-        logger=logger,
-    )
-
-    total_entries = len(selected)
-
-    logger.report_progress(
-        source="mame",
-        phase="deploying_dats",
-        current=0,
-        total=total_entries,
-        message=f"Preparing to deploy {total_entries} MAME DAT entries...",
-    )
-
-    logger.log("")
-    logger.log("Deploying MAME DATs to the configured destination...")
-    logger.log(f"Destination root: {mame_root}")
-
-    if config["allow_datroot_cleanup"]:
-        logger.log("Safety cleanup enabled for MAME deployment.")
-        clear_folder_contents(mame_root, logger)
-    else:
-        logger.log("Safety cleanup disabled for MAME deployment.")
-        logger.log("Existing files in the MAME DatRoot folder will not be removed.")
-
-    for index, (name, selection) in enumerate(selected.items(), start=1):
-        zip_path = archive_paths[name]
-        destination_folder = mame_root / selection["destination"]
-
-        logger.report_progress(
-            source="mame",
-            phase="deploying_dats",
-            current=index - 1,
-            total=total_entries,
-            item=name,
-            message=f"Extracting DAT entry {index}/{total_entries}: {name}",
-        )
-
-        logger.log("")
-        entry = resolved_entries[name]
-        display_name = entry.get("name") or name
-
-        logger.log(f"Deploying MAME DAT entry: {display_name}")
-        logger.log(f"  Destination folder: {destination_folder}")
-
-        entry = resolved_entries[name]
-
-        extracted_count = extract_zip_to_destination(
-            zip_path=zip_path,
-            destination_folder=destination_folder,
-            inner_file=entry.get("inner_file"),
-        )
-
-        logger.log(f"  Extracted files: {extracted_count}")
-        logger.report_progress(
-            source="mame",
-            phase="deploying_dats",
-            current=index,
-            total=total_entries,
-            item=name,
-            message=f"DAT entry deployed: {name}",
-        )
-
-    logger.report_progress(
-        source="mame",
-        phase="pruning_archives",
-        message="Applying MAME archive retention policy...",
-    )
-
     keep_versions = load_keep_versions(config_path)
+    if keep_versions != -1 and keep_versions < 1:
+        raise MameDeploymentError("Invalid MAME archive retention setting.")
+    parent = Path(config["datroot_parent"])
+    root = validate_deployment_root(project_root, parent, config["mame_folder"])
 
-    logger.log("")
-    logger.log(f"Applying MAME archive retention policy (keep_versions={keep_versions})")
+    with deployment_lock(project_root, root) as transaction_root:
+        require_no_unfinished_transactions(transaction_root)
+        if changes_yaml.exists():
+            return SourceResult(
+                source_name="mame", source_label="MAME", outcome=RESULT_REVIEW_REQUIRED,
+                message="MAME review is pending.", details=[str(changes_yaml)],
+            )
 
-    prune_mame_archives(
-        archive_root=archive_root,
-        keep_versions=keep_versions,
-        logger=logger,
-    )
+        raw = load_yaml(mame_yaml)
+        configured = flatten_download_mappings(
+            parse_mame_download_mappings(mame_yaml, config=raw)
+        )
+        options = read_mame_options(mame_yaml)
+        inventory = load_mame_inventory(inventory_json)
+        entries_by_name = inventory_entries_by_name(inventory)
+        selected = select_current_mame_update_sets(configured, inventory, mame_yaml, logger)
+        if not selected:
+            if options["download_update_sets"]:
+                raise MameDeploymentError("Enabled MAME Update sets are absent from inventory.")
+            logger.log("No MAME DAT entries selected; retaining existing DATs.")
+            return SourceResult(
+                source_name="mame", source_label="MAME", outcome=RESULT_COMPLETED,
+                message="No MAME DAT entries selected for processing.",
+            )
+
+        relative = manifest_path(project_root, "mame").relative_to(project_root)
+        status, path = file_location(project_root, relative.as_posix())
+        if status not in ("file", "missing"):
+            raise MameDeploymentError(f"Unsafe ownership manifest: {path}")
+        existing = load_manifest(project_root, "mame", root)
+        for identity, collection in existing["collections"].items():
+            category, name = collection.get("category"), collection.get("name")
+            if (
+                not isinstance(category, str) or not category
+                or not isinstance(name, str) or not name
+                or name != versionless_mame_name(name, category)
+                or identity != mame_collection_id(category, name)
+            ):
+                raise MameDeploymentError(f"Invalid MAME ownership identity: {identity}")
+
+        logger.progress("MAME: checking selected entries...")
+        resolved_entries, unresolved = resolve_selected_mame_entries(
+            selected, inventory, entries_by_name
+        )
+        if unresolved:
+            logger.progress("MAME: review required before deployment.")
+            write_mame_deployment_changes_yaml(
+                changes_yaml, unresolved, find_added_update_entries(inventory, selected)
+            )
+            logger.log(f"Created review gate: {changes_yaml}")
+            return SourceResult(
+                source_name="mame", source_label="MAME", outcome=RESULT_REVIEW_REQUIRED,
+                message="Selected MAME DAT entries require review.",
+                details=[f"Unresolved entries: {len(unresolved)}", str(changes_yaml)],
+            )
+
+        current_version = current_mame_release_version(inventory)
+        if current_version == "unknown":
+            raise MameDeploymentError("Cannot determine current MAME release version.")
+        logger.log(f"Current MAME archive version: {current_version}")
+
+        # The explicit preference controls Update sets, not obsolete YAML keys.
+        update_category = "MAME Update sets"
+        update_names = {name for name, item in selected.items() if item["category"] == update_category}
+        if options["download_update_sets"] and not update_names:
+            raise MameDeploymentError("Enabled MAME Update sets are absent from inventory.")
+
+        selected_ids = set()
+        destinations = {}
+        for name, selection in selected.items():
+            identity = mame_collection_id(selection["category"], name)
+            if identity in selected_ids:
+                raise MameDeploymentError(f"Duplicate stable MAME selection: {name}")
+            selected_ids.add(identity)
+            validate_destination(selection["destination"])
+            entry = resolved_entries[name]
+            path = mame_archive_location(archive_root, current_version, name, entry)
+            key = str(path).casefold()
+            if key in destinations and destinations[key] != entry["url"]:
+                raise MameDeploymentError(f"MAME archive path collision: {path}")
+            destinations[key] = entry["url"]
+
+        skipped = flatten_download_mappings(normalise_mame_download_section(raw.get("skip", {})))
+        skipped = {
+            name: item for name, item in skipped.items() if item["category"] != update_category
+        }
+        skipped_ids = {}
+        for name, item in skipped.items():
+            key = mame_collection_id(item["category"], name)
+            if key in skipped_ids or key in selected_ids:
+                raise MameDeploymentError(f"Duplicate or contradictory MAME selection: {name}")
+            skipped_ids[key] = name
+
+        logger.report_progress(
+            source="mame", phase="preparing_archives",
+            message="Preparing selected MAME archive acquisition...",
+        )
+        archive_paths = obtain_selected_mame_archives(
+            selected, resolved_entries, archive_root, current_version, logger
+        )
+        proposed, archives, inner_files = prepare_mame_manifest(
+            selected, resolved_entries, archive_paths, root
+        )
+        actions = build_deployment_plan(existing, proposed, "mame", root)
+
+        for action in actions:
+            logger.log(f"  {action['action']}: {action['path']}")
+            if action["action"] == "conflict":
+                raise MameDeploymentError(f"{action['path']}: {action['reason']}")
+
+        removals = [action for action in actions if action["action"] in ("remove", "missing")]
+        if removals:
+            if not config["allow_datroot_cleanup"]:
+                raise MameDeploymentError(
+                    "Owned DAT removal requires safety.allow_datroot_cleanup."
+                )
+            # Old update ranges may disappear only if the same family has a
+            # current, fully acquired replacement or updates were explicitly disabled.
+            families = {mame_update_family(name) for name in update_names}
+            for identity in {action["collection"] for action in removals} - selected_ids:
+                collection = existing["collections"][identity]
+                name, category = collection["name"], collection["category"]
+                if category == update_category:
+                    if options["download_update_sets"]:
+                        if mame_update_family(name) not in families:
+                            raise MameDeploymentError(
+                                f"No current replacement for owned Update set family: {name}"
+                            )
+                    elif raw.get("settings", {}).get("download_update_sets") is not False:
+                        raise MameDeploymentError("Explicitly disable Update sets before removing owned Update DATs.")
+                else:
+                    skip_name = skipped_ids.get(identity)
+                    if skip_name is None:
+                        raise MameDeploymentError(f"No explicit deselection: {category} / {name}")
+                    resolved, unresolved_skip = resolve_selected_mame_entries(
+                        {skip_name: skipped[skip_name]}, inventory, entries_by_name
+                    )
+                    if unresolved_skip or not resolved[skip_name].get("url"):
+                        raise MameDeploymentError(
+                            f"No explicit deselection in current inventory: {category} / {name}"
+                        )
+
+        if (
+            changes_yaml.exists()
+            or load_yaml(mame_yaml) != raw
+            or load_mame_config(config_path) != config
+            or load_keep_versions(config_path) != keep_versions
+        ):
+            raise MameDeploymentError("Configuration or review state changed during acquisition.")
+
+        deploy_zip_transaction(
+            project_root, "mame", root, parent, transaction_root,
+            existing, proposed, actions, archives, logger,
+            removals_approved=bool(removals), inner_files=inner_files,
+        )
+
+        logger.report_progress(
+            source="mame", phase="pruning_archives",
+            message="Applying MAME archive retention policy...",
+        )
+        logger.log(f"Applying MAME archive retention policy (keep_versions={keep_versions})")
+        prune_mame_archives(archive_root, keep_versions, logger, protected_version=current_version)
 
     return SourceResult(
-        source_name="mame",
-        source_label="MAME",
-        outcome=RESULT_COMPLETED,
+        source_name="mame", source_label="MAME", outcome=RESULT_COMPLETED,
         message="MAME completed successfully.",
     )

@@ -124,24 +124,49 @@ def validate_deployment_paths(paths):
                 )
 
 
-def inspect_zip(zip_path, destination=""):
-    """Describe every file in a local ZIP without extracting it.
+def zip_deployment_members(archive, destination="", *, inner_file=None):
+    """Validate every ZIP path and select all files or exactly one named member."""
+    prefix = validate_destination(destination)
+    if inner_file is not None and len(validate_windows_parts(inner_file)) != 1:
+        raise ArchiveInspectionError("Selected ZIP member must be a filename.")
+
+    members = []
+    for member in archive.infolist():
+        parts = validate_zip_member(member)
+        if not member.is_dir():
+            members.append(("/".join(prefix + parts), member))
+
+    # Validate the whole archive even when only one member is selected.
+    validate_deployment_paths(path for path, _ in members)
+
+    if inner_file is not None:
+        members = [
+            (path, member) for path, member in members
+            if member.filename.rsplit("/", 1)[-1].casefold() == inner_file.casefold()
+        ]
+        if (
+            len(members) != 1
+            or members[0][1].filename.rsplit("/", 1)[-1] != inner_file
+        ):
+            raise ArchiveInspectionError(
+                f"Missing or ambiguous selected ZIP member: {inner_file!r}"
+            )
+
+    return members
+
+
+def inspect_zip(zip_path, destination="", *, inner_file=None):
+    """Describe all or one explicitly selected ZIP file without extracting it.
 
     Returns file records with paths relative to the source DatRoot.
     """
-    prefix = validate_destination(destination)
     records = []
 
     try:
         with zipfile.ZipFile(Path(zip_path), "r") as archive:
-            for member in archive.infolist():
-                parts = validate_zip_member(member)
-
-                if member.is_dir():
-                    continue
-
-                relative_path = "/".join(prefix + parts)
-
+            for relative_path, member in zip_deployment_members(
+                archive, destination, inner_file=inner_file
+            ):
                 metadata = hash_zip_member(archive, member)
 
                 records.append({
@@ -159,9 +184,5 @@ def inspect_zip(zip_path, destination=""):
         raise ArchiveInspectionError(
             f"Unable to inspect ZIP archive: {zip_path}"
         ) from exc
-
-    validate_deployment_paths(
-        record["path"] for record in records
-    )
 
     return records
