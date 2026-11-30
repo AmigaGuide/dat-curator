@@ -13,6 +13,10 @@ import tempfile
 from pathlib import Path
 from contextlib import contextmanager
 
+from .archive_inspection import (
+    ArchiveInspectionError,
+    validate_deployment_paths,
+)
 from .deployment_manifest import (
     SOURCES,
     normalise_root,
@@ -70,7 +74,7 @@ def journal_path(destination_root, workspace):
 
 
 def validate_journal(journal, source, destination_root):
-    """Validate a recorded single-file transaction intention."""
+    """Validate every operation in a recorded transaction."""
     if not isinstance(journal, dict):
         raise DeploymentJournalError(
             "Transaction journal must be a JSON object."
@@ -106,84 +110,115 @@ def validate_journal(journal, source, destination_root):
 
     actions = journal.get("actions")
 
-    if not isinstance(actions, list) or len(actions) != 1:
+    if not isinstance(actions, list) or not actions:
         raise DeploymentJournalError(
-            "Journal must describe exactly one operation."
-        )
-
-    action = actions[0]
-
-    if not isinstance(action, dict):
-        raise DeploymentJournalError(
-            "Invalid transaction operation."
-        )
-
-    if set(action) != {"path", "collection", "action", "reason"}:
-        raise DeploymentJournalError(
-            "Unexpected transaction operation fields."
-        )
-
-    operation = action["action"]
-    relative_path = action["path"]
-
-    if operation not in ("add", "replace"):
-        raise DeploymentJournalError(
-            "Journal operation is not yet supported."
-        )
-
-    if not isinstance(relative_path, str):
-        raise DeploymentJournalError(
-            "Invalid transaction destination."
-        )
-
-    if not isinstance(action["reason"], str):
-        raise DeploymentJournalError(
-            "Invalid transaction operation reason."
+            "Journal must describe at least one operation."
         )
 
     previous_files = flatten_collections(old)
     proposed_files = flatten_collections(proposed)
+    expected_paths = set(previous_files) | set(proposed_files)
+    seen = set()
 
-    key = relative_path.casefold()
+    for action in actions:
+        if not isinstance(action, dict):
+            raise DeploymentJournalError(
+                "Invalid transaction operation."
+            )
 
-    # Preparation permits exactly one action across both manifests.
-    if set(previous_files) | set(proposed_files) != {key}:
-        raise DeploymentJournalError(
-            "Journal describes files outside its single operation."
-        )
+        if set(action) != {"path", "collection", "action", "reason"}:
+            raise DeploymentJournalError(
+                "Unexpected transaction operation fields."
+            )
 
-    new_entry = proposed_files.get(key)
-    old_entry = previous_files.get(key)
+        operation = action["action"]
+        relative_path = action["path"]
 
-    if new_entry is None:
-        raise DeploymentJournalError(
-            "Journal destination has no proposed ownership."
-        )
+        if operation not in ("add", "replace", "unchanged"):
+            raise DeploymentJournalError(
+                "Journal operation is not yet supported."
+            )
 
-    if (
-        new_entry["record"]["path"] != relative_path
-        or new_entry["collection"] != action["collection"]
-    ):
-        raise DeploymentJournalError(
-            "Journal operation differs from proposed ownership."
-        )
+        if not isinstance(relative_path, str):
+            raise DeploymentJournalError(
+                "Invalid transaction destination."
+            )
 
-    if operation == "replace":
+        if not isinstance(action["reason"], str):
+            raise DeploymentJournalError(
+                "Invalid transaction operation reason."
+            )
+
+        key = relative_path.casefold()
+
+        if key in seen:
+            raise DeploymentJournalError(
+                f"Duplicate transaction destination: {relative_path}"
+            )
+
+        seen.add(key)
+
+        old_entry = previous_files.get(key)
+        new_entry = proposed_files.get(key)
+
+        if new_entry is None:
+            raise DeploymentJournalError(
+                "Journal destination has no proposed ownership."
+            )
+
+        new_record = new_entry["record"]
+
         if (
-            old_entry is None
-            or old_entry["record"]["path"] != relative_path
+            new_record["path"] != relative_path
+            or new_entry["collection"] != action["collection"]
         ):
             raise DeploymentJournalError(
-                "Replacement has no matching previous ownership."
+                "Journal operation differs from proposed ownership."
             )
 
-    if operation == "add" and old_entry is not None:
-        # An addition can restore a previously owned but missing file.
-        # Its previous filename spelling must nevertheless match.
-        if old_entry["record"]["path"] != relative_path:
-            raise DeploymentJournalError(
-                "Addition changes previous filename spelling."
+        if old_entry is not None:
+            old_record = old_entry["record"]
+
+            if old_record["path"] != relative_path:
+                raise DeploymentJournalError(
+                    "Transaction changes previous filename spelling."
+                )
+
+            same_content = (
+                old_record["size"] == new_record["size"]
+                and old_record["sha256"].casefold()
+                == new_record["sha256"].casefold()
             )
+
+        else:
+            same_content = False
+
+        if operation in ("replace", "unchanged") and old_entry is None:
+            raise DeploymentJournalError(
+                "Operation has no matching previous ownership."
+            )
+
+        if (
+            (operation == "replace" and same_content)
+            or (operation == "unchanged" and not same_content)
+        ):
+            raise DeploymentJournalError(
+                "Operation does not match the recorded file contents."
+            )
+
+    if seen != expected_paths:
+        raise DeploymentJournalError(
+            "Journal does not cover every recorded file."
+        )
+
+    try:
+        validate_deployment_paths(
+            action["path"] for action in actions
+        )
+    except ArchiveInspectionError as exc:
+        raise DeploymentJournalError(
+            f"Conflicting transaction paths: {exc}"
+        ) from exc
 
     return journal
 

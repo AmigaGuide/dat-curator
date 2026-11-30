@@ -53,8 +53,9 @@ def inspect_transaction_recovery(
         unreadable       - destination could not be reliably inspected
         indistinguishable - both records describe matching content
 
-    The journal phase is reported separately and is never treated
-    as evidence that a filesystem operation completed.
+    For multiple destinations, the result contains a files list and
+    a summary state: original, proposed, indistinguishable, mixed or
+    unexpected. The phase is reported separately from observed content.
     """
     journal = load_transaction_journal(
         source,
@@ -65,18 +66,88 @@ def inspect_transaction_recovery(
     return _inspect_journal_destination(journal, destination_root)
 
 
+def _file_progress(result):
+    """Return whether one file matches its before and after states."""
+    operation = result["operation"]
+    state = result["state"]
+
+    if operation == "unchanged":
+        matches = state == "indistinguishable"
+        return matches, matches
+
+    if operation == "add":
+        return (
+            state == "missing",
+            state in ("proposed", "indistinguishable"),
+        )
+
+    if operation == "replace":
+        return state == "original", state == "proposed"
+
+    return False, False
+
+
+def _transaction_progress(files):
+    """Report all-before, all-after and whether every file is understood."""
+    states = [_file_progress(item) for item in files]
+
+    return (
+        all(before for before, after in states),
+        all(after for before, after in states),
+        all(before or after for before, after in states),
+    )
+
+
 def _inspect_journal_destination(journal, destination_root):
-    """Classify destination content using an already loaded journal."""
-    action = journal["actions"][0]
+    """Inspect all journalled destinations, retaining single-file results."""
+    previous_files = flatten_collections(journal["existing_manifest"])
+    proposed_files = flatten_collections(journal["proposed_manifest"])
+
+    files = [
+        _inspect_action(
+            journal["phase"],
+            action,
+            destination_root,
+            previous_files,
+            proposed_files,
+        )
+        for action in journal["actions"]
+    ]
+
+    if len(files) == 1:
+        return files[0]
+
+    before, after, known = _transaction_progress(files)
+
+    if before and after:
+        state = "indistinguishable"
+    elif before:
+        state = "original"
+    elif after:
+        state = "proposed"
+    elif known:
+        state = "mixed"
+    else:
+        state = "unexpected"
+
+    return {
+        "phase": journal["phase"],
+        "operation": "multiple",
+        "state": state,
+        "files": files,
+    }
+
+
+def _inspect_action(
+    phase,
+    action,
+    destination_root,
+    previous_files,
+    proposed_files,
+):
+    """Classify one destination against its journalled file records."""
     relative_path = action["path"]
     key = relative_path.casefold()
-
-    previous_files = flatten_collections(
-        journal["existing_manifest"]
-    )
-    proposed_files = flatten_collections(
-        journal["proposed_manifest"]
-    )
 
     previous_entry = previous_files.get(key)
     proposed_entry = proposed_files.get(key)
@@ -94,7 +165,7 @@ def _inspect_journal_destination(journal, destination_root):
     new_record = proposed_entry["record"]
 
     result = {
-        "phase": journal["phase"],
+        "phase": phase,
         "operation": action["action"],
         "path": relative_path,
         "state": None,
@@ -227,44 +298,52 @@ def _reconcile_journal(project_root, source, destination_root, journal):
     result["manifest_location"] = location
     result["manifest_state"] = manifest_state
 
-    operation = result["operation"]
-    state = result["state"]
+    files = result.get("files", [result])
+    before, after, known = _transaction_progress(files)
+    phase = result["phase"]
 
-    before = (
-        (operation == "add" and state == "missing")
-        or (operation == "replace" and state == "original")
-    )
-    after = (
-        state == "proposed"
-        or (operation == "add" and state == "indistinguishable")
-    )
-
-    if result["phase"] in ("rolling_back", "rolled_back"):
+    if phase in ("rolling_back", "rolled_back"):
         if before and manifest_state in ("original", "both"):
             reconciliation = "rollback_consistent"
+
         elif (
-            result["phase"] == "rolling_back"
-            and (before or after)
+            phase == "rolling_back"
+            and known
             and manifest_state in ("original", "proposed", "both")
         ):
             reconciliation = "rollback_pending"
+
         else:
             reconciliation = "investigate"
-    elif result["phase"] == "committed":
+
+    elif phase == "committed":
         reconciliation = (
             "consistent"
             if after and manifest_state in ("proposed", "both")
             else "investigate"
         )
-    elif before and manifest_state in ("original", "both"):
-        reconciliation = "not_applied"
-    elif after and result["phase"] != "prepared":
+
+    elif phase == "prepared":
+        reconciliation = (
+            "not_applied"
+            if before and manifest_state in ("original", "both")
+            else "investigate"
+        )
+
+    elif after:
         if manifest_state in ("proposed", "both"):
             reconciliation = "consistent"
         elif manifest_state == "original":
             reconciliation = "ownership_pending"
         else:
             reconciliation = "investigate"
+
+    elif before and manifest_state in ("original", "both"):
+        reconciliation = "not_applied"
+
+    elif known and manifest_state in ("original", "both"):
+        reconciliation = "partially_applied"
+
     else:
         reconciliation = "investigate"
 
@@ -296,6 +375,19 @@ def _check_recovery_project(
     return project_root
 
 
+def _require_single_file_recovery(journal):
+    """Prevent batch journals from reaching the legacy mutation functions."""
+    actions = journal["actions"]
+
+    if (
+        len(actions) != 1
+        or actions[0]["action"] not in ("add", "replace")
+    ):
+        raise DeploymentRecoveryError(
+            "Multi-file or unchanged-only recovery is not yet enabled."
+        )
+
+
 def finalise_transaction(
     project_root,
     source,
@@ -315,6 +407,7 @@ def finalise_transaction(
     journal = load_transaction_journal(
         source, destination_root, workspace
     )
+    _require_single_file_recovery(journal)
 
     result = _reconcile_journal(
         project_root, source, destination_root, journal
@@ -514,6 +607,7 @@ def rollback_transaction(
     require_directory(workspace)
 
     journal = load_transaction_journal(source, root, workspace)
+    _require_single_file_recovery(journal)
     result = _reconcile_journal(project_root, source, root, journal)
     phase = journal["phase"]
 
