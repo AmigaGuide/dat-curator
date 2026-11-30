@@ -28,15 +28,20 @@ PHASES = {
     "applying",
     "recovery_required",
     "committed",
+    "rolling_back",
+    "rolled_back",
 }
 
-# The committed phase may only be written by transaction finalisation.
+# Finalisation and rollback phases require their dedicated recovery functions.
 ALLOWED_TRANSITIONS = {
     "prepared": {"applying"},
     "applying": {"recovery_required"},
     "recovery_required": set(),
     "committed": set(),
+    "rolling_back": set(),
+    "rolled_back": set(),
 }
+
 
 class DeploymentJournalError(Exception):
     """Raised when a transaction journal is invalid or unavailable."""
