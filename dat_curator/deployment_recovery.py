@@ -36,7 +36,7 @@ from .deployment_execute import (
     ensure_safe_parents,
 )
 from .deployment_preflight import require_matching_file
-from .deployment_transaction import stage_zip_files, snapshot_owned_files
+from .deployment_transaction import stage_zip_files, stage_plain_dat, snapshot_owned_files
 from .deployment_plan import (
     file_location,
     flatten_collections,
@@ -895,13 +895,14 @@ def rollback_transaction(
 def deploy_zip_transaction(
     project_root, source, destination_root, datroot_parent,
     transaction_root, existing, proposed, actions, archives, logger,
-    *, removals_approved=False, inner_files=None, dat_folders=None,
+    *, removals_approved=False, inner_files=None, dat_folders=None, flat_dats=(),
 ):
     """Stage, journal, apply and finalise an approved ZIP deployment.
 
     Caller holds the deployment lock, checks source-specific acquisition
     and removal approval, and supplies collection -> (ZIP, prefix).
     Optional inner_files or dat_folders select members for a collection.
+    flat_dats selects one flattened DAT/XML member or a plain DAT/XML file.
     No workspace is created for an unchanged deployment.
     """
     if any(action["action"] == "conflict" for action in actions):
@@ -930,12 +931,16 @@ def deploy_zip_transaction(
     }
     for name in sorted(changed):
         zip_path, prefix = archives[name]
-        stage_zip_files(
-            zip_path, prefix, proposed["collections"][name]["files"],
-            root, workspace,
-            inner_file=(inner_files or {}).get(name),
-            dat_folder=(dat_folders or {}).get(name),
-        )
+        records = proposed["collections"][name]["files"]
+        if name in flat_dats and Path(zip_path).suffix.casefold() in (".dat", ".xml"):
+            stage_plain_dat(zip_path, prefix, records, root, workspace)
+        else:
+            stage_zip_files(
+                zip_path, prefix, records, root, workspace,
+                inner_file=(inner_files or {}).get(name),
+                dat_folder=(dat_folders or {}).get(name),
+                flat_dat=name in flat_dats,
+            )
 
     snapshot_owned_files(existing, actions, source, root, workspace)
     create_transaction_journal(

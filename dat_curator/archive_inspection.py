@@ -124,9 +124,11 @@ def validate_deployment_paths(paths):
                 )
 
 
-def zip_deployment_members(archive, destination="", *, inner_file=None, dat_folder=None):
+def zip_deployment_members(archive, destination="", *, inner_file=None, dat_folder=None, flat_dat=False):
     """Validate every ZIP path and select all files, one named member or DATs in one folder."""
     prefix = validate_destination(destination)
+    if flat_dat and (inner_file is not None or dat_folder is not None):
+        raise ArchiveInspectionError("Conflicting ZIP selectors.")
     if dat_folder is not None:
         if inner_file is not None or len(validate_windows_parts(dat_folder)) != 1:
             raise ArchiveInspectionError("DAT folder selector must be one top-level folder.")
@@ -162,10 +164,18 @@ def zip_deployment_members(archive, destination="", *, inner_file=None, dat_fold
             and member.filename.casefold().endswith(".dat")
         ]
 
+    if flat_dat:
+        members = [
+            ("/".join(prefix + [path.rsplit("/", 1)[-1]]), member)
+            for path, member in members
+            if Path(path).suffix.casefold() in (".dat", ".xml")
+        ]
+        if len(members) != 1 or not members[0][1].file_size:
+            raise ArchiveInspectionError("Expected exactly one non-empty DAT/XML member.")
     return members
 
 
-def inspect_zip(zip_path, destination="", *, inner_file=None, dat_folder=None):
+def inspect_zip(zip_path, destination="", *, inner_file=None, dat_folder=None, flat_dat=False):
     """Describe selected ZIP contents without extracting them.
 
     Returns file records with paths relative to the source DatRoot.
@@ -175,7 +185,7 @@ def inspect_zip(zip_path, destination="", *, inner_file=None, dat_folder=None):
     try:
         with zipfile.ZipFile(Path(zip_path), "r") as archive:
             for relative_path, member in zip_deployment_members(
-                archive, destination, inner_file=inner_file, dat_folder=dat_folder
+                archive, destination, inner_file=inner_file, dat_folder=dat_folder, flat_dat=flat_dat
             ):
                 metadata = hash_zip_member(archive, member)
 

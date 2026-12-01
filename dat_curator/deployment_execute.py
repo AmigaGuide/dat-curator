@@ -467,3 +467,62 @@ def apply_verified_removal(relative_path, previous, root, workspace):
         ) from exc
 
     return {"action": "remove", "path": relative_path}
+
+
+def validate_handoff_root(project, datroot_parent, base, folder):
+    """Check the independent ToSort path; allow absent ordinary directories."""
+    base = Path(base)
+    if not base.is_absolute() or ".." in base.parts:
+        raise DeploymentExecutionError("Configure an absolute ToSort folder.")
+    root = base.joinpath(*validate_windows_parts(folder))
+    for parent in (*reversed(root.parents), root):
+        try:
+            parent.lstat()
+        except FileNotFoundError:
+            break
+        require_directory(parent)
+    for protected in (datroot_parent, project / "data", project / "config"):
+        identity = protected.resolve()
+        target = root.resolve()
+        if target.is_relative_to(identity) or identity.is_relative_to(target):
+            raise DeploymentExecutionError("ToSort overlaps DatRoot or project state.")
+    return root
+
+
+def create_tosort(root):
+    parent = root
+    while not parent.exists():
+        parent = parent.parent
+    require_directory(parent)
+    if parent != root:
+        ensure_safe_parents(parent, root.relative_to(parent).as_posix() + "/placeholder")
+    require_directory(root)
+
+
+def copy_handoff(root, filename, record, open_source, logger):
+    """Leave every existing object untouched; reuse identical bytes or suffix."""
+    validate_windows_parts(filename)
+    stem, suffix = Path(filename).stem, Path(filename).suffix
+    number = 0
+    while True:
+        require_directory(root)
+        candidate = filename if number == 0 else f"{stem} ({number}){suffix}"
+        validate_windows_parts(candidate)
+        occupied = [p for p in root.iterdir() if p.name.casefold() == candidate.casefold()]
+        if occupied:
+            # No reads through links or other unsafe objects.
+            if len(occupied) == 1:
+                status, path = file_location(root, occupied[0].name)
+                if status == "file" and matches_record(path, record):
+                    logger.log(f"  ToSort already contains identical content: {path}")
+                    return
+            number += 1
+            continue
+        try:
+            with open_source() as source:
+                copy_verified(source, root / candidate, record)
+        except FileExistsError:
+            # File appeared before exclusive creation; re-evaluate the collision.
+            continue
+        logger.log(f"  ToSort copied: {root / candidate}")
+        return

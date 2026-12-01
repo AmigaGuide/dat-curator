@@ -14,6 +14,7 @@ from pathlib import Path
 from .archive_inspection import (
     ArchiveInspectionError,
     validate_deployment_paths,
+    validate_destination,
     zip_deployment_members,
 )
 from .deployment_manifest import validate_manifest
@@ -193,7 +194,7 @@ def stage_zip_files(
     expected_records,
     destination_root,
     workspace,
-    *, inner_file=None, dat_folder=None,
+    *, inner_file=None, dat_folder=None, flat_dat=False,
 ):
     """Stage and verify the explicitly selected ZIP contents."""
     workspace = check_workspace(destination_root, workspace)
@@ -213,7 +214,7 @@ def stage_zip_files(
             members = {
                 relative_path.casefold(): (relative_path, member)
                 for relative_path, member in zip_deployment_members(
-                    archive, destination_prefix, inner_file=inner_file, dat_folder=dat_folder
+                    archive, destination_prefix, inner_file=inner_file, dat_folder=dat_folder, flat_dat=flat_dat
                 )
             }
 
@@ -244,6 +245,18 @@ def stage_zip_files(
         raise TransactionPreparationError(
             f"Unable to stage archive {zip_path}: {exc}"
         ) from exc
+
+
+def stage_plain_dat(source_path, destination_prefix, expected_records, destination_root, workspace):
+    """Stage a single uncompressed DAT with its verified destination identity."""
+    workspace = check_workspace(destination_root, workspace)
+    parts = validate_destination(destination_prefix) + [Path(source_path).name]
+    relative = "/".join(parts)
+    validate_deployment_paths([relative])
+    if len(expected_records) != 1 or expected_records[0]["path"] != relative:
+        raise TransactionPreparationError("Plain DAT differs from proposed manifest.")
+    with Path(source_path).open("rb") as source:
+        copy_verified(source, workspace / "staged" / Path(*parts), expected_records[0])
 
 
 def snapshot_owned_files(

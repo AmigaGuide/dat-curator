@@ -1,4 +1,5 @@
 import json
+import os
 import re
 import time
 import urllib.error
@@ -23,6 +24,7 @@ from .archive_inspection import zip_deployment_members, ArchiveInspectionError
 from .path_safety import validate_windows_parts
 from .utils import redump_archive_folder_name
 from .redump_options import read_redump_options
+from .yaml_utils import load_yaml
 from .result import (
     RESULT_COMPLETED,
     RESULT_CONFIG_FAILURE,
@@ -646,15 +648,46 @@ def write_inventory_state(path, inventory, html_source):
         "inventory": inventory,
     }
 
-    path.write_text(
-        json.dumps(state, indent=2, ensure_ascii=False),
-        encoding="utf-8",
-    )
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent,
+                                         prefix=".redump-inventory-", delete=False) as handle:
+            temporary = Path(handle.name)
+            json.dump(state, handle, indent=2, ensure_ascii=False)
+        os.replace(temporary, path)
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
 
 
 def load_inventory_state(path):
     with path.open("r", encoding="utf-8") as file:
         return json.load(file)["inventory"]
+
+
+def approved_retirements(inventory):
+    """Names explicitly retired through completed review; never current entries."""
+    raw = inventory.get("approved_retirements", {})
+    if not isinstance(raw, dict) or set(raw) - {"systems", "bios"}:
+        raise ValueError("Invalid Redump approved retirement metadata.")
+    result = {}
+    for group in ("systems", "bios"):
+        entries = raw.get(group, [])
+        if (not isinstance(entries, list) or any(not isinstance(n, str) for n in entries)
+                or len(set(entries)) != len(entries) or set(entries) & set(normalise_redump_inventory_groups(inventory)[group])):
+            raise ValueError("Invalid Redump approved retirement entries.")
+        result[group] = set(entries)
+    return result
+
+
+def carry_redump_retirements(old, new, changes=None):
+    """Carry approval only while absent; add new approvals only after review."""
+    previous = approved_retirements(old)
+    new["approved_retirements"] = {
+        group: sorted((previous[group] | set((changes or {}).get(group, {}).get("removed", [])))
+                      - set(new[group]), key=str.casefold)
+        for group in ("systems", "bios")
+    }
 
 
 def parse_redump_entry_list(path, section_name, group_name):
@@ -1031,6 +1064,7 @@ def obtain_redump_companions(platform, info, version_folder, enabled_types, logg
 
 
 def process_selected_redump_entries(redump_yaml, inventory, project_root, logger):
+    selection = load_yaml(redump_yaml)
     preferences = read_redump_options(redump_yaml)
     companion_types = tuple(
         artefact_type
@@ -1257,6 +1291,8 @@ def process_selected_redump_entries(redump_yaml, inventory, project_root, logger
             selected_bios=sorted_bios,
             logger=logger,
             acquired_files=acquired_files,
+            inventory=inventory,
+            selection=selection,
         )
 
     except DeploymentError as error:
@@ -1891,6 +1927,7 @@ def complete_redump_review(
             accepted_inventory,
             pending_inventory,
         )
+        approved_retirements(accepted_inventory)
 
     except (OSError, ValueError, KeyError, TypeError):
         return False
@@ -1919,6 +1956,10 @@ def complete_redump_review(
         redump_changes,
     )
 
+    carry_redump_retirements(accepted_inventory, pending_inventory, expected_changes)
+    with redump_pending_state.open("r", encoding="utf-8") as file:
+        html_source = json.load(file)["html_source"]
+    write_inventory_state(redump_pending_state, pending_inventory, html_source)
     redump_pending_state.replace(redump_state)
     redump_changes.unlink()
 
@@ -2179,6 +2220,7 @@ def initialise_redump_first_run(sources_dir, cache_dir, state_dir, logger):
             )
 
         inventory = new_inventory
+        carry_redump_retirements(old_inventory, inventory)
         write_inventory_state(redump_state, inventory, html_source)
 
     return process_selected_redump_entries(

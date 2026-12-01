@@ -16,16 +16,16 @@ from .archive_inspection import (
 )
 from .deployment_execute import (
     DeploymentExecutionError, validate_deployment_root, require_directory,
-    ensure_safe_parents,
+    ensure_safe_parents, validate_handoff_root, create_tosort, copy_handoff,
 )
 from .deployment_manifest import (
     DeploymentManifestError, load_manifest, manifest_path, new_manifest,
     validate_manifest,
 )
-from .deployment_plan import build_deployment_plan, file_location, file_sha256, matches_record
+from .deployment_plan import build_deployment_plan, file_location, file_sha256
 from .deployment_preflight import DeploymentPreflightError
 from .deployment_transaction import (
-    TransactionPreparationError, deployment_lock, copy_verified,
+    TransactionPreparationError, deployment_lock,
 )
 from .deployment_journal import DeploymentJournalError, require_no_unfinished_transactions
 from .deployment_recovery import DeploymentRecoveryError, deploy_zip_transaction
@@ -513,62 +513,8 @@ def inspect_collection(zip_path, selected, root, version):
 
 
 def validate_tosort(project, datroot_parent, config):
-    """Check the independent ToSort path; allow absent ordinary directories."""
-    base = Path(config["tosort_folder"])
-    if not base.is_absolute() or ".." in base.parts:
-        raise TeknoParrotDeploymentError("Configure an absolute ToSort folder.")
-    root = base.joinpath(*validate_windows_parts(config["teknoparrot_folder"]))
-    for parent in (*reversed(root.parents), root):
-        try:
-            parent.lstat()
-        except FileNotFoundError:
-            break
-        require_directory(parent)
-    for protected in (datroot_parent, project / "data", project / "config"):
-        identity = protected.resolve()
-        target = root.resolve()
-        if target.is_relative_to(identity) or identity.is_relative_to(target):
-            raise TeknoParrotDeploymentError("ToSort overlaps DatRoot or project state.")
-    return root
-
-
-def create_tosort(root):
-    parent = root
-    while not parent.exists():
-        parent = parent.parent
-    require_directory(parent)
-    if parent != root:
-        ensure_safe_parents(parent, root.relative_to(parent).as_posix() + "/placeholder")
-    require_directory(root)
-
-
-def copy_handoff(root, filename, record, open_source, logger):
-    """Leave every existing object untouched; reuse identical bytes or suffix."""
-    validate_windows_parts(filename)
-    stem, suffix = Path(filename).stem, Path(filename).suffix
-    number = 0
-    while True:
-        require_directory(root)
-        candidate = filename if number == 0 else f"{stem} ({number}){suffix}"
-        validate_windows_parts(candidate)
-        occupied = [p for p in root.iterdir() if p.name.casefold() == candidate.casefold()]
-        if occupied:
-            # No reads through links or other unsafe objects.
-            if len(occupied) == 1:
-                status, path = file_location(root, occupied[0].name)
-                if status == "file" and matches_record(path, record):
-                    logger.log(f"  ToSort already contains identical content: {path}")
-                    return
-            number += 1
-            continue
-        try:
-            with open_source() as source:
-                copy_verified(source, root / candidate, record)
-        except FileExistsError:
-            # File appeared before exclusive creation; re-evaluate the collision.
-            continue
-        logger.log(f"  ToSort copied: {root / candidate}")
-        return
+    return validate_handoff_root(project, datroot_parent, config["tosort_folder"],
+                                 config["teknoparrot_folder"])
 
 
 def deploy_selected_teknoparrot_entries(project_root, sources_dir, state_dir, logger):

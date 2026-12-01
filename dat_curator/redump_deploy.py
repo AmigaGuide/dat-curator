@@ -11,12 +11,30 @@ Responsibilities:
 - RomVault DAT root updates
 """
 
+import json
 import re
 import shutil
 import zipfile
 from pathlib import Path
 from .utils import redump_archive_folder_name
 from .redump_options import read_redump_options
+from .yaml_utils import load_yaml
+from .archive_inspection import ArchiveInspectionError, inspect_zip
+from .deployment_execute import (
+    DeploymentExecutionError, validate_deployment_root, require_directory,
+    validate_handoff_root, create_tosort, copy_handoff,
+)
+from .deployment_manifest import (
+    DeploymentManifestError, manifest_path, load_manifest, new_manifest,
+)
+from .deployment_plan import build_deployment_plan, file_location, file_sha256, flatten_collections
+from .deployment_preflight import DeploymentPreflightError
+from .deployment_transaction import TransactionPreparationError, deployment_lock
+from .deployment_journal import DeploymentJournalError, require_no_unfinished_transactions
+from .deployment_recovery import DeploymentRecoveryError, deploy_zip_transaction
+from .path_safety import validate_windows_parts
+from yaml import YAMLError
+
 
 
 VALID_DAT_SUFFIXES = {".dat", ".xml"}
@@ -26,198 +44,23 @@ class DeploymentError(Exception):
     """Raised when deployment cannot continue safely."""
 
 
-def load_redump_config(path):
-    datroot_parent = None
-    redump_folder = None
-    allow_datroot_cleanup = None
-
-    current_section = []
-
-    with path.open("r", encoding="utf-8") as file:
-        for raw_line in file:
-            line = raw_line.rstrip("\n")
-
-            if not line.strip() or line.lstrip().startswith("#"):
-                continue
-
-            indent = len(line) - len(line.lstrip(" "))
-            stripped = line.strip()
-
-            if stripped.endswith(":"):
-                key = stripped[:-1]
-                level = indent // 2
-                current_section = current_section[:level]
-                current_section.append(key)
-                continue
-
-            if ":" not in stripped:
-                continue
-
-            key, value = stripped.split(":", 1)
-            key = key.strip()
-            value = unquote_yaml_value(value.strip())
-
-            path_key = tuple(current_section + [key])
-
-            if path_key == ("romvault", "datroot_parent"):
-                datroot_parent = value
-
-            elif path_key == ("sources", "redump", "romset_folder"):
-                redump_folder = value
-
-            elif path_key == ("safety", "allow_datroot_cleanup"):
-                allow_datroot_cleanup = value.casefold() == "true"
-
-    if datroot_parent is None:
-        raise DeploymentError(
-            "Unable to determine romvault.datroot_parent from config.yaml"
-        )
-
-    if redump_folder is None:
-        raise DeploymentError(
-            "Unable to determine sources.redump.romset_folder from config.yaml"
-        )
-
-    if allow_datroot_cleanup is None:
-        raise DeploymentError(
-            "Unable to determine safety.allow_datroot_cleanup from config.yaml"
-        )
-
-    return {
-        "datroot_parent": datroot_parent,
-        "redump_folder": redump_folder,
-        "allow_datroot_cleanup": allow_datroot_cleanup,
-    }
-
-
-def unquote_yaml_value(value):
-    value = value.strip()
-
-    if len(value) >= 2 and value[0] == '"' and value[-1] == '"':
-        value = value[1:-1]
-        value = value.replace('\\"', '"').replace("\\\\", "\\")
-
-    return value
-
-
-def clear_folder_contents(folder, logger):
-    if not folder.exists():
-        folder.mkdir(parents=True, exist_ok=True)
-        return
-
-    logger.log(f"Cleaning existing deployment folder: {folder}")
-
-    for item in folder.iterdir():
-        if item.is_dir():
-            shutil.rmtree(item)
-            logger.log(f"  Removed folder: {item}")
-        else:
-            item.unlink()
-            logger.log(f"  Removed file: {item}")
-
-
-def parse_simple_config(config_file):
-    """
-    Minimal YAML-like parser for dat-curator's simple config.yaml structure.
-
-    This intentionally supports only the simple nested key/value layout used by
-    config.example.yaml. It avoids adding a PyYAML dependency at this stage.
-    """
-    config = {}
-    stack = [(0, config)]
-
-    for raw_line in config_file.read_text(encoding="utf-8").splitlines():
-        line = raw_line.split("#", 1)[0].rstrip()
-
-        if not line.strip():
-            continue
-
-        indent = len(line) - len(line.lstrip(" "))
-        stripped = line.strip()
-
-        if ":" not in stripped:
-            continue
-
-        key, value = stripped.split(":", 1)
-        key = key.strip()
-        value = value.strip()
-
-        while stack and indent <= stack[-1][0] and len(stack) > 1:
-            stack.pop()
-
-        parent = stack[-1][1]
-
-        if value == "":
-            new_dict = {}
-            parent[key] = new_dict
-            stack.append((indent, new_dict))
-            continue
-
-        if value.startswith('"') and value.endswith('"'):
-            value = value[1:-1]
-
-        elif value.startswith("'") and value.endswith("'"):
-            value = value[1:-1]
-
-        elif value.lower() == "true":
-            value = True
-
-        elif value.lower() == "false":
-            value = False
-
-        else:
-            try:
-                value = int(value)
-            except ValueError:
-                pass
-
-        parent[key] = value
-
-    return config
-
-
 def load_deployment_config(project_root):
-    config_file = project_root / "config" / "config.yaml"
-
-    if not config_file.exists():
-        raise DeploymentError(f"Missing config file: {config_file}")
-
-    config = parse_simple_config(config_file)
-
-    try:
-        datroot_parent = Path(config["romvault"]["datroot_parent"])
-        tosort = Path(config["romvault"]["tosort"])
-        redump_config = config["sources"]["redump"]
-        romset_folder = redump_config["romset_folder"]
-        bios_folder = redump_config["bios_folder"]
-        keep_versions = config["archive"]["keep_versions"]
-
-    except KeyError as error:
-        raise DeploymentError(f"Missing required config setting: {error}") from error
-
-    if keep_versions == 0:
-        raise DeploymentError(
-            "Invalid archive.keep_versions value: 0. "
-            "Use 1 to keep only the latest version, or -1 to keep all versions."
-        )
-
-    if keep_versions < -1:
-        raise DeploymentError(
-            "Invalid archive.keep_versions value. "
-            "Use -1, 1, or a positive number."
-        )
-
+    config = load_yaml(project_root / "config/config.yaml")
+    redump = config["sources"]["redump"]
+    keep = config["archive"]["keep_versions"]
+    cleanup = config["safety"]["allow_datroot_cleanup"]
+    if type(keep) is not int or keep == 0 or keep < -1:
+        raise DeploymentError("archive.keep_versions must be -1 or a positive integer.")
+    if type(cleanup) is not bool:
+        raise DeploymentError("safety.allow_datroot_cleanup must be boolean.")
     return {
-        "datroot_parent": datroot_parent,
-        "tosort": tosort,
-        "redump_romset_folder": romset_folder,
-        "redump_bios_folder": bios_folder,
-        "keep_versions": keep_versions,
+        "datroot_parent": Path(config["romvault"]["datroot_parent"]),
+        "tosort": Path(config["romvault"]["tosort"]),
+        "redump_romset_folder": redump["romset_folder"],
+        "redump_bios_folder": redump["bios_folder"],
+        "keep_versions": keep,
+        "allow_datroot_cleanup": cleanup,
     }
-
-
-def ensure_folder(path):
-    path.mkdir(parents=True, exist_ok=True)
 
 
 def classify_redump_file(filename):
@@ -239,304 +82,216 @@ def classify_redump_file(filename):
     return "unknown"
 
 
-def dat_prefix(filename):
-    """
-    Return the stable prefix before the version/count block.
-
-    Example:
-    Commodore - Amiga CD - Datfile (592) (2026-04-24 11-37-58).zip
-    -> Commodore - Amiga CD - Datfile
-    """
-    return re.sub(r"\s+\([^)]*\)\s+\([^)]*\)\.[^.]+$", "", filename)
+GROUPS = {"systems": "datfile", "bios": "bios_datfile"}
+VERSION_FOLDER = re.compile(r"\d{4}-\d{2}-\d{2}(?:_\d{2}-\d{2}-\d{2})?")
 
 
-def remove_existing_deployed_dat(destination_folder, source_filename):
-    prefix = dat_prefix(source_filename)
-
-    if not prefix:
-        return
-
-    for suffix in VALID_DAT_SUFFIXES:
-        for existing in destination_folder.glob(f"{prefix} (*{suffix}"):
-            existing.unlink()
+def collection_id(group, name):
+    return json.dumps([group, name], ensure_ascii=False)
 
 
-def dat_members_from_zip(zip_path):
-    with zipfile.ZipFile(zip_path, "r") as archive:
-        dat_members = [
-            member
-            for member in archive.namelist()
-            if Path(member).suffix.lower() in VALID_DAT_SUFFIXES
-            and not member.endswith("/")
-        ]
-
-    return dat_members
-
-
-def deploy_zip_dat(zip_path, destination_folder):
-    dat_members = dat_members_from_zip(zip_path)
-
-    if len(dat_members) == 0:
-        raise DeploymentError(f"No .dat or .xml file found in ZIP: {zip_path}")
-
-    if len(dat_members) > 1:
-        raise DeploymentError(
-            f"More than one .dat/.xml file found in ZIP: {zip_path}"
-        )
-
-    member = dat_members[0]
-    destination = destination_folder / Path(member).name
-
-    with zipfile.ZipFile(zip_path, "r") as archive:
-        with archive.open(member) as source:
-            with destination.open("wb") as target:
-                shutil.copyfileobj(source, target)
-
-    return destination
+def selection_keys(selection, inventory):
+    """Validate disjoint, recognised selections before authorising any changes."""
+    result = {}
+    for section in ("download", "skip", "unavailable"):
+        mapping = selection.get(section, {})
+        if not isinstance(mapping, dict):
+            raise DeploymentError(f"Invalid Redump {section} selection.")
+        keys = set()
+        for group, kind in GROUPS.items():
+            entries = mapping.get(group, [])
+            if not isinstance(entries, list):
+                raise DeploymentError(f"Invalid Redump {section}/{group} selection.")
+            for name in entries:
+                if not isinstance(name, str) or (group, name) in keys:
+                    raise DeploymentError(f"Duplicate or invalid Redump selection: {name}")
+                info = inventory[group].get(name)
+                if info is None:
+                    raise DeploymentError(f"Unknown Redump selection: {group}/{name}")
+                if section != "unavailable" and not info.get("available", {}).get(kind, {}).get("url"):
+                    raise DeploymentError(f"No current DAT offering: {group}/{name}")
+                keys.add((group, name))
+        if any(keys & previous for previous in result.values()):
+            raise DeploymentError("Contradictory Redump selections.")
+        result[section] = keys
+    return result
 
 
-def deploy_plain_dat(source_path, destination_folder):
-    destination = destination_folder / source_path.name
-    shutil.copy2(source_path, destination)
-    return destination
-
-
-def deploy_dat_file(source_path, destination_folder):
-    ensure_folder(destination_folder)
-    remove_existing_deployed_dat(destination_folder, source_path.name)
-
-    suffix = source_path.suffix.lower()
-
-    if suffix == ".zip":
-        return deploy_zip_dat(source_path, destination_folder)
-
-    if suffix in VALID_DAT_SUFFIXES:
-        return deploy_plain_dat(source_path, destination_folder)
-
-    raise DeploymentError(f"Unsupported DAT file type: {source_path}")
-
-
-def copy_artefact_to_tosort(source_path, tosort_folder):
-    ensure_folder(tosort_folder)
-    destination = tosort_folder / source_path.name
-    shutil.copy2(source_path, destination)
-    return destination
-
-
-def prune_archive_versions(platform_archive_folder, keep_versions, logger, *, protected_version=None):
+def prune_archive_versions(platform_archive_folder, keep_versions, logger, *, protected_version):
+    """Retain the acquired release; never prune unrecognised directories."""
     if keep_versions == -1:
-        logger.log("    Archive pruning skipped: keep_versions is -1")
         return []
-
-    if keep_versions < 1:
-        raise DeploymentError(
-            "archive.keep_versions must be -1 or a positive number."
-        )
-
-    version_folders = [
-        path
-        for path in platform_archive_folder.iterdir()
-        if path.is_dir()
-    ]
-
-    version_folders.sort(key=lambda path: path.name, reverse=True)
-
-    if protected_version is not None and protected_version in version_folders:
-        version_folders.remove(protected_version)
-        version_folders.insert(0, protected_version)
-    folders_to_remove = version_folders[keep_versions:]
+    require_directory(platform_archive_folder)
+    folders = []
+    for path in platform_archive_folder.iterdir():
+        if VERSION_FOLDER.fullmatch(path.name):
+            require_directory(path)
+            folders.append(path)
+    folders.sort(key=lambda path: path.name, reverse=True)
+    if protected_version not in folders:
+        raise DeploymentError("Acquired archive version disappeared.")
+    folders.remove(protected_version)
+    folders.insert(0, protected_version)
     removed = []
-
-    for folder in folders_to_remove:
+    for folder in folders[keep_versions:]:
+        require_directory(folder)
         shutil.rmtree(folder)
         removed.append(folder)
         logger.log(f"    Pruned old archive version: {folder}")
-
-    if not removed:
-        logger.log("    Archive pruning: no old versions to remove")
-
     return removed
 
 
-def deploy_redump_version_folder(
-    project_root, version_folder, copy_artefacts, logger,
-    enabled_artefacts=("cuesheets",), *, acquired_files=None,
-):
-    config = load_deployment_config(project_root)
+def deploy_selected_redump_entries(project_root, selected_systems, selected_bios, logger,
+                                   *, acquired_files, inventory, selection):
+    """Deploy only the exact files returned by a complete acquisition."""
+    try:
+        _deploy_selected_redump_entries(
+            Path(project_root), selected_systems, selected_bios, logger,
+            acquired_files, inventory, selection,
+        )
+    except (ArchiveInspectionError, DeploymentManifestError, DeploymentExecutionError,
+            DeploymentPreflightError, TransactionPreparationError, DeploymentJournalError,
+            DeploymentRecoveryError, OSError, ValueError, KeyError, TypeError,
+            YAMLError, RuntimeError, zipfile.BadZipFile, EOFError) as error:
+        raise DeploymentError(str(error)) from error
 
-    redump_datroot = (
-        config["datroot_parent"]
-        / config["redump_romset_folder"]
+
+def _deploy_selected_redump_entries(project, selected_systems, selected_bios, logger,
+                                    acquired_files, inventory, selection):
+    # Acquisition and deployment use precisely the same archive/version checks.
+    from .redump import (
+        validate_redump_inventory, load_inventory_state, valid_archive_file,
+        extract_version_from_filename, version_matches, version_folder_name,
+        require_safe_archive_path, approved_retirements,
     )
+    validate_redump_inventory(inventory)
+    choices = selection_keys(selection, inventory)
+    selected = choices["download"]
+    expected = {("systems", n) for n in selected_systems} | {("bios", n) for n in selected_bios}
+    if selected != expected or set(acquired_files) != selected:
+        raise DeploymentError("Incomplete acquired Redump version selection.")
+    if not selected:
+        return
+    config = load_deployment_config(project)
+    parent = config["datroot_parent"]
+    root = validate_deployment_root(project, parent, config["redump_romset_folder"])
+    bios_prefix = "/".join(validate_windows_parts(config["redump_bios_folder"]))
+    tosort = validate_handoff_root(project, parent, config["tosort"], config["redump_romset_folder"])
+    yaml_path = project / "config/sources/redump.yaml"
+    gate = project / "config/sources/redump_changes.yaml"
+    pending = project / "data/state/redump_inventory_pending.json"
+    state = project / "data/state/redump_inventory.json"
+    archive_root = project / "data/archive/redump"
 
-    redump_bios_datroot = (
-        redump_datroot
-        / config["redump_bios_folder"]
-    )
+    def check_inputs():
+        if (gate.exists() or gate.is_symlink() or pending.exists() or pending.is_symlink()
+                or load_yaml(yaml_path) != selection
+                or file_location(project, state.relative_to(project).as_posix())[0] != "file"
+                or load_inventory_state(state) != inventory
+                or load_deployment_config(project) != config):
+            raise DeploymentError("Redump configuration, inventory or review changed during acquisition.")
 
-    redump_tosort = (
-        config["tosort"]
-        / config["redump_romset_folder"]
-    )
+    with deployment_lock(project, root) as transactions:
+        require_no_unfinished_transactions(transactions)
+        check_inputs()
+        preferences = read_redump_options(yaml_path)
+        retired = approved_retirements(inventory)
+        status, path = file_location(project, manifest_path(project, "redump").relative_to(project).as_posix())
+        if status not in ("file", "missing"):
+            raise DeploymentError(f"Unsafe ownership manifest: {path}")
+        existing = load_manifest(project, "redump", root)
+        for identity, collection in existing["collections"].items():
+            group, name = collection.get("group"), collection.get("name")
+            if group not in GROUPS or not isinstance(name, str) or identity != collection_id(group, name):
+                raise DeploymentError(f"Invalid owned Redump collection: {identity}")
+            records = collection["files"]
+            if len(records) != 1:
+                raise DeploymentError(f"Invalid owned DAT count: {identity}")
+            record_path = records[0]["path"]
+            folder = record_path.rpartition("/")[0]
+            if folder != (bios_prefix if group == "bios" else "") or Path(record_path).suffix.casefold() not in VALID_DAT_SUFFIXES:
+                raise DeploymentError(f"Invalid owned Redump destination: {record_path}")
 
-    logger.log("  Deployment:")
-
-    deployed_anything = False
-
-    files = version_folder.iterdir() if acquired_files is None else acquired_files
-    for source_path in sorted(files):
-        if not source_path.is_file():
-            continue
-
-        file_type = classify_redump_file(source_path.name)
-
-        if file_type == "dat":
-            deployed = deploy_dat_file(source_path, redump_datroot)
-            logger.log(f"    DAT deployed to: {deployed}")
-            deployed_anything = True
-
-        elif file_type == "bios_dat":
-            deployed = deploy_dat_file(source_path, redump_bios_datroot)
-            logger.log(f"    BIOS DAT deployed to: {deployed}")
-            deployed_anything = True
-
-        elif file_type in ("cuesheets", "sbi"):
-            if copy_artefacts and file_type in enabled_artefacts:
-                deployed = copy_artefact_to_tosort(source_path, redump_tosort)
-                logger.log(f"    Artefact copied to ToSort: {deployed}")
-                deployed_anything = True
+        proposed = new_manifest("redump", root)
+        archives = {}
+        handoffs = []
+        version_folders = {}
+        for group, name in sorted(selected):
+            kind = GROUPS[group]
+            files = [Path(p) for p in acquired_files[(group, name)]]
+            if not files or len(files) != len(set(files)):
+                raise DeploymentError(f"Missing or duplicate acquired files: {name}")
+            dat = files[0]
+            platform = archive_root / redump_archive_folder_name(name, kind)
+            version = extract_version_from_filename(dat.name)
+            published = inventory[group][name].get("published_version")
+            if (not version or dat.parent.parent != platform or dat.parent.name != version_folder_name(version)
+                    or (published and not version_matches(published, version, kind))):
+                raise DeploymentError(f"Wrong acquired archive version/location: {dat}")
+            if any(str(p).casefold() == str(platform).casefold() for p in version_folders):
+                raise DeploymentError(f"Colliding archive folder: {platform}")
+            version_folders[platform] = dat.parent
+            for source in files:
+                if len(validate_windows_parts(source.name)) != 1:
+                    raise DeploymentError(f"Unsafe archive filename: {source}")
+                if source.parent != dat.parent or not require_safe_archive_path(source):
+                    raise DeploymentError(f"Missing or unsafe archive: {source}")
+            if not valid_archive_file(dat, kind):
+                raise DeploymentError(f"Invalid acquired DAT: {dat}")
+            prefix = bios_prefix if group == "bios" else ""
+            if dat.suffix.casefold() == ".zip":
+                records = inspect_zip(dat, prefix, flat_dat=True)
             else:
-                logger.log(f"    Artefact skipped: {source_path.name}")
+                records = [{"path": "/".join(([prefix] if prefix else []) + [dat.name]),
+                            "size": dat.stat().st_size, "sha256": file_sha256(dat)}]
+            identity = collection_id(group, name)
+            proposed["collections"][identity] = {
+                "group": group, "name": name, "version": version, "files": records,
+            }
+            archives[identity] = (dat, prefix)
 
-    if not deployed_anything:
-        logger.log("    Nothing deployed.")
+            available = inventory[group][name]["available"]
+            for companion, option in (("cuesheets", "download_cuesheets"), ("sbi", "download_sbi")):
+                matches = [p for p in files[1:] if classify_redump_file(p.name) == companion]
+                count = len(available.get(companion, [])) if group == "systems" and preferences[option] else 0
+                if len(matches) != count:
+                    raise DeploymentError(f"Incomplete or unexpected {companion} acquisition: {name}")
+                for path in matches:
+                    if not valid_archive_file(path, companion):
+                        raise DeploymentError(f"Invalid acquired companion: {path}")
+                    handoffs.append((path, {"size": path.stat().st_size, "sha256": file_sha256(path)}))
+            if any(classify_redump_file(p.name) not in ("cuesheets", "sbi") for p in files[1:]):
+                raise DeploymentError(f"Unexpected acquired companion: {name}")
 
-    platform_archive_folder = version_folder.parent
+        old_paths = flatten_collections(existing)
+        for path, entry in flatten_collections(proposed).items():
+            if path in old_paths and old_paths[path]["collection"] != entry["collection"]:
+                raise DeploymentError(f"Destination belongs to another Redump collection: {path}")
+        actions = build_deployment_plan(existing, proposed, "redump", root)
+        for action in actions:
+            if action["action"] == "conflict":
+                raise DeploymentError(f"{action['path']}: {action['reason']}")
+        removals = [a for a in actions if a["action"] in ("remove", "missing")]
+        if removals:
+            if not config["allow_datroot_cleanup"]:
+                raise DeploymentError("Owned DAT removal requires safety.allow_datroot_cleanup.")
+            for identity in {a["collection"] for a in removals} - set(proposed["collections"]):
+                old = existing["collections"][identity]
+                group, name = old["group"], old["name"]
+                if (group, name) not in choices["skip"] and name not in retired[group]:
+                    raise DeploymentError(f"No explicit deselection or approved retirement: {group}/{name}")
 
-    prune_archive_versions(
-        platform_archive_folder=platform_archive_folder,
-        keep_versions=config["keep_versions"],
-        logger=logger,
-        protected_version=version_folder,
-    )
-
-
-def latest_version_folder(platform_archive_folder):
-    if not platform_archive_folder.exists():
-        return None
-
-    version_folders = [
-        path for path in platform_archive_folder.iterdir()
-        if path.is_dir()
-    ]
-
-    if not version_folders:
-        return None
-
-    version_folders.sort(key=lambda path: path.name, reverse=True)
-    return version_folders[0]
-
-
-def deploy_selected_redump_entries(
-    project_root,
-    selected_systems,
-    selected_bios,
-    logger,
-    *, acquired_files=None,
-):
-    logger.progress("Redump: deploying selected entries...")
-    archive_root = project_root / "data" / "archive" / "redump"
-
-    config_path = project_root / "config" / "config.yaml"
-    config = load_redump_config(config_path)
-    preferences = read_redump_options(
-        project_root / "config" / "sources" / "redump.yaml"
-    )
-    enabled_artefacts = tuple(
-        artefact_type
-        for option, artefact_type in (("download_cuesheets", "cuesheets"), ("download_sbi", "sbi"))
-        if preferences[option]
-    )
-
-    redump_root = (
-        Path(config["datroot_parent"])
-        / config["redump_folder"]
-    )
-
-    if acquired_files is not None:
-        expected = {("systems", name) for name in selected_systems} | {("bios", name) for name in selected_bios}
-        if set(acquired_files) != expected:
-            raise DeploymentError("Incomplete acquired Redump version selection.")
-        for key, files in acquired_files.items():
-            expected_kind = "dat" if key[0] == "systems" else "bios_dat"
-            if (not files or classify_redump_file(files[0].name) != expected_kind
-                    or any(not path.is_file() or path.parent != files[0].parent for path in files)):
-                raise DeploymentError(f"Incomplete acquired Redump files: {key}")
-
-    logger.log("")
-    logger.log("Deploying Redump DATs to the configured destination...")
-    logger.log(f"Destination root: {redump_root}")
-
-    if config["allow_datroot_cleanup"]:
-        logger.log("Safety cleanup enabled for Redump deployment.")
-        clear_folder_contents(redump_root, logger)
-    else:
-        logger.log("Safety cleanup disabled for Redump deployment.")
-        logger.log(
-            "Existing files in the Redump DatRoot folder will not be removed."
+        check_inputs()
+        validate_handoff_root(project, parent, config["tosort"], config["redump_romset_folder"])
+        deploy_zip_transaction(
+            project, "redump", root, parent, transactions, existing, proposed,
+            actions, archives, logger, removals_approved=bool(removals), flat_dats=set(archives),
         )
-
-    for system in selected_systems:
-        system_archive_folder = (
-            archive_root
-            / redump_archive_folder_name(system, "datfile")
-        )
-
-        selected_files = acquired_files[("systems", system)] if acquired_files is not None else None
-        version_folder = selected_files[0].parent if selected_files else latest_version_folder(system_archive_folder)
-
-        logger.log("")
-        logger.log(f"Deploying Redump System: {system}")
-
-        if version_folder is None:
-            logger.log("  Status: skipped - no archived System DAT found")
-            continue
-
-        logger.log(f"  Archive version: {version_folder.name}")
-
-        deploy_redump_version_folder(
-            project_root=project_root,
-            version_folder=version_folder,
-            copy_artefacts=True,
-            logger=logger,
-            enabled_artefacts=enabled_artefacts,
-            acquired_files=selected_files,
-        )
-
-    for bios in selected_bios:
-        bios_archive_folder = (
-            archive_root
-            / redump_archive_folder_name(bios, "bios_datfile")
-        )
-
-        selected_files = acquired_files[("bios", bios)] if acquired_files is not None else None
-        bios_version_folder = selected_files[0].parent if selected_files else latest_version_folder(bios_archive_folder)
-
-        logger.log("")
-        logger.log(f"Deploying Redump BIOS: {bios}")
-
-        if bios_version_folder is None:
-            logger.log("  Status: skipped - no archived BIOS DAT found")
-            continue
-
-        logger.log(
-            f"  BIOS archive version: {bios_version_folder.name}"
-        )
-
-        deploy_redump_version_folder(
-            project_root=project_root,
-            version_folder=bios_version_folder,
-            copy_artefacts=False,
-            logger=logger,
-            acquired_files=selected_files,
-        )
+        if handoffs:
+            create_tosort(validate_handoff_root(project, parent, config["tosort"], config["redump_romset_folder"]))
+            for path, record in handoffs:
+                if not require_safe_archive_path(path):
+                    raise DeploymentError(f"Companion disappeared: {path}")
+                copy_handoff(tosort, path.name, record, lambda: path.open("rb"), logger)
+        for platform, version in version_folders.items():
+            prune_archive_versions(platform, config["keep_versions"], logger, protected_version=version)
