@@ -323,7 +323,7 @@ def copy_artefact_to_tosort(source_path, tosort_folder):
     return destination
 
 
-def prune_archive_versions(platform_archive_folder, keep_versions, logger):
+def prune_archive_versions(platform_archive_folder, keep_versions, logger, *, protected_version=None):
     if keep_versions == -1:
         logger.log("    Archive pruning skipped: keep_versions is -1")
         return []
@@ -341,6 +341,9 @@ def prune_archive_versions(platform_archive_folder, keep_versions, logger):
 
     version_folders.sort(key=lambda path: path.name, reverse=True)
 
+    if protected_version is not None and protected_version in version_folders:
+        version_folders.remove(protected_version)
+        version_folders.insert(0, protected_version)
     folders_to_remove = version_folders[keep_versions:]
     removed = []
 
@@ -355,7 +358,10 @@ def prune_archive_versions(platform_archive_folder, keep_versions, logger):
     return removed
 
 
-def deploy_redump_version_folder(project_root, version_folder, copy_artefacts, logger, enabled_artefacts=("cuesheets",)):
+def deploy_redump_version_folder(
+    project_root, version_folder, copy_artefacts, logger,
+    enabled_artefacts=("cuesheets",), *, acquired_files=None,
+):
     config = load_deployment_config(project_root)
 
     redump_datroot = (
@@ -377,7 +383,8 @@ def deploy_redump_version_folder(project_root, version_folder, copy_artefacts, l
 
     deployed_anything = False
 
-    for source_path in sorted(version_folder.iterdir()):
+    files = version_folder.iterdir() if acquired_files is None else acquired_files
+    for source_path in sorted(files):
         if not source_path.is_file():
             continue
 
@@ -410,6 +417,7 @@ def deploy_redump_version_folder(project_root, version_folder, copy_artefacts, l
         platform_archive_folder=platform_archive_folder,
         keep_versions=config["keep_versions"],
         logger=logger,
+        protected_version=version_folder,
     )
 
 
@@ -434,6 +442,7 @@ def deploy_selected_redump_entries(
     selected_systems,
     selected_bios,
     logger,
+    *, acquired_files=None,
 ):
     logger.progress("Redump: deploying selected entries...")
     archive_root = project_root / "data" / "archive" / "redump"
@@ -454,6 +463,16 @@ def deploy_selected_redump_entries(
         / config["redump_folder"]
     )
 
+    if acquired_files is not None:
+        expected = {("systems", name) for name in selected_systems} | {("bios", name) for name in selected_bios}
+        if set(acquired_files) != expected:
+            raise DeploymentError("Incomplete acquired Redump version selection.")
+        for key, files in acquired_files.items():
+            expected_kind = "dat" if key[0] == "systems" else "bios_dat"
+            if (not files or classify_redump_file(files[0].name) != expected_kind
+                    or any(not path.is_file() or path.parent != files[0].parent for path in files)):
+                raise DeploymentError(f"Incomplete acquired Redump files: {key}")
+
     logger.log("")
     logger.log("Deploying Redump DATs to the configured destination...")
     logger.log(f"Destination root: {redump_root}")
@@ -473,7 +492,8 @@ def deploy_selected_redump_entries(
             / redump_archive_folder_name(system, "datfile")
         )
 
-        version_folder = latest_version_folder(system_archive_folder)
+        selected_files = acquired_files[("systems", system)] if acquired_files is not None else None
+        version_folder = selected_files[0].parent if selected_files else latest_version_folder(system_archive_folder)
 
         logger.log("")
         logger.log(f"Deploying Redump System: {system}")
@@ -490,6 +510,7 @@ def deploy_selected_redump_entries(
             copy_artefacts=True,
             logger=logger,
             enabled_artefacts=enabled_artefacts,
+            acquired_files=selected_files,
         )
 
     for bios in selected_bios:
@@ -498,9 +519,8 @@ def deploy_selected_redump_entries(
             / redump_archive_folder_name(bios, "bios_datfile")
         )
 
-        bios_version_folder = latest_version_folder(
-            bios_archive_folder
-        )
+        selected_files = acquired_files[("bios", bios)] if acquired_files is not None else None
+        bios_version_folder = selected_files[0].parent if selected_files else latest_version_folder(bios_archive_folder)
 
         logger.log("")
         logger.log(f"Deploying Redump BIOS: {bios}")
@@ -518,4 +538,5 @@ def deploy_selected_redump_entries(
             version_folder=bios_version_folder,
             copy_artefacts=False,
             logger=logger,
+            acquired_files=selected_files,
         )

@@ -172,10 +172,11 @@ def safe_folder_name(name):
 
 
 def redump_archive_folder_name(platform, artefact_type):
+    # Windows strips trailing dots/spaces from directory components.
     if artefact_type == "bios_datfile":
-        return safe_folder_name(f"{platform} BIOS")
+        return safe_folder_name(f"{platform} BIOS").rstrip(" .")
 
-    return safe_folder_name(platform)
+    return safe_folder_name(platform).rstrip(" .")
 
 
 def unquote_yaml_value(value):

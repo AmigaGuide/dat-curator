@@ -6,13 +6,21 @@ import urllib.request
 import threading
 import yaml
 import shutil
+import stat
+import tempfile
+import zipfile
+from datetime import datetime
 from email.message import Message
 from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import urljoin, urlparse, unquote
 from dat_curator import __version__
 
-from .redump_deploy import DeploymentError, deploy_selected_redump_entries
+from .redump_deploy import (
+    DeploymentError, deploy_selected_redump_entries, classify_redump_file,
+)
+from .archive_inspection import zip_deployment_members, ArchiveInspectionError
+from .path_safety import validate_windows_parts
 from .utils import redump_archive_folder_name
 from .redump_options import read_redump_options
 from .result import (
@@ -27,8 +35,6 @@ from .result import (
 
 
 PRIMARY_URL = "https://redump.info/downloads"
-
-CACHE_MAX_AGE_SECONDS = 24 * 60 * 60
 
 REDUMP_YAML = "redump.yaml"
 REDUMP_CHANGES_YAML = "redump_changes.yaml"
@@ -228,34 +234,15 @@ def get_cached_or_fetch_html(cache_dir, logger):
     cache_file = cache_dir / REDUMP_CACHE_HTML
     cache_meta_file = cache_dir / REDUMP_CACHE_META_JSON
 
-    if cache_file.exists():
-        age = time.time() - cache_file.stat().st_mtime
-        if age < CACHE_MAX_AGE_SECONDS:
-            html_source = "cache"
-            base_url = PRIMARY_URL
-
-            if cache_meta_file.exists():
-                try:
-                    cache_meta = json.loads(cache_meta_file.read_text(encoding="utf-8"))
-                    html_source = cache_meta.get("html_source", "cache")
-                    base_url = cache_meta.get("base_url", PRIMARY_URL)
-                except json.JSONDecodeError:
-                    pass
-
-            logger.log(f"Using cached Redump downloads page from: {base_url}")
-            return cache_file.read_text(encoding="utf-8"), html_source, base_url
-
-    if not check_redump_homepage(logger):
-        raise RuntimeError(
-            "Redump homepage is not reachable. Please try again later."
-        )
-
+    # The live Version column is now authoritative for each run.
+    # Keep the last fetched page for diagnostics, never for freshness decisions.
     html, final_url = fetch_with_progress(
         PRIMARY_URL,
         logger,
         timeout_seconds=600,
     )
 
+    cache_dir.mkdir(parents=True, exist_ok=True)
     cache_file.write_text(html, encoding="utf-8")
 
     cache_meta = {
@@ -287,6 +274,20 @@ def classify_content_link(link):
     return "content"
 
 
+def normalise_published_version(value, *, bios=False):
+    """Return the existing archive filename version spelling, or None."""
+    value = value.strip()
+    pattern = r"\d{4}-\d{2}-\d{2}" if bios else r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}"
+    if not re.fullmatch(pattern, value):
+        return None
+    fmt = "%Y-%m-%d" if bios else "%Y-%m-%d %H:%M:%S"
+    try:
+        datetime.strptime(value, fmt)
+    except ValueError:
+        return None
+    return value.replace(":", "-")
+
+
 def parse_redump_inventory(html, base_url):
     parser = RedumpDownloadsParser()
     parser.feed(html)
@@ -300,6 +301,17 @@ def parse_redump_inventory(html, base_url):
         "bios": {},
     }
 
+    system_version_column = any(
+        len(row) >= 3 and row[0]["text"].casefold() == "system"
+        and row[1]["text"].casefold() == "version"
+        for row in parser.tables["systems"]
+    )
+    bios_version_column = any(
+        len(row) >= 3 and row[0]["text"].casefold() == "system"
+        and row[1]["text"].casefold() == "version"
+        for row in parser.tables["bios"]
+    )
+
     for row in parser.tables["systems"]:
         if len(row) < 3:
             continue
@@ -309,7 +321,11 @@ def parse_redump_inventory(html, base_url):
         if not system or system.casefold() == "system":
             continue
 
+        if system in inventory["systems"]:
+            raise ValueError(f"Duplicate Redump System: {system}")
         system_info = {
+            "published_version": normalise_published_version(row[1]["text"])
+            if system_version_column else None,
             "available": {},
             "unsupported": {},
         }
@@ -320,6 +336,8 @@ def parse_redump_inventory(html, base_url):
             link_url = urljoin(base_url, link["href"])
 
             if link_text == "Datfile":
+                if "datfile" in system_info["available"]:
+                    raise ValueError(f"Duplicate Redump DAT link: {system}")
                 system_info["available"]["datfile"] = {
                     "text": link_text,
                     "url": link_url,
@@ -376,6 +394,10 @@ def parse_redump_inventory(html, base_url):
                     f"Redump Extras name conflicts with System {extras_name}"
                 )
             inventory["systems"][extras_name] = {
+                # The row timestamp describes the parent, not an independently
+                # confirmed Extras version. Keep endpoint discovery for Extras.
+                "published_version": None,
+                "parent_published_version": system_info["published_version"],
                 "available": {"datfile": extras_datfile},
                 "unsupported": {},
             }
@@ -389,7 +411,11 @@ def parse_redump_inventory(html, base_url):
         if not bios or bios.casefold() == "system":
             continue
 
+        if bios in inventory["bios"]:
+            raise ValueError(f"Duplicate Redump BIOS: {bios}")
         bios_info = {
+            "published_version": normalise_published_version(row[1]["text"], bios=True)
+            if bios_version_column else None,
             "available": {},
             "unsupported": {},
         }
@@ -399,6 +425,8 @@ def parse_redump_inventory(html, base_url):
             link_url = urljoin(base_url, link["href"])
 
             if link_text == "Datfile":
+                if "bios_datfile" in bios_info["available"]:
+                    raise ValueError(f"Duplicate Redump BIOS DAT link: {bios}")
                 bios_info["available"]["bios_datfile"] = {
                     "text": link_text,
                     "url": link_url,
@@ -761,14 +789,120 @@ def version_folder_name(version):
     return version.replace(" ", "_")
 
 
-def download_file(url, destination, timeout=300):
+def archive_kind(artefact_type):
+    return {"datfile": "dat", "bios_datfile": "bios_dat"}.get(artefact_type, artefact_type)
+
+
+def require_safe_archive_path(path):
+    """Reject links, reparse points and non-directory parent objects."""
+    for parent in reversed(path.parents):
+        try:
+            info = parent.lstat()
+        except FileNotFoundError:
+            continue
+        if not stat.S_ISDIR(info.st_mode) or getattr(info, "st_file_attributes", 0) & 0x400:
+            raise ValueError(f"Unsafe archive directory: {parent}")
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return False
+    if not stat.S_ISREG(info.st_mode) or getattr(info, "st_file_attributes", 0) & 0x400:
+        raise ValueError(f"Unsafe archive file: {path}")
+    return True
+
+
+def valid_archive_file(path, artefact_type, *, filename=None):
+    """Check the existing archive without downloading, never follow unsafe objects."""
+    if not require_safe_archive_path(path):
+        return False
+    filename = filename or path.name
+    suffix = Path(filename).suffix.casefold()
+    kind = archive_kind(artefact_type)
+    if classify_redump_file(filename) != kind:
+        return False
+    try:
+        if path.stat().st_size == 0:
+            return False
+        if suffix == ".zip":
+            with zipfile.ZipFile(path) as archive:
+                if kind in ("dat", "bios_dat"):
+                    members = zip_deployment_members(archive)
+                    dats = [m for relative, m in members
+                            if Path(relative).suffix.casefold() in (".dat", ".xml")]
+                    if len(dats) != 1 or dats[0].file_size == 0:
+                        return False
+                return archive.testzip() is None
+        if kind in ("dat", "bios_dat") and suffix in (".dat", ".xml"):
+            with path.open("rb") as stream:
+                prefix = stream.read(1024).lstrip().lower()
+            return bool(prefix) and not prefix.startswith((b"<html", b"<!doctype html"))
+    except (OSError, zipfile.BadZipFile, ArchiveInspectionError, RuntimeError, EOFError):
+        return False
+    return False
+
+
+def version_matches(published, actual, artefact_type):
+    if not published or not actual:
+        return False
+    if artefact_type == "bios_datfile":
+        return actual[:10] == published
+    return actual == published
+
+
+def cached_dat_for_version(platform_folder, published, artefact_type):
+    """Find an unambiguous existing DAT for exactly the published version."""
+    if not published:
+        return None
+    # A missing archive parent is normal; a link or non-directory is not.
+    require_safe_archive_path(platform_folder / "placeholder")
+    if not platform_folder.exists():
+        return None
+    matches = []
+    for folder in platform_folder.iterdir():
+        if not (folder.name == version_folder_name(published)
+                or (artefact_type == "bios_datfile" and folder.name.startswith(published + "_"))):
+            continue
+        require_safe_archive_path(folder / "placeholder")
+        if not folder.is_dir():
+            raise ValueError(f"Invalid archive version directory: {folder}")
+        for path in folder.iterdir():
+            if (classify_redump_file(path.name) == archive_kind(artefact_type)
+                    and version_matches(published, extract_version_from_filename(path.name), artefact_type)):
+                if valid_archive_file(path, artefact_type):
+                    matches.append(path)
+    if len(matches) > 1:
+        raise ValueError(f"Ambiguous cached DAT version: {platform_folder} / {published}")
+    return matches[0] if matches else None
+
+
+def download_file(url, destination, timeout=300, *, artefact_type):
+    """Publish only a complete, validated download; retain an old file on failure."""
+    validate_windows_parts(destination.name)
+    require_safe_archive_path(destination)
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    temporary = None
     request = urllib.request.Request(
         url,
         headers={"User-Agent": f"dat-curator/{__version__}"},
     )
-
-    with urllib.request.urlopen(request, timeout=timeout) as response:
-        destination.write_bytes(response.read())
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            filename = get_content_disposition_filename(response.headers)
+            if filename and filename != destination.name:
+                raise ValueError("Redump filename changed between metadata and download.")
+            length = response.headers.get("Content-Length")
+            with tempfile.NamedTemporaryFile(dir=destination.parent, suffix=".part", delete=False) as out:
+                temporary = Path(out.name)
+                shutil.copyfileobj(response, out, length=1024*1024)
+            if length is not None and temporary.stat().st_size != int(length):
+                raise OSError("Incomplete Redump download.")
+        if not valid_archive_file(temporary, artefact_type, filename=destination.name):
+            raise ValueError(f"Invalid downloaded Redump archive: {destination.name}")
+        require_safe_archive_path(destination)
+        temporary.replace(destination)
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
 
 
 def get_single_url(platform_info, artefact_type):
@@ -797,83 +931,103 @@ def get_all_related_artefacts(platform_info, enabled_types=("cuesheets",)):
 
 
 def process_redump_dat_type(
-    platform,
-    platform_info,
-    archive_root,
-    artefact_type,
-    label,
-    logger,
+    platform, platform_info, archive_root, artefact_type, label, logger,
 ):
+    """Return the verified DAT archive path, download flag and error outcome."""
     url = get_single_url(platform_info, artefact_type)
-
     if not url:
-        return None, False, False
-
+        return None, False, RESULT_METADATA_FAILURE
     logger.progress(f"Redump: checking {platform} {label}.")
     logger.log(f"  {label}:")
     logger.log(f"    URL: {url}")
-
-    head = head_download_endpoint(url)
-
-    if head.get("error"):
-        logger.progress(f"Redump: {platform} {label} metadata check failed.")
-        logger.log(
-            f"    Status: skipped - metadata check failed: {head['error']}"
-        )
-        return None, False, RESULT_METADATA_FAILURE
-
-    online_filename = head["filename"]
-    online_version = extract_version_from_filename(online_filename)
-
-    platform_folder = archive_root / redump_archive_folder_name(
-        platform,
-        artefact_type,
-    )
-
-    local_filename, local_version = latest_local_dat_file(
-        platform_folder,
-        artefact_type,
-        logger=logger,
-    )
-
-    if local_filename:
-        logger.log(f"    Local filename: {local_filename}")
-        logger.log(f"    Local version: {local_version}")
-    else:
-        logger.log("    Local filename: none")
-        logger.log("    Local version: none")
-
-    logger.log(f"    Online filename: {online_filename}")
-    logger.log(f"    Online version: {online_version}")
-
-    if not online_filename or not online_version:
-        logger.log("    Status: failed - unable to determine filename/version")
-        return None, False, RESULT_METADATA_FAILURE
-
-    version_folder = platform_folder / version_folder_name(online_version)
-    destination = version_folder / online_filename
-
-    if destination.exists():
-        logger.progress(f"Redump: {platform} {label} already obtained.")
-        logger.log("    Status: skipped - already obtained")
-        return version_folder, False, None
-
-    version_folder.mkdir(parents=True, exist_ok=True)
-
-    logger.progress(f"Redump: downloading {platform} {label}.")
-    logger.log("    Status: downloading")
-
+    published = platform_info.get("published_version")
+    if not isinstance(published, str) or not published:
+        published = None
+    folder_name = redump_archive_folder_name(platform, artefact_type)
     try:
-        download_file(url, destination)
-    except (urllib.error.URLError, TimeoutError) as error:
-        logger.progress(f"Redump: {platform} {label} download failed.")
+        if len(validate_windows_parts(folder_name)) != 1:
+            raise ValueError(f"Unsafe archive folder: {folder_name}")
+        platform_folder = archive_root / folder_name
+        cached = cached_dat_for_version(platform_folder, published, artefact_type)
+        if cached is not None:
+            logger.log(f"    Published version: {published}")
+            logger.log(f"    Status: skipped - verified cached archive: {cached.name}")
+            return cached, False, None
+
+        head = head_download_endpoint(url)
+        if head.get("error"):
+            logger.log(f"    Status: failed - metadata check failed: {head['error']}")
+            return None, False, RESULT_METADATA_FAILURE
+        filename = head["filename"]
+        version = extract_version_from_filename(filename)
+        if not filename or not version or len(validate_windows_parts(filename)) != 1:
+            raise ValueError("Unable to determine safe DAT filename/version.")
+        if classify_redump_file(filename) != archive_kind(artefact_type):
+            raise ValueError(f"Unexpected Redump DAT filename: {filename}")
+        if published and not version_matches(published, version, artefact_type):
+            raise ValueError(
+                f"Published version {published} differs from endpoint version {version}; "
+                "retry after the Downloads page and archive agree."
+            )
+        destination = platform_folder / version_folder_name(version) / filename
+        # Validate the derived directory as well as the filename itself.
+        validate_windows_parts(version_folder_name(version))
+        logger.log(f"    Online filename: {filename}")
+        logger.log(f"    Online version: {version}")
+        if valid_archive_file(destination, artefact_type):
+            logger.log("    Status: skipped - verified existing archive")
+            return destination, False, None
+        logger.progress(f"Redump: downloading {platform} {label}.")
+        download_file(url, destination, artefact_type=artefact_type)
+        logger.log(f"    Saved to: {destination}")
+        return destination, True, None
+    except (OSError, TimeoutError) as error:
         logger.log(f"    Status: failed - {error}")
         return None, False, RESULT_NETWORK_FAILURE
+    except (ValueError, ArchiveInspectionError) as error:
+        logger.log(f"    Status: failed - {error}")
+        return None, False, RESULT_METADATA_FAILURE
 
-    logger.progress(f"Redump: downloaded {platform} {label}.")
-    logger.log(f"    Saved to: {destination}")
 
-    return version_folder, True, None
+def obtain_redump_companions(platform, info, version_folder, enabled_types, logger):
+    """Reuse valid companions from this DAT version; retry missing enabled ones."""
+    errors = []
+    acquired = []
+    for artefact in get_all_related_artefacts(info, enabled_types):
+        kind = artefact["type"]
+        try:
+            candidates = [
+                path for path in version_folder.iterdir()
+                if classify_redump_file(path.name) == kind
+                and valid_archive_file(path, kind)
+            ]
+            # One advertised link and one matching file in the same DAT-version
+            # directory are sufficient; multiple offerings require filename discovery.
+            if len(info["available"].get(kind, [])) == 1 and len(candidates) == 1:
+                logger.log(f"    {kind}: skipped - verified cached archive: {candidates[0].name}")
+                acquired.append(candidates[0])
+                continue
+            head = head_download_endpoint(artefact["url"])
+            filename = head.get("filename")
+            if head.get("error") or not filename or len(validate_windows_parts(filename)) != 1:
+                raise ValueError(f"Unable to determine {kind} filename: {head.get('error')}")
+            if classify_redump_file(filename) != kind:
+                raise ValueError(f"Unexpected {kind} filename: {filename}")
+            destination = version_folder / filename
+            if not valid_archive_file(destination, kind):
+                logger.progress(f"Redump: downloading {platform} {kind}.")
+                download_file(artefact["url"], destination, artefact_type=kind)
+                logger.log(f"    Saved to: {destination}")
+            if destination in acquired:
+                raise ValueError(f"Duplicate companion destination: {destination}")
+            acquired.append(destination)
+        except (OSError, TimeoutError) as error:
+            logger.log(f"    Status: failed - {error}")
+            errors.append(RESULT_NETWORK_FAILURE)
+        except (ValueError, ArchiveInspectionError) as error:
+            logger.log(f"    Status: failed - {error}")
+            errors.append(RESULT_METADATA_FAILURE)
+    return acquired, errors
 
 
 def process_selected_redump_entries(redump_yaml, inventory, project_root, logger):
@@ -912,9 +1066,27 @@ def process_selected_redump_entries(redump_yaml, inventory, project_root, logger
         )
 
     archive_root = project_root / "data" / "archive" / "redump"
-    archive_root.mkdir(parents=True, exist_ok=True)
+    try:
+        folders = [
+            redump_archive_folder_name(name, kind)
+            for entries, kind in ((selected_systems, "datfile"), (selected_bios, "bios_datfile"))
+            for name in entries
+        ]
+        if len(folders) != len({name.casefold() for name in folders}):
+            raise ValueError("Selected Redump entries collide in the archive.")
+        for name in folders:
+            if len(validate_windows_parts(name)) != 1:
+                raise ValueError(f"Unsafe archive folder: {name}")
+        require_safe_archive_path(archive_root / "placeholder")
+        archive_root.mkdir(parents=True, exist_ok=True)
+    except (ValueError, OSError) as error:
+        return SourceResult(
+            "redump", "Redump", RESULT_METADATA_FAILURE,
+            "Redump archive configuration could not be trusted.", [str(error)]
+        )
 
     error_outcomes = []
+    acquired_files = {}
 
     sorted_systems = sorted(selected_systems, key=str.casefold)
     sorted_bios = sorted(selected_bios, key=str.casefold)
@@ -964,7 +1136,7 @@ def process_selected_redump_entries(redump_yaml, inventory, project_root, logger
             error_outcomes.append(RESULT_METADATA_FAILURE)
             continue
 
-        main_version_folder, main_dat_changed, main_dat_error = (
+        main_dat, _, main_dat_error = (
             process_redump_dat_type(
                 platform=system,
                 platform_info=system_info,
@@ -975,73 +1147,17 @@ def process_selected_redump_entries(redump_yaml, inventory, project_root, logger
             )
         )
 
-        if main_dat_error or main_version_folder is None:
+        if main_dat_error or main_dat is None:
             error_outcomes.append(
                 main_dat_error or RESULT_METADATA_FAILURE
             )
             continue
 
-        if not main_dat_changed:
-            logger.progress(
-                f"Redump: {system} artefacts skipped because DAT is unchanged."
-            )
-
-            for artefact in get_all_related_artefacts(system_info, companion_types):
-                logger.log(f"  {artefact['type']}:")
-                logger.log("    Status: skipped - DAT unchanged")
-
-            continue
-
-        version_folder = main_version_folder
-
-        for artefact in get_all_related_artefacts(system_info, companion_types):
-            logger.log(f"  {artefact['type']}:")
-            logger.log(f"    URL: {artefact['url']}")
-            logger.progress(
-                f"Redump: checking {system} {artefact['type']}."
-            )
-
-            try:
-                artefact_head = head_download_endpoint(artefact["url"])
-            except (urllib.error.URLError, TimeoutError) as error:
-                logger.log(f"    Status: failed - {error}")
-                error_outcomes.append(RESULT_NETWORK_FAILURE)
-                continue
-
-            artefact_filename = artefact_head["filename"]
-
-            if not artefact_filename:
-                logger.log(
-                    "    Status: failed - unable to determine filename"
-                )
-                error_outcomes.append(RESULT_METADATA_FAILURE)
-                continue
-
-            artefact_destination = version_folder / artefact_filename
-
-            if artefact_destination.exists():
-                logger.log("    Status: skipped - already obtained")
-                continue
-
-            logger.progress(
-                f"Redump: downloading {system} {artefact['type']}."
-            )
-            logger.log("    Status: downloading")
-
-            try:
-                download_file(
-                    artefact["url"],
-                    artefact_destination,
-                )
-            except (urllib.error.URLError, TimeoutError) as error:
-                logger.log(f"    Status: failed - {error}")
-                error_outcomes.append(RESULT_NETWORK_FAILURE)
-                continue
-
-            logger.progress(
-                f"Redump: downloaded {system} {artefact['type']}."
-            )
-            logger.log(f"    Saved to: {artefact_destination}")
+        companions, companion_errors = obtain_redump_companions(
+            system, system_info, main_dat.parent, companion_types, logger,
+        )
+        acquired_files[("systems", system)] = [main_dat, *companions]
+        error_outcomes.extend(companion_errors)
 
     for index, bios in enumerate(sorted_bios, start=1):
         print()
@@ -1069,7 +1185,7 @@ def process_selected_redump_entries(redump_yaml, inventory, project_root, logger
             error_outcomes.append(RESULT_METADATA_FAILURE)
             continue
 
-        _, _, bios_error = process_redump_dat_type(
+        bios_dat, _, bios_error = process_redump_dat_type(
             platform=bios,
             platform_info=bios_info,
             archive_root=archive_root,
@@ -1078,8 +1194,10 @@ def process_selected_redump_entries(redump_yaml, inventory, project_root, logger
             logger=logger,
         )
 
-        if bios_error:
-            error_outcomes.append(bios_error)
+        if bios_error or bios_dat is None:
+            error_outcomes.append(bios_error or RESULT_METADATA_FAILURE)
+        else:
+            acquired_files[("bios", bios)] = [bios_dat]
 
     logger.report_progress(
         source="redump",
@@ -1138,6 +1256,7 @@ def process_selected_redump_entries(redump_yaml, inventory, project_root, logger
             selected_systems=sorted_systems,
             selected_bios=sorted_bios,
             logger=logger,
+            acquired_files=acquired_files,
         )
 
     except DeploymentError as error:
@@ -1914,14 +2033,41 @@ def initialise_redump_first_run(sources_dir, cache_dir, state_dir, logger):
             details=[str(redump_changes)],
         )
 
-    if not redump_yaml.exists():
+    duplicates = find_duplicate_redump_entries(redump_yaml)
+
+    if duplicates:
+        write_redump_yaml_validation_gate(redump_changes, duplicates)
+
+        print("Redump YAML validation failed.")
+        print("Duplicate entries were found in redump.yaml.")
+        print(f"Details written to: {redump_changes}")
+        print()
+        print("Fix redump.yaml, delete redump_changes.yaml, then run dat-curator again.")
+        return SourceResult(
+            source_name="redump",
+            source_label="Redump",
+            outcome=RESULT_CONFIG_FAILURE,
+            message="Redump YAML validation failed.",
+            details=[str(redump_changes)],
+        )
+
+    try:
         html, html_source, base_url = get_cached_or_fetch_html(cache_dir, logger)
+    except (OSError, RuntimeError) as error:
+        logger.log(f"Redump live downloads page failed: {error}")
+        return SourceResult(
+            source_name="redump", source_label="Redump",
+            outcome=RESULT_NETWORK_FAILURE,
+            message="Unable to obtain the current Redump downloads page.",
+            details=[str(error)],
+        )
+
+    if not redump_yaml.exists():
         logger.log(f"Redump source used: {html_source}")
 
         logger.log("Parsing Redump platform inventory...")
-        inventory = parse_redump_inventory(html, base_url)
-
         try:
+            inventory = parse_redump_inventory(html, base_url)
             validate_redump_inventory(inventory)
 
         except ValueError as error:
@@ -1975,30 +2121,10 @@ def initialise_redump_first_run(sources_dir, cache_dir, state_dir, logger):
             ],
         )
 
-    duplicates = find_duplicate_redump_entries(redump_yaml)
-
-    if duplicates:
-        write_redump_yaml_validation_gate(redump_changes, duplicates)
-
-        print("Redump YAML validation failed.")
-        print("Duplicate entries were found in redump.yaml.")
-        print(f"Details written to: {redump_changes}")
-        print()
-        print("Fix redump.yaml, delete redump_changes.yaml, then run dat-curator again.")
-        return SourceResult(
-            source_name="redump",
-            source_label="Redump",
-            outcome=RESULT_CONFIG_FAILURE,
-            message="Redump YAML validation failed.",
-            details=[str(redump_changes)],
-        )
-
     if not redump_state.exists():
         logger.log("Redump state missing. Rebuilding from downloads page...")
-        html, html_source, base_url = get_cached_or_fetch_html(cache_dir, logger)
-        inventory = parse_redump_inventory(html, base_url)
-
         try:
+            inventory = parse_redump_inventory(html, base_url)
             validate_redump_inventory(inventory)
 
         except ValueError as error:
@@ -2017,10 +2143,8 @@ def initialise_redump_first_run(sources_dir, cache_dir, state_dir, logger):
         old_inventory = load_inventory_state(redump_state)
 
         logger.log("Checking Redump downloads inventory for changes...")
-        html, html_source, base_url = get_cached_or_fetch_html(cache_dir, logger)
-        new_inventory = parse_redump_inventory(html, base_url)
-
         try:
+            new_inventory = parse_redump_inventory(html, base_url)
             validate_redump_inventory(new_inventory)
             validate_redump_inventory_changes(old_inventory, new_inventory)
 
