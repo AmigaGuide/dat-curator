@@ -6,6 +6,7 @@ Does not persist ownership or provide automatic rollback.
 """
 
 import hashlib
+import json
 import os
 import stat
 import tempfile
@@ -500,8 +501,9 @@ def create_tosort(root):
 
 
 def copy_handoff(root, filename, record, open_source, logger):
-    """Leave every existing object untouched; reuse identical bytes or suffix."""
-    validate_windows_parts(filename)
+    """Publish to an unoccupied name, without opening existing ToSort objects."""
+    if len(validate_windows_parts(filename)) != 1:
+        raise DeploymentExecutionError("Invalid handoff filename.")
     stem, suffix = Path(filename).stem, Path(filename).suffix
     number = 0
     while True:
@@ -510,12 +512,7 @@ def copy_handoff(root, filename, record, open_source, logger):
         validate_windows_parts(candidate)
         occupied = [p for p in root.iterdir() if p.name.casefold() == candidate.casefold()]
         if occupied:
-            # No reads through links or other unsafe objects.
-            if len(occupied) == 1:
-                status, path = file_location(root, occupied[0].name)
-                if status == "file" and matches_record(path, record):
-                    logger.log(f"  ToSort already contains identical content: {path}")
-                    return
+            # ToSort belongs to the ROM manager. Only names are relevant.
             number += 1
             continue
         try:
@@ -526,3 +523,95 @@ def copy_handoff(root, filename, record, open_source, logger):
             continue
         logger.log(f"  ToSort copied: {root / candidate}")
         return
+
+HANDOFF_SCHEMA = "dat-curator.handoff-receipts.v1"
+
+
+def handoff_receipt_key(project, root, archive, member, filename, record):
+    """Identify outgoing archive content, not the resulting ToSort file.
+
+    Include the archive version/location, selected ZIP member, verified
+    content and configured handoff root. A new version or destination can
+    require delivery even when the supporting file's bytes are unchanged.
+    """
+    relative = Path(archive).relative_to(project).as_posix()
+    validate_windows_parts(relative)
+    if len(validate_windows_parts(filename)) != 1:
+        raise DeploymentExecutionError("Invalid handoff filename.")
+    if member is not None:
+        validate_windows_parts(member)
+    identity = [
+        os.path.normcase(str(Path(root).resolve())),
+        relative, member, filename, record["size"], record["sha256"].lower(),
+    ]
+    return hashlib.sha256(
+        json.dumps(identity, ensure_ascii=True, separators=(",", ":")).encode("utf-8")
+    ).hexdigest()
+
+
+def _handoff_receipt_path(project, source):
+    if source not in ("redump", "teknoparrot"):
+        raise DeploymentExecutionError(f"Unsupported handoff source: {source}")
+    return file_location(project, f"data/state/{source}_handoffs.json")
+
+
+def load_handoff_receipts(project, source):
+    """Read only our outgoing-delivery history; never inspect ToSort files."""
+    status, path = _handoff_receipt_path(project, source)
+    if status == "missing":
+        return set()
+    if status != "file":
+        raise DeploymentExecutionError(f"Unsafe handoff receipt state: {path}")
+    try:
+        with path.open("r", encoding="utf-8") as stream:
+            data = json.load(stream)
+        if (not isinstance(data, dict)
+                or set(data) != {"schema", "source", "receipts"}
+                or data["schema"] != HANDOFF_SCHEMA or data["source"] != source
+                or not isinstance(data["receipts"], list)):
+            raise ValueError("Invalid schema or source")
+        receipts = data["receipts"]
+        if any(not isinstance(key, str) or len(key) != 64
+               or any(c not in "0123456789abcdef" for c in key)
+               for key in receipts) or len(receipts) != len(set(receipts)):
+            raise ValueError("Invalid or duplicate receipt identifier")
+        return set(receipts)
+    except (OSError, ValueError) as error:
+        raise DeploymentExecutionError(f"Invalid handoff receipt state: {path}: {error}") from error
+
+
+def record_handoff(project, source, receipts, key):
+    """Persist one completed handoff under the existing deployment lock.
+
+    A failure between publication and receipt persistence may cause a
+    numbered duplicate on retry. Never infer success from ToSort contents.
+    """
+    if key in receipts:
+        return
+    if load_handoff_receipts(project, source) != receipts:
+        raise DeploymentExecutionError("Handoff receipts changed during deployment.")
+    status, path = _handoff_receipt_path(project, source)
+    if status not in ("file", "missing"):
+        raise DeploymentExecutionError(f"Unsafe handoff receipt state: {path}")
+    require_directory(path.parent)
+    updated = receipts | {key}
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w", encoding="utf-8", dir=path.parent,
+            prefix=f".{source}-handoffs-", suffix=".tmp", delete=False,
+        ) as stream:
+            temporary = Path(stream.name)
+            json.dump({"schema": HANDOFF_SCHEMA, "source": source,
+                       "receipts": sorted(updated)}, stream, indent=2)
+            stream.write("\n")
+            stream.flush()
+            os.fsync(stream.fileno())
+        if load_handoff_receipts(project, source) != receipts:
+            raise DeploymentExecutionError("Handoff receipts changed during deployment.")
+        os.replace(temporary, path)
+        temporary = None
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+    receipts.add(key)

@@ -17,6 +17,7 @@ from .archive_inspection import (
 from .deployment_execute import (
     DeploymentExecutionError, validate_deployment_root, require_directory,
     ensure_safe_parents, validate_handoff_root, create_tosort, copy_handoff,
+    handoff_receipt_key, load_handoff_receipts, record_handoff,
 )
 from .deployment_manifest import (
     DeploymentManifestError, load_manifest, manifest_path, new_manifest,
@@ -623,6 +624,14 @@ def _deploy_selected_teknoparrot_entries(project, sources, state, logger):
                 or load_keep_versions(config_path) != keep):
             raise TeknoParrotDeploymentError("Configuration or inventory changed during acquisition.")
         validate_tosort(project, parent, config)
+        receipts = load_handoff_receipts(project, "teknoparrot")
+        pending_handoffs = []
+        for archive_path, member, filename, record in handoffs:
+            key = handoff_receipt_key(project, tosort, archive_path, member, filename, record)
+            if key not in receipts:
+                pending_handoffs.append((archive_path, member, filename, record, key))
+        logger.log(f"TeknoParrot handoffs: {len(pending_handoffs)} pending; "
+                   f"{len(handoffs) - len(pending_handoffs)} previously delivered.")
         deploy_zip_transaction(
             project, "teknoparrot", root, parent, transactions,
             existing, proposed, actions, {folder: (zip_path, "") for folder in selected},
@@ -632,16 +641,17 @@ def _deploy_selected_teknoparrot_entries(project, sources, state, logger):
 
         # DAT ownership is now committed. ToSort is a separate, append-only handoff.
         # A failure here can be retried without rewriting already committed DATs.
-        if handoffs:
+        if pending_handoffs:
             create_tosort(validate_tosort(project, parent, config))
             logger.report_progress(source="teknoparrot", phase="copying_extras",
                                    message="Copying supporting files to ToSort...")
-            for archive_path, member, filename, record in handoffs:
+            for archive_path, member, filename, record, key in pending_handoffs:
                 if member is None:
                     copy_handoff(tosort, filename, record, lambda: archive_path.open("rb"), logger)
                 else:
                     with zipfile.ZipFile(archive_path) as archive:
                         copy_handoff(tosort, filename, record, lambda: archive.open(member), logger)
+                record_handoff(project, "teknoparrot", receipts, key)
         logger.report_progress(source="teknoparrot", phase="pruning_archives",
                                message="Applying TeknoParrot archive retention policy...")
         prune_teknoparrot_archives(archive_root, keep, logger,

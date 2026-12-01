@@ -23,6 +23,7 @@ from .archive_inspection import ArchiveInspectionError, inspect_zip
 from .deployment_execute import (
     DeploymentExecutionError, validate_deployment_root, require_directory,
     validate_handoff_root, create_tosort, copy_handoff,
+    handoff_receipt_key, load_handoff_receipts, record_handoff,
 )
 from .deployment_manifest import (
     DeploymentManifestError, manifest_path, load_manifest, new_manifest,
@@ -283,15 +284,24 @@ def _deploy_selected_redump_entries(project, selected_systems, selected_bios, lo
 
         check_inputs()
         validate_handoff_root(project, parent, config["tosort"], config["redump_romset_folder"])
+        receipts = load_handoff_receipts(project, "redump")
+        pending_handoffs = []
+        for path, record in handoffs:
+            key = handoff_receipt_key(project, tosort, path, None, path.name, record)
+            if key not in receipts:
+                pending_handoffs.append((path, record, key))
+        logger.log(f"Redump handoffs: {len(pending_handoffs)} pending; "
+                   f"{len(handoffs) - len(pending_handoffs)} previously delivered.")
         deploy_zip_transaction(
             project, "redump", root, parent, transactions, existing, proposed,
             actions, archives, logger, removals_approved=bool(removals), flat_dats=set(archives),
         )
-        if handoffs:
+        if pending_handoffs:
             create_tosort(validate_handoff_root(project, parent, config["tosort"], config["redump_romset_folder"]))
-            for path, record in handoffs:
+            for path, record, key in pending_handoffs:
                 if not require_safe_archive_path(path):
                     raise DeploymentError(f"Companion disappeared: {path}")
                 copy_handoff(tosort, path.name, record, lambda: path.open("rb"), logger)
+                record_handoff(project, "redump", receipts, key)
         for platform, version in version_folders.items():
             prune_archive_versions(platform, config["keep_versions"], logger, protected_version=version)
