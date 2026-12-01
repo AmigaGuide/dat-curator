@@ -1,8 +1,10 @@
 """Read-only workflow status reporting for dat-curator."""
 
 from dataclasses import dataclass
+from pathlib import Path
 
-from .paths import CONFIG_FILE, SOURCES_DIR, STATE_DIR
+from .paths import CONFIG_FILE, PROJECT_ROOT, SOURCES_DIR, STATE_DIR
+from .deployment_journal import find_project_recovery_blockers
 from .utils import source_is_enabled
 from .result import (
     RESULT_ARCHIVE_FAILURE,
@@ -15,6 +17,32 @@ from .result import (
     RESULT_REVIEW_REQUIRED,
     REVIEW_REASON_TERMS_ACCEPTANCE,
 )
+
+
+RECOVERY_REQUIRED = "recovery_required"
+RECOVERY_NEXT_ACTION = (
+    "Run python -m dat_curator recovery in the project directory. "
+    "Resolve the reported recovery state before running any source, "
+    "then refresh statuses."
+)
+
+
+def get_recovery_blockers(project_root=None):
+    """Return project-wide recovery blockers without initialising state.
+
+    This is an advisory, read-only gate. The deployment engine still
+    performs its own authoritative check under the deployment lock.
+    """
+    project = Path(
+        PROJECT_ROOT if project_root is None else project_root
+    ).absolute()
+    try:
+        return [
+            f"{path.relative_to(project).as_posix()}: {reason}"
+            for path, reason in find_project_recovery_blockers(project)
+        ]
+    except Exception as error:
+        return [f"Unable to inspect transaction state: {error}"]
 
 
 SOURCE_LABELS = {
@@ -75,7 +103,7 @@ def get_last_result_metadata(source_name):
     """Return persisted last-run result fields for a source."""
     result = load_source_result(STATE_DIR, source_name)
 
-    if not result:
+    if not isinstance(result, dict) or not result:
         return {}
 
     return {
@@ -88,10 +116,29 @@ def get_last_result_metadata(source_name):
     }
 
 
-def get_source_status(source_name):
+def get_source_status(source_name, *, recovery_blockers=None):
     """Return the derived workflow status for a single source."""
     label = SOURCE_LABELS[source_name]
     result_metadata = get_last_result_metadata(source_name)
+
+    if recovery_blockers is None:
+        recovery_blockers = get_recovery_blockers()
+
+    if recovery_blockers:
+        enabled = (
+            CONFIG_FILE.exists()
+            and source_is_enabled(CONFIG_FILE, source_name)
+        )
+        return SourceStatus(
+            name=source_name,
+            label=label,
+            enabled=enabled,
+            status="Recovery required",
+            detail="; ".join(recovery_blockers),
+            next_action=RECOVERY_NEXT_ACTION,
+            action_type=RECOVERY_REQUIRED,
+            **result_metadata,
+        )
 
     if not CONFIG_FILE.exists():
         return SourceStatus(
@@ -208,8 +255,9 @@ def get_source_status(source_name):
 
 def get_all_source_statuses():
     """Return derived workflow statuses for all supported sources."""
+    recovery_blockers = get_recovery_blockers()
     return [
-        get_source_status(source_name)
+        get_source_status(source_name, recovery_blockers=recovery_blockers)
         for source_name in SOURCE_LABELS
     ]
 

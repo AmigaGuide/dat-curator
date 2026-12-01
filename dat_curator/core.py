@@ -40,7 +40,10 @@ from .redump import initialise_redump_first_run
 from .teknoparrot import run_teknoparrot
 from .teknoparrot_deploy import TeknoParrotDeploymentError
 from .utils import source_is_enabled
-from .status import get_all_source_statuses, log_status_report
+from .status import (
+    get_all_source_statuses, log_status_report, get_recovery_blockers,
+    RECOVERY_REQUIRED, RECOVERY_NEXT_ACTION,
+)
 from .result import (
     RESULT_ARCHIVE_FAILURE,
     RESULT_COMPLETED,
@@ -306,6 +309,19 @@ def _run_source_command(command, logger):
 
 def run_source_command(command, logger):
     """Run one source and persist its resulting runtime state."""
+    recovery_blockers = get_recovery_blockers(PROJECT_ROOT)
+    if recovery_blockers:
+        # A blocked launch is not a source run. In particular, do not
+        # overwrite a stored Terms requirement or other last-run result.
+        return SourceResult(
+            source_name=command,
+            source_label=SOURCE_LABELS[command],
+            outcome=RESULT_REVIEW_REQUIRED,
+            message="Deployment recovery is required before any source can run.",
+            details=[*recovery_blockers, RECOVERY_NEXT_ACTION],
+            review_reason=RECOVERY_REQUIRED,
+        )
+
     result = _run_source_command(command, logger)
 
     if not isinstance(result, SourceResult):
@@ -446,6 +462,7 @@ def run_all_sources(logger, stop_event=None, progress_callback=None):
                     "total": total_sources,
                     "outcome": result.outcome,
                     "message": result.message,
+                    "review_reason": result.review_reason,
                 },
             )
 

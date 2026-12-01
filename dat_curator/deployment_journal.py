@@ -22,7 +22,7 @@ from .deployment_manifest import (
     normalise_root,
     validate_manifest,
 )
-from .deployment_plan import flatten_collections
+from .deployment_plan import file_location, flatten_collections
 from .deployment_preflight import verify_prepared_transaction
 from .deployment_transaction import (
     LOCK_FILENAME,
@@ -525,6 +525,29 @@ def find_unfinished_transactions(transaction_root):
                     (workspace, f"Phase: {journal['phase']}")
                 )
 
+    return blockers
+
+
+def find_project_recovery_blockers(project_root):
+    """Inspect managed transaction state without creating directories or locks.
+
+    Missing transaction state is normal. Unsafe directory or lock objects
+    must not be mistaken for a clean project. This is an advisory snapshot;
+    destructive operations still require the deployment lock.
+    """
+    root = require_transaction_directory(Path(project_root).absolute())
+    for part in ("data", "state", "transactions"):
+        root = root / part
+        try:
+            root.lstat()
+        except FileNotFoundError:
+            return []
+        require_transaction_directory(root)
+
+    blockers = find_unfinished_transactions(root)
+    location, path = file_location(root, LOCK_FILENAME)
+    if location not in ("missing", "file"):
+        blockers.insert(0, (path, "Unsafe deployment lock object"))
     return blockers
 
 

@@ -2,9 +2,7 @@ import urllib.error
 
 from . import __version__
 from .cli import build_parser
-from .core import create_main_config_if_missing, run_command
-from .deployment_recovery import report_recovery_status
-from .logger import Logger
+from .deployment_recovery import report_recovery_status, run_recovery_action
 from .paths import PROJECT_ROOT, LOGS_DIR, ensure_folders
 
 
@@ -19,10 +17,20 @@ def main():
     # Recovery inspection must not initialise directories,
     # create configuration, write logs or change deployment state.
     if args.command == "recovery":
-        if not report_recovery_status(PROJECT_ROOT):
+        if args.recovery_action is None:
+            success = report_recovery_status(PROJECT_ROOT)
+        else:
+            success = run_recovery_action(
+                PROJECT_ROOT, args.recovery_action,
+                args.source, args.transaction,
+            )
+        if not success:
             raise SystemExit(1)
 
         return
+
+    from .core import create_main_config_if_missing, run_command
+    from .logger import Logger
 
     ensure_folders()
 

@@ -38,7 +38,10 @@ from .nointro_review import (
 from .mame_options import read_mame_options, save_mame_option
 from .redump_options import read_redump_options, save_redump_option
 from .redump import complete_redump_review
-from .status import FAILURE_OUTCOMES, get_all_source_statuses
+from .status import (
+    FAILURE_OUTCOMES, get_all_source_statuses, get_recovery_blockers,
+    RECOVERY_REQUIRED, RECOVERY_NEXT_ACTION,
+)
 from .utils import (
     save_global_settings,
     set_source_enabled,
@@ -469,10 +472,19 @@ class DatCuratorGUI:
 
         self.update_run_all_button()
 
-        self.set_status(f"Loaded {len(self.source_statuses)} source statuses.")
+        if any(
+            status.action_type == RECOVERY_REQUIRED
+            for status in self.source_statuses
+        ):
+            self.set_status("Deployment recovery required.")
+        else:
+            self.set_status(f"Loaded {len(self.source_statuses)} source statuses.")
 
     def get_source_tooltip(self, status):
         """Return a useful explanation of a source's current status."""
+        if status.action_type == RECOVERY_REQUIRED:
+            return f"{status.label}: Recovery required.\n{status.next_action}"
+
         if not status.enabled:
             return f"{status.label}: Not enabled."
 
@@ -521,6 +533,9 @@ class DatCuratorGUI:
         elif not enabled_sources:
             explanation = "Run all unavailable: no sources are enabled."
 
+        elif any(status.action_type == RECOVERY_REQUIRED for status in blockers):
+            explanation = RECOVERY_NEXT_ACTION
+
         elif blockers:
             lines = ["Run all unavailable. Resolve these requirements:"]
 
@@ -562,7 +577,10 @@ class DatCuratorGUI:
         for row_number, status in enumerate(sorted_statuses, start=0):
             indicator = ""
 
-            if not status.enabled:
+            if status.action_type == RECOVERY_REQUIRED:
+                indicator = WARNING_PREFIX.strip()
+
+            elif not status.enabled:
                 indicator = "\u25CB"  # Open circle: disabled source
 
             elif (
@@ -1119,9 +1137,13 @@ class DatCuratorGUI:
             status.action_type == REVIEW_REASON_TERMS_ACCEPTANCE
         )
 
+        recovery_required = status.action_type == RECOVERY_REQUIRED
         run_state = (
             "normal"
-            if status.enabled and not review_required and not terms_required
+            if (
+                status.enabled and not review_required and not terms_required
+                and not recovery_required
+            )
             else "disabled"
         )
 
@@ -1161,7 +1183,14 @@ class DatCuratorGUI:
 
         row_number += 1
 
-        if str(status.status).lower() == "review required":
+        if recovery_required:
+            self.create_section(
+                content, row_number, "Deployment recovery required",
+                status.detail + "\n\n" + status.next_action,
+            )
+            row_number += 2
+
+        elif str(status.status).lower() == "review required":
             row_number = self.create_review_gate_panel(
                 content,
                 row_number,
@@ -2784,6 +2813,9 @@ class DatCuratorGUI:
         can_run = (
             status.enabled
             and not review_required
+            and status.action_type not in (
+                RECOVERY_REQUIRED, REVIEW_REASON_TERMS_ACCEPTANCE,
+            )
             and not self.source_running
             and not dirty
         )
@@ -4035,6 +4067,17 @@ class DatCuratorGUI:
             )
             return
 
+        recovery_blockers = get_recovery_blockers()
+        if recovery_blockers:
+            self.refresh_statuses()
+            self.set_status("Deployment recovery required.")
+            messagebox.showwarning(
+                "Deployment recovery required",
+                "\n".join(recovery_blockers) + "\n\n" + RECOVERY_NEXT_ACTION,
+                parent=self.root,
+            )
+            return
+
         source_name = self.selected_source_name
         source_label = self.selected_source_label
 
@@ -4279,7 +4322,11 @@ class DatCuratorGUI:
 
         if not enabled_sources or blockers:
             self.update_run_all_button()
-            self.set_status("Run all is unavailable.")
+            if any(status.action_type == RECOVERY_REQUIRED for status in blockers):
+                self.refresh_statuses()
+                self.set_status("Deployment recovery required.")
+            else:
+                self.set_status("Run all is unavailable.")
             return
 
         # Construct the batch panel before locking the controls.
@@ -4489,6 +4536,10 @@ class DatCuratorGUI:
                         self.batch_completed_count += 1
                         result_text = "Completed"
                         self.batch_current_bar.set(1)
+
+                    elif details.get("review_reason") == RECOVERY_REQUIRED:
+                        result_text = "Recovery required"
+                        self.batch_current_bar.set(0)
 
                     elif outcome == RESULT_REVIEW_REQUIRED:
                         result_text = "Review required"
@@ -4864,7 +4915,19 @@ class DatCuratorGUI:
             ),
         )
 
-        self.set_status("Welcome.")
+        recovery_status = next(
+            (status for status in self.source_statuses
+             if status.action_type == RECOVERY_REQUIRED),
+            None,
+        )
+        if recovery_status is not None:
+            self.create_section(
+                content, 2, "Deployment recovery required",
+                recovery_status.detail + "\n\n" + recovery_status.next_action,
+            )
+            self.set_status("Deployment recovery required.")
+        else:
+            self.set_status("Welcome.")
 
     def show_about(self):
         """Show application information."""

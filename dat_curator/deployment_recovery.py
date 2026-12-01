@@ -977,9 +977,8 @@ def report_recovery_status(project_root, emit=print):
     from collections import Counter
 
     from .deployment_execute import validate_deployment_root
-    from .deployment_journal import find_unfinished_transactions
+    from .deployment_journal import find_project_recovery_blockers
     from .deployment_manifest import SOURCES
-    from .deployment_transaction import require_transaction_directory
     from .yaml_utils import load_yaml
 
     project = Path(project_root).absolute()
@@ -987,26 +986,8 @@ def report_recovery_status(project_root, emit=print):
     emit("Deployment recovery status")
 
     try:
-        require_transaction_directory(project)
-
-        transaction_root = project
-
-        # Missing state on a fresh installation is normal.
-        # An unsafe object at any level is not.
-        for component in ("data", "state", "transactions"):
-            transaction_root = transaction_root / component
-
-            try:
-                transaction_root.lstat()
-            except FileNotFoundError:
-                emit("No unfinished transactions found.")
-                return True
-
-            require_transaction_directory(transaction_root)
-
-        blockers = find_unfinished_transactions(
-            transaction_root
-        )
+        transaction_root = project / "data/state/transactions"
+        blockers = find_project_recovery_blockers(project)
 
     except Exception as error:
         emit(f"Unable to inspect transaction state: {error}")
@@ -1149,3 +1130,168 @@ def report_recovery_status(project_root, emit=print):
     emit("No recovery actions have been performed.")
 
     return False
+
+
+def run_recovery_action(project_root, action, source, transaction,
+                        *, emit=print, confirm=input):
+    """Explicitly resume or roll back one verified unfinished transaction.
+
+    Hold the project deployment lock across confirmation and execution.
+    Never start acquisition, deliver handoffs, prune archives or recover
+    terminal transactions. A failed operation retains recovery evidence.
+    """
+    import re
+    from collections import Counter
+
+    from .deployment_execute import validate_deployment_root
+    from .deployment_journal import find_unfinished_transactions
+    from .deployment_manifest import SOURCES
+    from .deployment_transaction import (
+        deployment_lock, require_transaction_directory,
+    )
+    from .yaml_utils import load_yaml
+
+    project = Path(project_root).absolute()
+    started = False
+
+    def read_configuration():
+        location, path = file_location(project, "config/config.yaml")
+        if location != "file":
+            raise DeploymentRecoveryError("Configuration is missing or unsafe.")
+        config = load_yaml(path)
+        root = validate_deployment_root(
+            project, Path(config["romvault"]["datroot_parent"]),
+            config["sources"][source]["romset_folder"],
+        )
+        require_directory(root)
+        cleanup = config["safety"]["allow_datroot_cleanup"]
+        if type(cleanup) is not bool:
+            raise DeploymentRecoveryError(
+                "safety.allow_datroot_cleanup must be boolean."
+            )
+        return root, cleanup
+
+    def inspect_locked(transaction_root, workspace, root, cleanup):
+        blockers = find_unfinished_transactions(transaction_root)
+        if len(blockers) != 1 or blockers[0][0] != workspace:
+            raise DeploymentRecoveryError(
+                "Recovery requires exactly one unfinished transaction, "
+                "matching the requested source and transaction."
+            )
+        journal = load_transaction_journal(source, root, workspace)
+        phase = journal["phase"]
+        if blockers[0][1] != f"Phase: {phase}":
+            raise DeploymentRecoveryError("Unverifiable transaction state.")
+
+        result = _reconcile_journal(project, source, root, journal)
+        classification = result["reconciliation"]
+        if action == "resume":
+            if phase not in ("prepared", "applying", "recovery_required"):
+                raise DeploymentRecoveryError(f"Cannot resume phase: {phase}")
+            if classification not in (
+                "not_applied", "partially_applied", "ownership_pending", "consistent",
+            ):
+                raise DeploymentRecoveryError(
+                    f"Cannot safely resume: {classification}"
+                )
+            files = result.get("files", [result])
+            if not cleanup and any(
+                item["operation"] == "remove" and not _file_progress(item)[1]
+                for item in files
+            ):
+                raise DeploymentRecoveryError(
+                    "Pending owned DAT removal requires safety.allow_datroot_cleanup."
+                )
+        else:
+            if phase not in ("applying", "recovery_required", "rolling_back"):
+                raise DeploymentRecoveryError(f"Cannot roll back phase: {phase}")
+            permitted = (
+                ("rollback_pending", "rollback_consistent")
+                if phase == "rolling_back" else
+                ("not_applied", "partially_applied", "ownership_pending", "consistent")
+            )
+            if classification not in permitted:
+                raise DeploymentRecoveryError(
+                    f"Cannot safely roll back: {classification}"
+                )
+
+        return journal, result
+
+    try:
+        if action not in ("resume", "rollback") or source not in SOURCES:
+            raise DeploymentRecoveryError("Unsupported recovery action or source.")
+        if not isinstance(transaction, str) or not re.fullmatch(
+            r"txn-[a-zA-Z0-9_-]+", transaction
+        ):
+            raise DeploymentRecoveryError("Invalid transaction directory name.")
+
+        # Do not initialise a missing project or follow unsafe directories.
+        current = require_transaction_directory(project)
+        for part in ("data", "state", "transactions", source, transaction):
+            current = require_transaction_directory(current / part)
+        workspace = current
+        root, cleanup = read_configuration()
+
+        with deployment_lock(project, root) as transaction_root:
+            workspace = transaction_root / source / transaction
+            if read_configuration() != (root, cleanup):
+                raise DeploymentRecoveryError("Configuration changed before inspection.")
+            journal, result = inspect_locked(
+                transaction_root, workspace, root, cleanup
+            )
+
+            emit(f"Recovery action: {action}")
+            emit(f"Source: {source}")
+            emit(f"Workspace: {workspace}")
+            emit(f"Destination: {root}")
+            emit(f"Phase: {journal['phase']}")
+            emit(f"Reconciliation: {result['reconciliation']}")
+            emit(f"Persistent ownership: {result['manifest_state']}")
+            counts = Counter(item["action"] for item in journal["actions"])
+            emit("Recorded operations: " + ", ".join(
+                f"{name}={count}" for name, count in sorted(counts.items())
+            ))
+            if action == "resume":
+                emit("Resume applies outstanding changes and commits proposed ownership.")
+            else:
+                emit("Rollback restores original owned content and removes verified additions.")
+            emit("No downloads, ToSort handoffs or archive pruning will run.")
+
+            try:
+                answer = confirm(f"Type {action.upper()} to confirm, or press Enter to cancel: ")
+            except (EOFError, KeyboardInterrupt):
+                answer = ""
+            if answer != action.upper():
+                emit("Recovery cancelled. No deployment changes made.")
+                return False
+
+            # Recheck everything displayed before accepting the confirmation.
+            if read_configuration() != (root, cleanup):
+                raise DeploymentRecoveryError("Configuration changed during confirmation.")
+            current_journal, current_result = inspect_locked(
+                transaction_root, workspace, root, cleanup
+            )
+            if current_journal != journal or current_result != result:
+                raise DeploymentRecoveryError("Transaction state changed during confirmation.")
+
+            started = True
+            if action == "resume":
+                apply_transaction(project, source, root, workspace)
+                finalise_transaction(project, source, root, workspace)
+                emit("Recovery completed: transaction committed.")
+                emit("Run the source normally later to complete any outstanding handoffs.")
+            else:
+                rollback_transaction(project, source, root, workspace)
+                emit("Recovery completed: transaction rolled back.")
+
+            emit("Transaction workspace and recovery evidence retained.")
+            return True
+
+    except (Exception, KeyboardInterrupt) as error:
+        emit(f"Recovery stopped: {error or type(error).__name__}")
+        if started:
+            emit("Recovery may be incomplete. Inspect recovery status before retrying.")
+        else:
+            emit("No recovery actions have been performed.")
+        emit("No transaction workspace has been removed.")
+        return False

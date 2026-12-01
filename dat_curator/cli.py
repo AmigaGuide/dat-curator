@@ -1,6 +1,7 @@
 import argparse
 
 from . import __version__
+from .deployment_manifest import SOURCES
 
 
 def build_parser():
@@ -64,10 +65,18 @@ def build_parser():
         help="Show derived workflow status for all supported sources.",
     )
 
-    subparsers.add_parser(
+    recovery = subparsers.add_parser(
         "recovery",
-        help="Inspect unfinished deployment transactions without modifying them.",
+        help="Inspect or explicitly recover an unfinished deployment transaction.",
     )
+    recovery_actions = recovery.add_subparsers(dest="recovery_action")
+    for action, help_text in (
+        ("resume", "Resume and finalise the recorded deployment."),
+        ("rollback", "Restore the original recorded deployment."),
+    ):
+        command = recovery_actions.add_parser(action, help=help_text)
+        command.add_argument("source", choices=sorted(SOURCES))
+        command.add_argument("transaction", help="Exact transaction directory name")
 
     subparsers.add_parser(
         "all",
