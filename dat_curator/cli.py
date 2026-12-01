@@ -65,6 +65,11 @@ def build_parser():
     )
 
     subparsers.add_parser(
+        "recovery",
+        help="Inspect unfinished deployment transactions without modifying them.",
+    )
+
+    subparsers.add_parser(
         "all",
         help="Run all supported sources.",
     )

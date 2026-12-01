@@ -3,11 +3,27 @@ import urllib.error
 from . import __version__
 from .cli import build_parser
 from .core import create_main_config_if_missing, run_command
+from .deployment_recovery import report_recovery_status
 from .logger import Logger
-from .paths import LOGS_DIR, ensure_folders
+from .paths import PROJECT_ROOT, LOGS_DIR, ensure_folders
 
 
 def main():
+    parser = build_parser()
+    args = parser.parse_args()
+
+    if args.command is None:
+        parser.print_help()
+        return
+
+    # Recovery inspection must not initialise directories,
+    # create configuration, write logs or change deployment state.
+    if args.command == "recovery":
+        if not report_recovery_status(PROJECT_ROOT):
+            raise SystemExit(1)
+
+        return
+
     ensure_folders()
 
     logger = Logger(LOGS_DIR)
@@ -18,13 +34,6 @@ def main():
     except FileNotFoundError as error:
         logger.log("dat-curator stopped.")
         logger.log(str(error))
-        return
-
-    parser = build_parser()
-    args = parser.parse_args()
-
-    if args.command is None:
-        parser.print_help()
         return
 
     try:

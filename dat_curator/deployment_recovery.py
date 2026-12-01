@@ -961,3 +961,191 @@ def deploy_zip_transaction(
         message=f"{source} ownership committed.",
     )
     return workspace
+
+
+def report_recovery_status(project_root, emit=print):
+    """Report unfinished deployment state without modifying the project.
+
+    This is an advisory snapshot intended for use while dat-curator
+    is idle. Recovery actions must independently acquire the
+    deployment lock and revalidate all relevant state.
+
+    Returns True when no unfinished transactions are found.
+    Returns False when recovery or investigation is required,
+    or inspection cannot be completed reliably.
+    """
+    from collections import Counter
+
+    from .deployment_execute import validate_deployment_root
+    from .deployment_journal import find_unfinished_transactions
+    from .deployment_manifest import SOURCES
+    from .deployment_transaction import require_transaction_directory
+    from .yaml_utils import load_yaml
+
+    project = Path(project_root).absolute()
+
+    emit("Deployment recovery status")
+
+    try:
+        require_transaction_directory(project)
+
+        transaction_root = project
+
+        # Missing state on a fresh installation is normal.
+        # An unsafe object at any level is not.
+        for component in ("data", "state", "transactions"):
+            transaction_root = transaction_root / component
+
+            try:
+                transaction_root.lstat()
+            except FileNotFoundError:
+                emit("No unfinished transactions found.")
+                return True
+
+            require_transaction_directory(transaction_root)
+
+        blockers = find_unfinished_transactions(
+            transaction_root
+        )
+
+    except Exception as error:
+        emit(f"Unable to inspect transaction state: {error}")
+        emit("No recovery actions have been performed.")
+        return False
+
+    if not blockers:
+        emit("No unfinished transactions found.")
+        return True
+
+    emit(f"Unfinished transaction entries: {len(blockers)}")
+
+    # Configuration is only needed to reconcile a valid
+    # non-terminal transaction against its configured destination.
+    config = None
+    config_error = None
+
+    try:
+        location, config_path = file_location(
+            project,
+            "config/config.yaml",
+        )
+
+        if location != "file":
+            raise DeploymentRecoveryError(
+                "Configuration file is missing or unsafe."
+            )
+
+        config = load_yaml(config_path)
+
+        if not isinstance(config, dict):
+            raise DeploymentRecoveryError(
+                "Invalid deployment configuration."
+            )
+
+    except Exception as error:
+        config_error = str(error)
+
+    for workspace, reason in blockers:
+        emit("")
+        emit(
+            "Workspace: "
+            f"{workspace.relative_to(project).as_posix()}"
+        )
+
+        # The scanner also reports unknown sources, unsafe
+        # directories, missing journals and malformed journals.
+        # These must never be treated as valid transactions.
+        if (
+            workspace.parent.parent != transaction_root
+            or workspace.parent.name not in SOURCES
+            or not reason.startswith("Phase: ")
+        ):
+            emit(f"Investigation required: {reason}")
+            continue
+
+        source = workspace.parent.name
+
+        emit(f"Source: {source}")
+        emit(reason)
+
+        if config_error is not None:
+            emit(
+                "Reconciliation unavailable: "
+                f"{config_error}"
+            )
+            continue
+
+        try:
+            destination_root = validate_deployment_root(
+                project,
+                Path(config["romvault"]["datroot_parent"]),
+                config["sources"][source]["romset_folder"],
+            )
+
+            journal = load_transaction_journal(
+                source,
+                destination_root,
+                workspace,
+            )
+
+            # A concurrent operation may have changed the phase
+            # since discovery. Do not present stale observations
+            # as a reliable reconciliation.
+            if reason != f"Phase: {journal['phase']}":
+                raise DeploymentRecoveryError(
+                    "Transaction phase changed during inspection."
+                )
+
+            result = reconcile_transaction_recovery(
+                project,
+                source,
+                destination_root,
+                workspace,
+            )
+
+            if result["phase"] != journal["phase"]:
+                raise DeploymentRecoveryError(
+                    "Transaction phase changed during reconciliation."
+                )
+
+            emit(f"Destination: {destination_root}")
+            emit(
+                "Reconciliation: "
+                f"{result['reconciliation']}"
+            )
+            emit(
+                "Persistent ownership: "
+                f"{result['manifest_state']}"
+            )
+
+            files = result.get("files", [result])
+
+            observations = Counter(
+                (item["operation"], item["state"])
+                for item in files
+            )
+
+            emit("Destination observations:")
+
+            for (operation, state), count in sorted(
+                observations.items()
+            ):
+                emit(f"  {operation} / {state}: {count}")
+
+            for item in files:
+                before, after = _file_progress(item)
+
+                if not before and not after:
+                    emit(
+                        f"  Investigation required: "
+                        f"{item['path']} ({item['state']})"
+                    )
+
+        except Exception as error:
+            emit(f"Reconciliation unavailable: {error}")
+
+    emit("")
+    emit("Deployment recovery is required.")
+    emit("No recovery actions have been performed.")
+
+    return False
