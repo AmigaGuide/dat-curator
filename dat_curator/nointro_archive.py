@@ -8,6 +8,9 @@ import stat
 from datetime import date, datetime
 from pathlib import Path
 
+from .archive_inspection import ArchiveInspectionError, zip_deployment_members
+from .path_safety import validate_windows_parts
+
 
 LOVE_PACK_DATE_PATTERN = re.compile(
     r"\((\d{4}-\d{2}-\d{2})\)\.zip$",
@@ -17,6 +20,22 @@ LOVE_PACK_DATE_PATTERN = re.compile(
 
 class NointroArchiveError(Exception):
     """Raised when a Love Pack cannot be archived safely."""
+
+
+def require_archive_path(path: Path, *, directory=False, missing_ok=False):
+    """Reject linked, reparse-point and non-ordinary archive paths."""
+    for parent in (*reversed(path.parents), path):
+        try:
+            info = parent.lstat()
+        except FileNotFoundError:
+            if missing_ok:
+                return False
+            raise NointroArchiveError(f"Archive path is missing: {parent}")
+        reject_linked_archive_path(parent)
+        expected_directory = parent != path or directory
+        if not (stat.S_ISDIR(info.st_mode) if expected_directory else stat.S_ISREG(info.st_mode)):
+            raise NointroArchiveError(f"Unsafe archive path: {parent}")
+    return True
 
 
 def love_pack_archive_date(path: Path) -> str:
@@ -53,8 +72,10 @@ def file_sha256(path: Path) -> str:
 
 def validate_love_pack(path: Path) -> None:
     """Check that a Love Pack is readable and contains DAT files."""
+    require_archive_path(path)
     try:
         with zipfile.ZipFile(path) as archive:
+            zip_deployment_members(archive)
             if not any(
                 member.filename.lower().endswith(".dat")
                 and not member.is_dir()
@@ -71,7 +92,7 @@ def validate_love_pack(path: Path) -> None:
                     f"Love Pack contains a damaged member: {damaged_member}"
                 )
 
-    except (zipfile.BadZipFile, OSError, RuntimeError) as error:
+    except (zipfile.BadZipFile, OSError, RuntimeError, ArchiveInspectionError) as error:
         raise NointroArchiveError(
             f"Unable to validate Love Pack: {path.name}"
         ) from error
@@ -84,7 +105,7 @@ def ingest_love_pack(path: Path, archive_root: Path) -> Path:
 
     destination = archive_root / version / path.name
 
-    if destination.exists():
+    if require_archive_path(destination, missing_ok=True):
         if file_sha256(path) == file_sha256(destination):
             # An identical archive is already safely stored.
             path.unlink()
@@ -96,6 +117,7 @@ def ingest_love_pack(path: Path, archive_root: Path) -> Path:
         )
 
     destination.parent.mkdir(parents=True, exist_ok=True)
+    require_archive_path(destination.parent, directory=True)
 
     shutil.move(str(path), str(destination))
 
@@ -104,7 +126,7 @@ def ingest_love_pack(path: Path, archive_root: Path) -> Path:
 
 def find_archived_love_packs(archive_root: Path) -> list[Path]:
     """Find Love Packs without following linked archive paths."""
-    if not archive_root.exists() and not archive_root.is_symlink():
+    if not require_archive_path(archive_root, directory=True, missing_ok=True):
         return []
 
     reject_linked_archive_path(archive_root)
@@ -339,14 +361,11 @@ def supplemental_archive_folder(
     version = normalise_supplemental_version(version)
 
     for value in (subcategory, system_name):
-        if (
-            value in (".", "..")
-            or any(char in value for char in '<>:"/\\|?*')
-            or value.endswith((".", " "))
-        ):
-            raise NointroArchiveError(
-                f"Unsafe supplemental archive path component: {value}"
-            )
+        try:
+            if len(validate_windows_parts(value)) != 1:
+                raise ValueError("Expected one filename component.")
+        except ValueError as error:
+            raise NointroArchiveError(f"Unsafe supplemental archive path component: {value}") from error
 
     return (
         archive_root
@@ -369,15 +388,15 @@ def find_archived_supplemental(
         entry,
     )
 
-    if not version_folder.is_dir():
+    if not require_archive_path(version_folder, directory=True, missing_ok=True):
         return None
 
-    candidates = sorted(
-        path
-        for path in version_folder.iterdir()
-        if path.is_file()
-        and path.suffix.casefold() in (".zip", ".dat", ".xml")
-    )
+    candidates = []
+    for path in sorted(version_folder.iterdir()):
+        if path.suffix.casefold() in (".zip", ".dat", ".xml"):
+            require_archive_path(path)
+            validate_windows_parts(path.name)
+            candidates.append(path)
 
     if not candidates:
         return None
@@ -400,16 +419,14 @@ def validate_archived_supplemental(path: Path) -> None:
     Raises NointroArchiveError if the file is unusable.
     Does not modify the archive.
     """
-    if not path.is_file():
-        raise NointroArchiveError(
-            f"Supplemental archive does not exist: {path}"
-        )
+    require_archive_path(path)
 
     suffix = path.suffix.casefold()
 
     if suffix == ".zip":
         try:
             with zipfile.ZipFile(path) as archive:
+                zip_deployment_members(archive, flat_dat=True)
                 dat_members = [
                     member
                     for member in archive.infolist()
@@ -451,7 +468,7 @@ def validate_archived_supplemental(path: Path) -> None:
                         f"{damaged_member}"
                     )
 
-        except (zipfile.BadZipFile, OSError, RuntimeError) as error:
+        except (zipfile.BadZipFile, OSError, RuntimeError, ArchiveInspectionError) as error:
             raise NointroArchiveError(
                 f"Unable to validate supplemental ZIP: {path.name}"
             ) from error
@@ -523,13 +540,21 @@ def acquire_supplemental(
             f"Unsafe supplemental download filename: {filename}"
         )
 
+    try:
+        if len(validate_windows_parts(filename)) != 1:
+            raise ValueError("Expected one filename component.")
+    except ValueError as error:
+        raise NointroArchiveError(f"Unsafe supplemental filename: {filename}") from error
+
     if not isinstance(payload, bytes) or not payload:
         raise NointroArchiveError(
             "Supplemental download returned no valid content."
         )
 
     folder = supplemental_archive_folder(archive_root, entry)
+    require_archive_path(folder, directory=True, missing_ok=True)
     folder.mkdir(parents=True, exist_ok=True)
+    require_archive_path(folder, directory=True)
 
     destination = folder / filename
     temporary = None
@@ -550,7 +575,7 @@ def acquire_supplemental(
         validate_archived_supplemental(temporary)
 
         # Never overwrite a previously archived file.
-        if destination.exists():
+        if require_archive_path(destination, missing_ok=True):
             raise NointroArchiveError(
                 f"Supplemental archive destination already exists: {destination}"
             )

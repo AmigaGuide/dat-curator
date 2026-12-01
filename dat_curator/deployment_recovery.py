@@ -895,7 +895,7 @@ def rollback_transaction(
 def deploy_zip_transaction(
     project_root, source, destination_root, datroot_parent,
     transaction_root, existing, proposed, actions, archives, logger,
-    *, removals_approved=False, inner_files=None, dat_folders=None, flat_dats=(),
+    *, removals_approved=False, inner_files=None, dat_folders=None, flat_dats=(), flat_members=None,
 ):
     """Stage, journal, apply and finalise an approved ZIP deployment.
 
@@ -903,6 +903,7 @@ def deploy_zip_transaction(
     and removal approval, and supplies collection -> (ZIP, prefix).
     Optional inner_files or dat_folders select members for a collection.
     flat_dats selects one flattened DAT/XML member or a plain DAT/XML file.
+    flat_members selects an exact full ZIP member path and flattens its basename.
     No workspace is created for an unchanged deployment.
     """
     if any(action["action"] == "conflict" for action in actions):
@@ -940,6 +941,7 @@ def deploy_zip_transaction(
                 inner_file=(inner_files or {}).get(name),
                 dat_folder=(dat_folders or {}).get(name),
                 flat_dat=name in flat_dats,
+                flat_member=(flat_members or {}).get(name),
             )
 
     snapshot_owned_files(existing, actions, source, root, workspace)

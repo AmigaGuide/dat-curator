@@ -11,19 +11,28 @@ from datetime import datetime
 
 from .result import (
     RESULT_METADATA_FAILURE,
+    RESULT_DEPLOYMENT_FAILURE,
     RESULT_REVIEW_REQUIRED,
     REVIEW_REASON_TERMS_ACCEPTANCE,
     SourceResult,
     RESULT_ARCHIVE_FAILURE,
     RESULT_COMPLETED,
 )
-from .nointro_deploy import deploy_selected_nointro_platforms, load_nointro_config
+from .nointro_deploy import (
+    deploy_selected_nointro_platforms, load_nointro_config, NointroDeploymentError,
+)
+from .nointro_review import (
+    carry_nointro_retirements, write_inventory_atomically, validate_inventory_membership,
+    approved_retirements,
+)
+from .archive_inspection import ArchiveInspectionError, zip_deployment_members
 from .yaml_utils import yaml_quote, load_yaml
 from .nointro_archive import (
     NointroArchiveError,
     find_archived_love_packs,
     find_archived_supplemental,
     ingest_love_pack,
+    require_archive_path,
     prune_archived_love_packs,
     plan_supplemental_pruning,
     prune_archived_supplementals,
@@ -926,7 +935,7 @@ def write_first_run_nointro_yaml(nointro_yaml, entries):
     nointro_yaml.write_text("\n".join(lines), encoding="utf-8")
 
 
-def write_nointro_inventory_json(inventory_json, entries, love_pack_name):
+def write_nointro_inventory_json(inventory_json, entries, love_pack_name, *, previous_inventory=None):
     data = {
         "source": {
             "name": "No-Intro",
@@ -937,10 +946,9 @@ def write_nointro_inventory_json(inventory_json, entries, love_pack_name):
         "entries": entries,
     }
 
-    inventory_json.write_text(
-        json.dumps(data, indent=2, ensure_ascii=False),
-        encoding="utf-8",
-    )
+    validate_inventory_membership(data)
+    carry_nointro_retirements(previous_inventory, data)
+    write_inventory_atomically(inventory_json, data)
 
 
 def print_nointro_inventory(entries, logger):
@@ -1092,7 +1100,9 @@ def run_nointro(logger, sources_dir, state_dir, project_root):
     pending_inventory_json = state_dir / "nointro_pending_inventory.json"
     inventory_json = state_dir / "nointro_inventory.json"
     incoming_dir = project_root / "data" / "incoming" / "nointro"
+    require_archive_path(incoming_dir, directory=True, missing_ok=True)
     incoming_dir.mkdir(parents=True, exist_ok=True)
+    require_archive_path(incoming_dir, directory=True)
     archive_root = (
         project_root / "data" / "archive" / "nointro" / "love-packs"
     )
@@ -1115,7 +1125,7 @@ def run_nointro(logger, sources_dir, state_dir, project_root):
         f"{'enabled' if check_supplemental_dats else 'disabled'}"
     )
 
-    if changes_yaml.exists():
+    if changes_yaml.exists() or changes_yaml.is_symlink():
         message = f"Review and delete this file before running again: {changes_yaml}"
 
         logger.log("No-Intro changes gate detected.")
@@ -1128,10 +1138,31 @@ def run_nointro(logger, sources_dir, state_dir, project_root):
             message=message,
         )
 
-    if pending_inventory_json.exists():
+    if require_archive_path(pending_inventory_json, missing_ok=True):
+        if not require_archive_path(inventory_json, missing_ok=True):
+            return SourceResult("nointro", "No-Intro", RESULT_REVIEW_REQUIRED,
+                                "Pending inventory lacks its previous approved inventory.")
+        pending = json.loads(pending_inventory_json.read_text(encoding="utf-8"))
+        current = json.loads(inventory_json.read_text(encoding="utf-8"))
+        current_members = validate_inventory_membership(current)
+        pending_members = validate_inventory_membership(pending)
+        # A case/whitespace-only identity change is not a retirement.
+        normalise_key = lambda key: tuple(" ".join(part.casefold().split()) for part in key)
+        current_keys = {normalise_key(key) for key in current_members}
+        pending_keys = {normalise_key(key) for key in pending_members}
+        retired_keys = {normalise_key(key) for key in approved_retirements(pending)}
+        if (current_keys - pending_keys) - retired_keys:
+            # Deleting the gate manually is not evidence of explicit retirement.
+            # Recreate it while the old approved inventory is still available.
+            write_nointro_changes_yaml(changes_yaml, current["summary"], pending["summary"])
+            return SourceResult("nointro", "No-Intro", RESULT_REVIEW_REQUIRED,
+                                "Retired No-Intro entries require explicit review approval.",
+                                [str(changes_yaml)])
         pending_inventory_json.replace(inventory_json)
         logger.log(f"Accepted pending No-Intro inventory: {inventory_json}")
 
+    require_archive_path(inventory_json, missing_ok=True)
+    require_archive_path(nointro_yaml, missing_ok=True)
     logger.report_progress(
         source="nointro",
         phase="checking_love_packs",
@@ -1224,7 +1255,17 @@ def run_nointro(logger, sources_dir, state_dir, project_root):
             message=f"Parsing Love Pack: {latest_love_pack.name}",
             item=latest_love_pack.name,
         )
-        love_pack_entries = parse_love_pack_zip(latest_love_pack)
+        try:
+            require_archive_path(latest_love_pack)
+            with zipfile.ZipFile(latest_love_pack) as archive:
+                zip_deployment_members(archive)
+            love_pack_entries = parse_love_pack_zip(latest_love_pack)
+            if not love_pack_entries:
+                raise NointroArchiveError("Love Pack contains no DAT entries.")
+        except (ArchiveInspectionError, NointroArchiveError, OSError, zipfile.BadZipFile,
+                RuntimeError) as error:
+            return SourceResult("nointro", "No-Intro", RESULT_ARCHIVE_FAILURE,
+                                "No-Intro Love Pack could not be validated.", [str(error)])
 
         logger.report_progress(
             source="nointro",
@@ -1382,6 +1423,7 @@ def run_nointro(logger, sources_dir, state_dir, project_root):
     )
 
     current_summary = inventory_summary(combined_entries, love_pack_name)
+    previous_inventory = None
 
     if inventory_json.exists():
         previous_inventory = json.loads(inventory_json.read_text(encoding="utf-8"))
@@ -1407,6 +1449,7 @@ def run_nointro(logger, sources_dir, state_dir, project_root):
                 inventory_json=pending_inventory_json,
                 entries=combined_entries,
                 love_pack_name=love_pack_name,
+                previous_inventory=previous_inventory,
             )
             logger.log(
                 f"Created pending inventory: {pending_inventory_json}"
@@ -1469,6 +1512,7 @@ def run_nointro(logger, sources_dir, state_dir, project_root):
         inventory_json=inventory_json,
         entries=combined_entries,
         love_pack_name=love_pack_name,
+        previous_inventory=previous_inventory,
     )
     logger.log(f"Created/updated: {inventory_json}")
 
@@ -1526,6 +1570,10 @@ def run_nointro(logger, sources_dir, state_dir, project_root):
         )
     except NointroTermsRequired:
         return nointro_terms_required_result(logger)
+    except NointroDeploymentError as error:
+        logger.log(f"No-Intro deployment stopped: {error}")
+        return SourceResult("nointro", "No-Intro", RESULT_DEPLOYMENT_FAILURE,
+                            "No-Intro deployment could not be completed safely.", [str(error)])
 
     if deployment_completed is False:
         logger.log(

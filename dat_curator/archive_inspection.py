@@ -124,11 +124,13 @@ def validate_deployment_paths(paths):
                 )
 
 
-def zip_deployment_members(archive, destination="", *, inner_file=None, dat_folder=None, flat_dat=False):
-    """Validate every ZIP path and select all files, one named member or DATs in one folder."""
+def zip_deployment_members(archive, destination="", *, inner_file=None, dat_folder=None, flat_dat=False, flat_member=None):
+    """Validate ZIP paths and select all files or explicitly identified DAT members."""
     prefix = validate_destination(destination)
-    if flat_dat and (inner_file is not None or dat_folder is not None):
+    if sum((inner_file is not None, dat_folder is not None, flat_dat, flat_member is not None)) > 1:
         raise ArchiveInspectionError("Conflicting ZIP selectors.")
+    if flat_member is not None:
+        validate_windows_parts(flat_member)
     if dat_folder is not None:
         if inner_file is not None or len(validate_windows_parts(dat_folder)) != 1:
             raise ArchiveInspectionError("DAT folder selector must be one top-level folder.")
@@ -164,6 +166,15 @@ def zip_deployment_members(archive, destination="", *, inner_file=None, dat_fold
             and member.filename.casefold().endswith(".dat")
         ]
 
+    if flat_member is not None:
+        members = [
+            ("/".join(prefix + [path.rsplit("/", 1)[-1]]), member)
+            for path, member in members if member.filename == flat_member
+        ]
+        if (len(members) != 1 or not members[0][1].file_size
+                or Path(flat_member).suffix.casefold() not in (".dat", ".xml")):
+            raise ArchiveInspectionError(f"Missing, empty or invalid selected DAT: {flat_member!r}")
+
     if flat_dat:
         members = [
             ("/".join(prefix + [path.rsplit("/", 1)[-1]]), member)
@@ -175,7 +186,7 @@ def zip_deployment_members(archive, destination="", *, inner_file=None, dat_fold
     return members
 
 
-def inspect_zip(zip_path, destination="", *, inner_file=None, dat_folder=None, flat_dat=False):
+def inspect_zip(zip_path, destination="", *, inner_file=None, dat_folder=None, flat_dat=False, flat_member=None):
     """Describe selected ZIP contents without extracting them.
 
     Returns file records with paths relative to the source DatRoot.
@@ -185,7 +196,7 @@ def inspect_zip(zip_path, destination="", *, inner_file=None, dat_folder=None, f
     try:
         with zipfile.ZipFile(Path(zip_path), "r") as archive:
             for relative_path, member in zip_deployment_members(
-                archive, destination, inner_file=inner_file, dat_folder=dat_folder, flat_dat=flat_dat
+                archive, destination, inner_file=inner_file, dat_folder=dat_folder, flat_dat=flat_dat, flat_member=flat_member
             ):
                 metadata = hash_zip_member(archive, member)
 

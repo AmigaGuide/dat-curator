@@ -7,6 +7,8 @@ from pathlib import Path
 
 import yaml
 
+from .nointro_archive import NointroArchiveError, require_archive_path
+
 
 def _membership(summary):
     """Return category-aware membership keys."""
@@ -18,6 +20,79 @@ def _membership(summary):
         )
         for item in summary["membership"]
     }
+
+
+def validate_inventory_membership(inventory):
+    """Require a complete, unique category-qualified entry/summary mapping."""
+    entries = inventory["entries"]
+    summary = inventory["summary"]
+    if not isinstance(entries, list) or not entries:
+        raise ValueError("No-Intro inventory has no entries.")
+    keys = set()
+    normalised = set()
+    for entry in entries:
+        key = (entry["section"], entry.get("subcategory") or "", entry["system_name"])
+        if any(not isinstance(part, str) for part in key) or not key[0] or not key[2]:
+            raise ValueError("Invalid No-Intro inventory identity.")
+        folded = tuple(" ".join(part.casefold().split()) for part in key)
+        if folded in normalised:
+            raise ValueError(f"Duplicate No-Intro inventory identity: {key}")
+        keys.add(key)
+        normalised.add(folded)
+    if (summary["dat_count"] != len(entries) or len(summary["membership"]) != len(entries)
+            or _membership(summary) != keys):
+        raise ValueError("No-Intro inventory summary differs from its entries.")
+    return keys
+
+
+def approved_retirements(inventory):
+    """Read validated category-aware retirement approvals; never current members."""
+    raw = inventory.get("approved_retirements", [])
+    if not isinstance(raw, list):
+        raise ValueError("Invalid No-Intro retirement approvals.")
+    result = set()
+    for item in raw:
+        if (not isinstance(item, list) or len(item) != 3
+                or any(not isinstance(part, str) for part in item)
+                or not item[0] or not item[2] or tuple(item) in result):
+            raise ValueError("Invalid No-Intro retirement approval.")
+        result.add(tuple(item))
+    def normalised(key):
+        return tuple(" ".join(part.casefold().split()) for part in key)
+    normalised_result = {normalised(k) for k in result}
+    if len(normalised_result) != len(result):
+        raise ValueError("Duplicate No-Intro retirement approval.")
+    if normalised_result & {normalised(k) for k in _membership(inventory["summary"])}:
+        raise ValueError("A current No-Intro collection cannot be retired.")
+    return result
+
+
+def carry_nointro_retirements(previous, current, reviewed=()):
+    """Carry approval while absent, and add only explicitly reconciled retirements."""
+    old = approved_retirements(previous) if previous else set()
+    current_members = {
+        tuple(" ".join(part.casefold().split()) for part in key)
+        for key in _membership(current["summary"])
+    }
+    current["approved_retirements"] = [
+        list(key) for key in sorted(old | set(reviewed))
+        if tuple(" ".join(part.casefold().split()) for part in key) not in current_members
+    ]
+
+
+def write_inventory_atomically(path, data):
+    """Publish inventory metadata without truncating the previous state."""
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8",
+                                         dir=path.parent, prefix=".nointro-inventory-",
+                                         delete=False) as target:
+            temporary = Path(target.name)
+            json.dump(data, target, indent=2, ensure_ascii=False)
+        os.replace(temporary, path)
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
 
 
 def _grouped_entries(grouped):
@@ -92,8 +167,8 @@ def complete_nointro_review(
 ) -> bool:
     """Apply reviewed additions and clear a verified review gate.
 
-    Removed platforms require manual reconciliation.
-    The pending inventory remains untouched for the next source run.
+    Removed platforms require explicit reconciliation.
+    Persist retirement approvals in the pending inventory for the next source run.
     """
     selected_additions = set(selected_additions or [])
     approved_removals = set(approved_removals or [])
@@ -102,18 +177,11 @@ def complete_nointro_review(
     current_path = state_dir / "nointro_inventory.json"
     pending_path = state_dir / "nointro_pending_inventory.json"
 
-    if not all(
-        path.is_file()
-        for path in (
-            nointro_yaml,
-            nointro_changes,
-            current_path,
-            pending_path,
-        )
-    ):
-        return False
-
     try:
+        for path in (nointro_yaml, nointro_changes, current_path, pending_path):
+            if not require_archive_path(path, missing_ok=True):
+                return False
+
         with nointro_changes.open(encoding="utf-8") as source:
             gate = yaml.safe_load(source)
 
@@ -132,8 +200,8 @@ def complete_nointro_review(
         old_summary = current["summary"]
         new_summary = pending["summary"]
 
-        old_members = _membership(old_summary)
-        new_members = _membership(new_summary)
+        old_members = validate_inventory_membership(current)
+        new_members = validate_inventory_membership(pending)
 
         added = new_members - old_members
         removed = old_members - new_members
@@ -252,6 +320,11 @@ def complete_nointro_review(
             target.append(name)
             target.sort(key=str.casefold)
 
+        # Record the verified review before changing YAML or clearing the gate.
+        # A failure leaves the review gate in place and DatRoot untouched.
+        carry_nointro_retirements(current, pending, removed)
+        write_inventory_atomically(pending_path, pending)
+
         # Write YAML to a temporary file before replacing the original.
         temporary = None
 
@@ -287,6 +360,7 @@ def complete_nointro_review(
 
     except (
         OSError,
+        NointroArchiveError,
         ValueError,
         KeyError,
         TypeError,

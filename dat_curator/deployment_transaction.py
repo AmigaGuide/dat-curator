@@ -194,7 +194,7 @@ def stage_zip_files(
     expected_records,
     destination_root,
     workspace,
-    *, inner_file=None, dat_folder=None, flat_dat=False,
+    *, inner_file=None, dat_folder=None, flat_dat=False, flat_member=None,
 ):
     """Stage and verify the explicitly selected ZIP contents."""
     workspace = check_workspace(destination_root, workspace)
@@ -214,7 +214,7 @@ def stage_zip_files(
             members = {
                 relative_path.casefold(): (relative_path, member)
                 for relative_path, member in zip_deployment_members(
-                    archive, destination_prefix, inner_file=inner_file, dat_folder=dat_folder, flat_dat=flat_dat
+                    archive, destination_prefix, inner_file=inner_file, dat_folder=dat_folder, flat_dat=flat_dat, flat_member=flat_member
                 )
             }
 

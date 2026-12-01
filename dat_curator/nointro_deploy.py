@@ -1,162 +1,51 @@
+"""Ownership-aware No-Intro deployment from Love Packs and supplemental archives."""
+
 import json
-import shutil
-import urllib.request
 import zipfile
 from pathlib import Path
-from io import BytesIO
-from urllib.parse import quote
+from yaml import YAMLError
 
-from .yaml_utils import METADATA_KEYS, load_yaml, remove_metadata_keys
+from .yaml_utils import load_yaml, remove_metadata_keys
 from .nointro_archive import (
-    NointroArchiveError,
-    acquire_supplemental,
-    love_pack_archive_date,
-    validate_archived_supplemental,
+    NointroArchiveError, acquire_supplemental, love_pack_archive_date,
+    validate_archived_supplemental, require_archive_path, supplemental_archive_folder,
 )
+from .nointro_review import approved_retirements, validate_inventory_membership
+from .archive_inspection import (
+    ArchiveInspectionError, inspect_zip, hash_zip_member, zip_deployment_members,
+    validate_deployment_paths,
+)
+from .path_safety import validate_windows_parts
+from .deployment_execute import DeploymentExecutionError, validate_deployment_root
+from .deployment_manifest import DeploymentManifestError, manifest_path, load_manifest, new_manifest
+from .deployment_plan import build_deployment_plan, file_location, file_sha256, flatten_collections
+from .deployment_preflight import DeploymentPreflightError
+from .deployment_transaction import TransactionPreparationError, deployment_lock
+from .deployment_journal import DeploymentJournalError, require_no_unfinished_transactions
+from .deployment_recovery import DeploymentRecoveryError, deploy_zip_transaction
 
 
 class NointroDeploymentError(Exception):
     pass
 
 
-def clear_folder_contents(folder, logger):
-    if not folder.exists():
-        folder.mkdir(parents=True, exist_ok=True)
-        return
-
-    logger.log(f"Cleaning existing deployment folder: {folder}")
-
-    for item in folder.iterdir():
-        if item.is_dir():
-            shutil.rmtree(item)
-            logger.log(f"  Removed folder: {item}")
-        else:
-            item.unlink()
-            logger.log(f"  Removed file: {item}")
-
-
 def load_nointro_config(path):
-
-    datroot_parent = None
-    nointro_folder = None
-    allow_datroot_cleanup = None
-    keep_versions = None
-    check_supplemental_dats = False
-    current_section = []
-
-    with path.open("r", encoding="utf-8") as file:
-        for raw_line in file:
-            line = raw_line.rstrip("\n")
-
-            if not line.strip() or line.lstrip().startswith("#"):
-                continue
-
-            indent = len(line) - len(line.lstrip(" "))
-            stripped = line.strip()
-
-            if stripped.endswith(":"):
-                key = stripped[:-1]
-
-                level = indent // 2
-
-                current_section = current_section[:level]
-                current_section.append(key)
-
-                continue
-
-            if ":" not in stripped:
-                continue
-
-            key, value = stripped.split(":", 1)
-            key = key.strip()
-            value = unquote_yaml_key(value.strip())
-
-            path_key = tuple(current_section + [key])
-
-            if path_key == ("romvault", "datroot_parent"):
-                datroot_parent = value
-
-            elif path_key == ("sources", "nointro", "romset_folder"):
-                nointro_folder = value
-
-            elif path_key == ("safety", "allow_datroot_cleanup"):
-                allow_datroot_cleanup = value.casefold() == "true"
-
-            elif path_key == ("archive", "keep_versions"):
-                keep_versions = int(value)
-
-            elif path_key == ("sources", "nointro", "check_supplemental_dats"):
-                if value.casefold() not in ("true", "false"):
-                    raise NointroDeploymentError(
-                        "sources.nointro.check_supplemental_dats "
-                        "must be true or false."
-                    )
-
-                check_supplemental_dats = value.casefold() == "true"
-
-    if not datroot_parent:
-        raise NointroDeploymentError(
-            "Unable to determine romvault.DatRoot_parent from config.yaml"
-        )
-
-    if keep_versions is None:
-        raise NointroDeploymentError(
-            "Unable to determine archive.keep_versions from config.yaml"
-        )
-
-    if allow_datroot_cleanup is None:
-        raise NointroDeploymentError(
-            "Unable to determine safety.allow_datroot_cleanup from config.yaml"
-        )
-
-    if nointro_folder is None:
-        raise NointroDeploymentError(
-            "Unable to determine sources.nointro.romset_folder from config.yaml"
-        )
-
+    raw = load_yaml(path)
+    source = raw["sources"]["nointro"]
+    keep = raw["archive"]["keep_versions"]
+    cleanup = raw["safety"]["allow_datroot_cleanup"]
+    supplemental = source.get("check_supplemental_dats", False)
+    if type(keep) is not int or keep == 0 or keep < -1:
+        raise NointroDeploymentError("archive.keep_versions must be -1 or a positive integer.")
+    if type(cleanup) is not bool or type(supplemental) is not bool:
+        raise NointroDeploymentError("No-Intro cleanup and supplemental preferences must be boolean.")
     return {
-        "datroot_parent": datroot_parent,
-        "nointro_folder": nointro_folder,
-        "allow_datroot_cleanup": allow_datroot_cleanup,
-        "keep_versions": keep_versions,
-        "check_supplemental_dats": check_supplemental_dats,
+        "datroot_parent": raw["romvault"]["datroot_parent"],
+        "nointro_folder": source["romset_folder"],
+        "allow_datroot_cleanup": cleanup,
+        "keep_versions": keep,
+        "check_supplemental_dats": supplemental,
     }
-
-
-def encode_url_path(url):
-    parts = url.split("/", 3)
-
-    if len(parts) < 4:
-        return url
-
-    prefix = "/".join(parts[:3])
-    path = parts[3]
-
-    return f"{prefix}/{quote(path, safe='/:%?=&')}"
-
-
-def deploy_datomatic_zip_payload(payload, entry, destination_folder, logger):
-    with zipfile.ZipFile(BytesIO(payload), "r") as archive:
-        dat_members = [
-            member
-            for member in archive.infolist()
-            if not member.is_dir()
-            and Path(member.filename).suffix.lower() in (".dat", ".xml")
-        ]
-
-        if len(dat_members) != 1:
-            raise NointroDeploymentError(
-                f"Expected one DAT/XML in downloaded ZIP for "
-                f"{entry.get('system_name')}, found {len(dat_members)}."
-            )
-
-        member = dat_members[0]
-        destination_path = destination_folder / Path(member.filename).name
-
-        with archive.open(member) as source, destination_path.open("wb") as target:
-            shutil.copyfileobj(source, target)
-
-    logger.log(f"    DAT extracted from ZIP to: {destination_path}")
 
 
 def load_json(path):
@@ -168,314 +57,72 @@ def normalise_name(value):
     return " ".join(value.casefold().split())
 
 
-def parse_simple_nested_yaml(path, heading):
-    """Parse a nested No-Intro YAML section."""
-    config = load_yaml(path)
-
-    section = config.get(heading, {})
-
-    if not isinstance(section, dict):
-        return {}
-
-    return remove_metadata_keys(section)
+def inventory_key(entry):
+    return tuple(normalise_name(value) for value in
+                 (entry.get("section") or "", entry.get("subcategory") or "", entry.get("system_name") or ""))
 
 
-def parse_destinations_yaml(path):
-    result = {}
-    current_section = None
-    in_heading = False
+def collection_id(key):
+    return json.dumps(list(key), ensure_ascii=False)
 
-    with path.open("r", encoding="utf-8") as file:
-        for raw_line in file:
-            line = raw_line.rstrip("\n")
 
-            if not line.strip() or line.lstrip().startswith("#"):
-                continue
-
-            if not line.startswith(" ") and line.rstrip(":") == "destinations":
-                in_heading = True
-                continue
-
-            if in_heading and not line.startswith(" "):
-                break
-
-            if not in_heading:
-                continue
-
-            stripped = line.strip()
-
-            if line.startswith("  ") and not line.startswith("    "):
-                if ":" not in stripped:
-                    continue
-
-                key, value = stripped.split(":", 1)
-                section_key = unquote_yaml_key(key.strip())
-
-                if section_key in METADATA_KEYS:
-                    current_section = None
-                    continue
-
-                current_section = section_key
-
-                value = value.strip()
-                if value:
-                    result[current_section] = unquote_yaml_key(value)
-                else:
-                    result[current_section] = {}
-
-                continue
-
-            if line.startswith("    ") and current_section:
-                if ":" not in stripped:
-                    continue
-
-                key, value = stripped.split(":", 1)
-
-                subcategory = unquote_yaml_key(key.strip())
-
-                if subcategory in METADATA_KEYS:
-                    continue
-
-                destination = unquote_yaml_key(value.strip())
-                result.setdefault(current_section, {})[subcategory] = destination
-
+def flatten_selections(raw, section):
+    mapping = remove_metadata_keys(raw.get(section, {}) or {})
+    if not isinstance(mapping, dict):
+        raise NointroDeploymentError(f"Invalid No-Intro {section} mapping.")
+    result = set()
+    for category, value in mapping.items():
+        if not isinstance(category, str) or not category:
+            raise NointroDeploymentError("Invalid No-Intro category.")
+        groups = value.items() if isinstance(value, dict) else [("", value)]
+        for subcategory, names in groups:
+            if not isinstance(subcategory, str) or not isinstance(names, list):
+                raise NointroDeploymentError(f"Invalid No-Intro selection: {category}/{subcategory}")
+            for name in names:
+                if not isinstance(name, str) or not name.strip():
+                    raise NointroDeploymentError("Invalid No-Intro selection name.")
+                key = tuple(normalise_name(v) for v in (category, subcategory, name))
+                if key in result:
+                    raise NointroDeploymentError(f"Duplicate No-Intro selection: {key}")
+                result.add(key)
     return result
 
 
-def unquote_yaml_key(value):
-    value = value.strip()
-
-    if value == "[]":
-        return value
-
-    if len(value) >= 2 and value[0] == '"' and value[-1] == '"':
-        value = value[1:-1]
-        value = value.replace('\\"', '"').replace("\\\\", "\\")
-
-    return value
-
-
-def flatten_download_selections(downloads):
-    selections = []
-
-    for section, value in downloads.items():
-        if isinstance(value, dict):
-            for subcategory, names in value.items():
-                for name in names:
-                    selections.append(
-                        {
-                            "section": section,
-                            "subcategory": subcategory,
-                            "system_name": name,
-                        }
-                    )
-        else:
-            for name in value:
-                selections.append(
-                    {
-                        "section": section,
-                        "subcategory": None,
-                        "system_name": name,
-                    }
-                )
-
-    return selections
-
-
-def inventory_key(entry):
-    return (
-        normalise_name(entry.get("section") or ""),
-        normalise_name(entry.get("subcategory") or ""),
-        normalise_name(entry.get("system_name") or ""),
-    )
-
-
-def selection_key(selection):
-    return (
-        normalise_name(selection.get("section") or ""),
-        normalise_name(selection.get("subcategory") or ""),
-        normalise_name(selection.get("system_name") or ""),
-    )
-
-
 def destination_for_entry(entry, destinations):
-    section = entry.get("section")
+    section = entry["section"]
     subcategory = entry.get("subcategory")
-
     value = destinations.get(section)
-
     if isinstance(value, dict):
-        destination = value.get(subcategory)
-    else:
-        destination = value
-
-    if not destination:
-        destination = subcategory or section
-
-    return Path(destination)
-
-
-def filename_for_entry(entry):
-    display_name = entry.get("display_name") or entry.get("system_name")
-
-    if display_name.lower().endswith(".dat"):
-        return display_name
-
-    return f"{display_name}.dat"
+        value = value.get(subcategory)
+    if value is None or value == "":
+        value = subcategory or section
+    if value == ".":
+        return ""
+    if not isinstance(value, str) or not value:
+        raise NointroDeploymentError(f"Invalid No-Intro destination: {section}/{subcategory}")
+    # Configured relative Windows folder separators remain supported.
+    return "/".join(validate_windows_parts(value.replace("\\", "/")))
 
 
-def latest_love_pack_from_inventory(entries, project_root):
-    """Find the Love Pack referenced by the current inventory."""
-    love_pack_names = {
-        entry.get("love_pack")
-        for entry in entries
-        if entry.get("source") == "love_pack" and entry.get("love_pack")
-    }
-
-    if not love_pack_names:
-        return None
-
-    incoming_dir = project_root / "data" / "incoming" / "nointro"
-    archive_root = (
-        project_root / "data" / "archive" / "nointro" / "love-packs"
-    )
-
-    candidates = []
-
-    for name in love_pack_names:
-        # Existing location, retained for backward compatibility.
-        incoming_path = incoming_dir / name
-
-        if incoming_path.is_file():
-            candidates.append(incoming_path)
-
-        # New permanent archive location.
-        try:
-            version = love_pack_archive_date(Path(name))
-        except NointroArchiveError:
-            continue
-
-        archived_path = archive_root / version / name
-
-        if archived_path.is_file():
-            candidates.append(archived_path)
-
-    if not candidates:
-        return None
-
-    candidates.sort(
-        key=lambda path: (
-            love_pack_archive_date(path),
-            path.name.casefold(),
-        ),
-        reverse=True,
-    )
-
-    return candidates[0]
-
-
-def deploy_love_pack_entry(entry, love_pack_path, destination_folder, logger):
-    zip_member = entry.get("zip_member")
-
-    if not zip_member:
-        raise NointroDeploymentError(
-            f"Missing ZIP member for Love Pack entry: {entry.get('system_name')}"
-        )
-
-    destination_folder.mkdir(parents=True, exist_ok=True)
-    destination_path = destination_folder / Path(zip_member).name
-
-    with zipfile.ZipFile(love_pack_path, "r") as archive:
-        with archive.open(zip_member) as source, destination_path.open("wb") as target:
-            shutil.copyfileobj(source, target)
-
-    logger.log(f"    DAT deployed to: {destination_path}")
-
-
-def deploy_archived_supplemental(
-    archive_path: Path,
-    entry: dict,
-    destination_folder: Path,
-    logger,
-) -> Path:
-    """Deploy a supplemental DAT from its local archive.
-
-    No network requests are performed.
-    """
-    # Validate before modifying the destination folder.
-    validate_archived_supplemental(archive_path)
-
-    if archive_path.suffix.casefold() == ".zip":
-        with zipfile.ZipFile(archive_path, "r") as archive:
-            dat_members = [
-                member
-                for member in archive.infolist()
-                if not member.is_dir()
-                and Path(member.filename).suffix.casefold()
-                in (".dat", ".xml")
-            ]
-
-            # The validator has already verified there is one.
-            member = dat_members[0]
-            destination = destination_folder / Path(member.filename).name
-
-            destination_folder.mkdir(parents=True, exist_ok=True)
-
-            with archive.open(member) as source:
-                with destination.open("wb") as target:
-                    shutil.copyfileobj(source, target)
-
-    else:
-        destination = destination_folder / archive_path.name
-
-        destination_folder.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(archive_path, destination)
-
-    logger.log(
-        f"    Supplemental DAT deployed from archive: {destination}"
-    )
-
-    return destination
-
-
-def download_datomatic_entry(entry, destination_folder, logger):
-    dat_url = entry.get("dat_url")
-
-    if not dat_url:
-        raise NointroDeploymentError(
-            f"Missing DAT URL for DAT-o-MATIC entry: {entry.get('system_name')}"
-        )
-
-    destination_folder.mkdir(parents=True, exist_ok=True)
-
-    encoded_url = encode_url_path(dat_url)
-
-    request = urllib.request.Request(
-        encoded_url,
-        headers={"User-Agent": "dat-curator/0.1"},
-    )
-
-    logger.log(f"    Downloading DAT-o-MATIC entry: {dat_url}")
-    logger.log(f"    Downloading DAT-o-MATIC entry: {encoded_url}")
-
-    with urllib.request.urlopen(request, timeout=120) as response:
-        payload = response.read()
-
-    if zipfile.is_zipfile(BytesIO(payload)):
-        deploy_datomatic_zip_payload(
-            payload=payload,
-            entry=entry,
-            destination_folder=destination_folder,
-            logger=logger,
-        )
-        return
-
-    destination_path = destination_folder / filename_for_entry(entry)
-
-    with destination_path.open("wb") as target:
-        target.write(payload)
-
-    logger.log(f"    DAT downloaded to: {destination_path}")
+def latest_love_pack_from_inventory(entries, project_root, *, expected_name):
+    """Locate the exact approved pack, never an unrelated newer archive."""
+    names = {entry.get("love_pack") for entry in entries if entry.get("source") == "love_pack"}
+    if names != {expected_name} or not isinstance(expected_name, str):
+        raise NointroDeploymentError("Inconsistent No-Intro Love Pack identity.")
+    if len(validate_windows_parts(expected_name)) != 1:
+        raise NointroDeploymentError("Unsafe No-Intro Love Pack filename.")
+    version = love_pack_archive_date(Path(expected_name))
+    archived = project_root / "data/archive/nointro/love-packs" / version / expected_name
+    incoming = project_root / "data/incoming/nointro" / expected_name
+    archive_exists = require_archive_path(archived, missing_ok=True)
+    incoming_exists = require_archive_path(incoming, missing_ok=True)
+    if archive_exists and incoming_exists and file_sha256(archived) != file_sha256(incoming):
+        raise NointroDeploymentError("Different Love Packs share the approved filename.")
+    if archive_exists:
+        return archived
+    if incoming_exists:
+        return incoming
+    raise NointroDeploymentError("The approved Love Pack could not be found.")
 
 
 def prepare_supplemental_archives(
@@ -562,263 +209,195 @@ def prepare_supplemental_archives(
     return prepared
 
 
-def deploy_selected_nointro_platforms(
-    project_root,
-    sources_dir,
-    state_dir,
-    logger,
-    supplemental_download=None,
-):
-    nointro_yaml = sources_dir / "nointro.yaml"
-    inventory_json = state_dir / "nointro_inventory.json"
-
-    if not nointro_yaml.exists():
-        raise NointroDeploymentError(
-            f"No-Intro configuration file is missing: {nointro_yaml}"
+def deploy_selected_nointro_platforms(project_root, sources_dir, state_dir, logger,
+                                      supplemental_download=None):
+    """Preserve the runner's bool contract and Terms-required exception."""
+    try:
+        return _deploy_selected_nointro_platforms(
+            Path(project_root), Path(sources_dir), Path(state_dir), logger, supplemental_download,
         )
+    except (NointroArchiveError, ArchiveInspectionError,
+            DeploymentManifestError, DeploymentExecutionError, DeploymentPreflightError,
+            TransactionPreparationError, DeploymentJournalError, DeploymentRecoveryError,
+            OSError, ValueError, KeyError, TypeError, YAMLError, RuntimeError, zipfile.BadZipFile,
+            EOFError) as error:
+        raise NointroDeploymentError(str(error)) from error
 
-    if not inventory_json.exists():
-        raise NointroDeploymentError(
-            f"No-Intro inventory file is missing: {inventory_json}"
-        )
 
-    downloads = parse_simple_nested_yaml(nointro_yaml, "download")
-    destinations = parse_destinations_yaml(nointro_yaml)
-    selections = flatten_download_selections(downloads)
+def _deploy_selected_nointro_platforms(project, sources, state, logger, supplemental_download):
+    from .nointro import parse_love_pack_zip, SPECIAL_DATABASE_SECTION
 
-    if not selections:
-        logger.log("No No-Intro platforms selected for deployment.")
-        return False
+    yaml_path = sources / "nointro.yaml"
+    inventory_path = state / "nointro_inventory.json"
+    gate = sources / "nointro_changes.yaml"
+    pending = state / "nointro_pending_inventory.json"
+    config_path = project / "config/config.yaml"
+    for path in (yaml_path, inventory_path, config_path):
+        if file_location(project, path.relative_to(project).as_posix())[0] != "file":
+            raise NointroDeploymentError(f"Missing or unsafe No-Intro input: {path}")
 
-    inventory = load_json(inventory_json)
-    entries = inventory.get("entries", [])
-
-    entries_by_key = {
-        inventory_key(entry): entry
-        for entry in entries
-    }
-
-    selected_entries = []
-    missing = []
-
-    for selection in selections:
-        entry = entries_by_key.get(selection_key(selection))
-
-        if entry:
-            selected_entries.append(entry)
-        else:
-            missing.append(selection)
-
-    if missing:
-        logger.log("No-Intro deployment stopped: selected entries missing from inventory.")
-        for selection in missing:
-            logger.log(
-                f"  Missing: {selection['section']} / "
-                f"{selection.get('subcategory') or '-'} / {selection['system_name']}"
-            )
-        raise NointroDeploymentError(
-            f"{len(missing)} selected No-Intro DAT(s) "
-            "could not be found in the current inventory. "
-            "Deployment cancelled."
-        )
-
-    total_entries = len(selected_entries)
-
-    logger.report_progress(
-        source="nointro",
-        phase="preparing_deployment",
-        message=f"Preparing {total_entries} selected No-Intro DATs...",
-    )
-
-    love_pack_path = latest_love_pack_from_inventory(entries, project_root)
-
-    config_path = project_root / "config" / "config.yaml"
     config = load_nointro_config(config_path)
+    parent = Path(config["datroot_parent"])
+    root = validate_deployment_root(project, parent, config["nointro_folder"])
 
-    if not config["check_supplemental_dats"]:
-        supplemental_selected = [
-            entry
-            for entry in selected_entries
-            if entry.get("source") != "love_pack"
-        ]
+    def check_no_review():
+        for path in (gate, pending):
+            if file_location(project, path.relative_to(project).as_posix())[0] != "missing":
+                raise NointroDeploymentError("No-Intro inventory review is outstanding.")
 
-        if supplemental_selected:
-            names = ", ".join(
-                entry.get("system_name", "Unknown")
-                for entry in supplemental_selected
-            )
+    with deployment_lock(project, root) as transactions:
+        require_no_unfinished_transactions(transactions)
+        check_no_review()
+        raw = load_yaml(yaml_path)
+        selected = flatten_selections(raw, "download")
+        skipped = flatten_selections(raw, "skip")
+        unavailable = flatten_selections(raw, "unavailable")
+        if selected & skipped or selected & unavailable or skipped & unavailable:
+            raise NointroDeploymentError("Contradictory No-Intro selections.")
+        if not selected:
+            logger.log("No No-Intro platforms selected; retaining existing DATs.")
+            return False
 
-            raise NointroDeploymentError(
-                "Supplemental DAT deployment is disabled, but "
-                f"the following supplemental DATs are selected: {names}. "
-                "Enable supplemental checking or remove these "
-                "selections before deployment."
-            )
+        inventory = load_json(inventory_path)
+        validate_inventory_membership(inventory)
+        retired = {tuple(normalise_name(p) for p in key) for key in approved_retirements(inventory)}
+        entries = inventory["entries"]
+        entries_by_key = {inventory_key(entry): entry for entry in entries}
+        for key in selected | skipped:
+            entry = entries_by_key.get(key)
+            if entry is None or not (entry.get("dat_url") or entry.get("zip_member")):
+                raise NointroDeploymentError(f"No current downloadable No-Intro entry: {key}")
 
-    love_pack_entries = [
-        entry
-        for entry in selected_entries
-        if entry.get("source") == "love_pack"
-    ]
+        destinations = remove_metadata_keys(raw.get("destinations", {}))
+        if not isinstance(destinations, dict):
+            raise NointroDeploymentError("Invalid No-Intro destination mapping.")
 
-    if love_pack_entries:
-        if not love_pack_path or not love_pack_path.is_file():
-            raise NointroDeploymentError(
-                "The Love Pack required for deployment could not be found. "
-                "DAT destination cleanup has been cancelled."
-            )
+        relative = manifest_path(project, "nointro").relative_to(project).as_posix()
+        status, path = file_location(project, relative)
+        if status not in ("missing", "file"):
+            raise NointroDeploymentError(f"Unsafe ownership manifest: {path}")
+        existing = load_manifest(project, "nointro", root)
+        for identity, collection in existing["collections"].items():
+            parts = [collection.get("section"), collection.get("subcategory"), collection.get("name")]
+            if (any(not isinstance(p, str) for p in parts)
+                    or not parts[0] or not parts[2]
+                    or identity != collection_id(tuple(normalise_name(p) for p in parts))
+                    or len(collection["files"]) != 1
+                    or Path(collection["files"][0]["path"]).suffix.casefold() not in (".dat", ".xml")):
+                raise NointroDeploymentError(f"Invalid owned No-Intro collection: {identity}")
 
-        try:
-            with zipfile.ZipFile(love_pack_path) as archive:
-                members = set(archive.namelist())
+        chosen = [entries_by_key[key] for key in sorted(selected)]
+        supplemental = [entry for entry in chosen if entry.get("source") != "love_pack"]
+        if supplemental and not config["check_supplemental_dats"]:
+            raise NointroDeploymentError("Supplemental DAT deployment is disabled but supplemental DATs are selected.")
+        if supplemental and supplemental_download is None:
+            raise NointroDeploymentError("Supplemental archive acquisition is not configured.")
+        for entry in supplemental:
+            if entry["section"] != SPECIAL_DATABASE_SECTION or not entry.get("dat_url"):
+                raise NointroDeploymentError("Invalid No-Intro supplemental inventory entry.")
 
-                for entry in love_pack_entries:
-                    member = entry.get("zip_member")
-
-                    if not member or member not in members:
-                        raise NointroDeploymentError(
-                            "Selected DAT is missing from the Love Pack: "
-                            f"{entry.get('system_name')}"
-                        )
-
-                damaged_member = archive.testzip()
-
-                if damaged_member:
-                    raise NointroDeploymentError(
-                        "Love Pack integrity check failed: "
-                        f"{damaged_member}"
-                    )
-
-        except (zipfile.BadZipFile, OSError, RuntimeError) as error:
-            raise NointroDeploymentError(
-                f"Unable to validate Love Pack before deployment: {error}"
-            ) from error
-
-        logger.log(
-            "No-Intro Love Pack pre-deployment validation passed."
+        # Validate the whole approved Love Pack, even if only supplementals
+        # are selected. An incomplete pack is never removal approval.
+        love_entries = [entry for entry in entries if entry.get("source") == "love_pack"]
+        love_pack = latest_love_pack_from_inventory(
+            love_entries, project, expected_name=inventory["summary"]["love_pack"],
         )
+        actual_entries = parse_love_pack_zip(love_pack)
+        if (not actual_entries or len(actual_entries) != len(love_entries)
+                or {e["zip_member"]: e for e in actual_entries}
+                != {e["zip_member"]: e for e in love_entries}):
+            raise NointroDeploymentError("Love Pack contents differ from the approved inventory.")
 
+        proposed = new_manifest("nointro", root)
+        archives = {}
+        flat_members = {}
+        flat_dats = set()
+        logger.report_progress(source="nointro", phase="preparing_deployment",
+                               message=f"Preparing {len(chosen)} selected No-Intro DATs...")
 
-    supplemental_entries = [
-        entry
-        for entry in selected_entries
-        if entry.get("source") != "love_pack"
-    ]
+        def add_record(entry, record, archive, prefix):
+            key = inventory_key(entry)
+            identity = collection_id(key)
+            proposed["collections"][identity] = {
+                "section": entry["section"], "subcategory": entry.get("subcategory") or "",
+                "name": entry["system_name"],
+                "version": entry.get("version") or love_pack_archive_date(love_pack),
+                "files": [record],
+            }
+            archives[identity] = (archive, prefix)
+            return identity
 
-    prepared_supplementals = {}
+        # Inspect the shared ZIP once; selected full-member paths retain
+        # category identity even where two categories share a basename.
+        with zipfile.ZipFile(love_pack) as archive:
+            members = {member.filename: member for _, member in zip_deployment_members(archive)}
+            damaged = archive.testzip()
+            if damaged is not None:
+                raise NointroDeploymentError(f"Love Pack integrity check failed: {damaged}")
+            for entry in chosen:
+                if entry.get("source") != "love_pack":
+                    continue
+                member = members[entry["zip_member"]]
+                if not member.file_size:
+                    raise NointroDeploymentError(f"Empty Love Pack DAT: {member.filename}")
+                prefix = destination_for_entry(entry, destinations)
+                basename = member.filename.rsplit("/", 1)[-1]
+                record = {"path": "/".join(filter(None, (prefix, basename))), **hash_zip_member(archive, member)}
+                identity = add_record(entry, record, love_pack, prefix)
+                flat_members[identity] = member.filename
 
-    if supplemental_entries:
-        if supplemental_download is None:
-            raise NointroDeploymentError(
-                "Supplemental archive acquisition is not yet "
-                "configured. DAT deployment has been cancelled."
-            )
+        archive_root = project / "data/archive/nointro/supplemental"
+        folders = [supplemental_archive_folder(archive_root, entry) for entry in supplemental]
+        if len({str(p).casefold() for p in folders}) != len(folders):
+            raise NointroDeploymentError("Selected supplemental archive folders collide.")
+        prepared = prepare_supplemental_archives(chosen, archive_root, supplemental_download, logger)
+        for entry in supplemental:
+            path = prepared[inventory_key(entry)]
+            if path.parent != supplemental_archive_folder(archive_root, entry):
+                raise NointroDeploymentError("Supplemental archive version or location changed.")
+            validate_archived_supplemental(path)
+            prefix = destination_for_entry(entry, destinations)
+            if path.suffix.casefold() == ".zip":
+                record = inspect_zip(path, prefix, flat_dat=True)[0]
+            else:
+                record = {"path": "/".join(filter(None, (prefix, path.name))),
+                          "size": path.stat().st_size, "sha256": file_sha256(path)}
+            identity = add_record(entry, record, path, prefix)
+            flat_dats.add(identity)
 
-        supplemental_archive_root = (
-            project_root
-            / "data"
-            / "archive"
-            / "nointro"
-            / "supplemental"
+        validate_deployment_paths(record["path"] for c in proposed["collections"].values() for record in c["files"])
+        old_paths = flatten_collections(existing)
+        for path, entry in flatten_collections(proposed).items():
+            if path in old_paths and old_paths[path]["collection"] != entry["collection"]:
+                raise NointroDeploymentError(f"Destination belongs to another No-Intro collection: {path}")
+        actions = build_deployment_plan(existing, proposed, "nointro", root)
+        for action in actions:
+            if action["action"] == "conflict":
+                raise NointroDeploymentError(f"{action['path']}: {action['reason']}")
+        removals = [a for a in actions if a["action"] in ("remove", "missing")]
+        if removals:
+            if not config["allow_datroot_cleanup"]:
+                raise NointroDeploymentError("Owned DAT removal requires safety.allow_datroot_cleanup.")
+            for identity in {a["collection"] for a in removals} - set(proposed["collections"]):
+                old = existing["collections"][identity]
+                key = tuple(normalise_name(p) for p in (old["section"], old["subcategory"], old["name"]))
+                if key not in skipped and key not in retired:
+                    raise NointroDeploymentError(f"No explicit deselection or approved retirement: {key}")
+
+        check_no_review()
+        for path in (yaml_path, inventory_path, config_path):
+            if file_location(project, path.relative_to(project).as_posix())[0] != "file":
+                raise NointroDeploymentError(f"No-Intro input changed: {path}")
+        if (load_yaml(yaml_path) != raw or load_json(inventory_path) != inventory
+                or load_nointro_config(config_path) != config):
+            raise NointroDeploymentError("No-Intro configuration or inventory changed during acquisition.")
+        validate_deployment_root(project, parent, config["nointro_folder"])
+        for path in {path for path, _ in archives.values()}:
+            require_archive_path(path)
+        deploy_zip_transaction(
+            project, "nointro", root, parent, transactions,
+            existing, proposed, actions, archives, logger, removals_approved=bool(removals),
+            flat_dats=flat_dats, flat_members=flat_members,
         )
-
-        logger.report_progress(
-            source="nointro",
-            phase="checking_supplemental_archives",
-            message="Checking selected No-Intro supplemental archives...",
-        )
-
-        prepared_supplementals = prepare_supplemental_archives(
-            selected_entries=selected_entries,
-            archive_root=supplemental_archive_root,
-            download=supplemental_download,
-            logger=logger,
-        )
-
-        logger.log(
-            "No-Intro supplemental archive preparation completed."
-        )
-
-
-    datroot_parent = Path(config["datroot_parent"])
-    nointro_folder = config["nointro_folder"]
-
-    nointro_root = datroot_parent / nointro_folder
-
-    if config["allow_datroot_cleanup"]:
-        logger.log("Safety cleanup enabled for No-Intro deployment.")
-        clear_folder_contents(nointro_root, logger)
-    else:
-        logger.log("Safety cleanup disabled for No-Intro deployment.")
-        logger.log("Existing files in the No-Intro DatRoot folder will not be removed.")
-
-    logger.log("")
-    logger.log("Deploying No-Intro DATs to the configured destination...")
-    logger.log(f"Selected No-Intro DATs: {len(selected_entries)}")
-    logger.log(f"Destination root: {nointro_root}")
-
-    logger.report_progress(
-        source="nointro",
-        phase="deploying_dats",
-        current=0,
-        total=total_entries,
-        message=f"Preparing to deploy {total_entries} No-Intro DAT entries...",
-    )
-
-    for index, entry in enumerate(selected_entries, start=1):
-        name = entry.get("system_name") or "Unknown"
-        section = entry.get("section") or "Unknown"
-
-        logger.report_progress(
-            source="nointro",
-            phase="deploying_dats",
-            current=index - 1,
-            total=total_entries,
-            item=f"{section} / {name}",
-            message=f"Deploying DAT {index}/{total_entries}: {name}",
-        )
-        destination = destination_for_entry(entry, destinations)
-        destination_folder = nointro_root / destination
-
-        logger.log(f"Deploying No-Intro platform: {entry.get('system_name')}")
-        logger.log(f"  Source: {entry.get('source')}")
-        logger.log(f"  Category: {entry.get('section')}")
-        if entry.get("subcategory"):
-            logger.log(f"  Subcategory: {entry.get('subcategory')}")
-        logger.log(f"  Version: {entry.get('version')}")
-        logger.log(f"  Destination folder: {destination_folder}")
-
-        if entry.get("source") == "love_pack":
-            if not love_pack_path:
-                raise NointroDeploymentError("Love Pack ZIP not found for deployment.")
-
-            deploy_love_pack_entry(
-                entry=entry,
-                love_pack_path=love_pack_path,
-                destination_folder=destination_folder,
-                logger=logger,
-            )
-
-        else:
-            archive_path = prepared_supplementals[
-                inventory_key(entry)
-            ]
-
-            deploy_archived_supplemental(
-                archive_path=archive_path,
-                entry=entry,
-                destination_folder=destination_folder,
-                logger=logger,
-            )
-
-        logger.report_progress(
-            source="nointro",
-            phase="deploying_dats",
-            current=index,
-            total=total_entries,
-            item=f"{section} / {name}",
-            message=f"DAT deployed: {name}",
-        )
-
-    logger.log("No-Intro deployment completed successfully.")
-    return True
+        logger.log("No-Intro deployment completed successfully.")
+        return True
