@@ -680,25 +680,33 @@ class DatCuratorGUI:
 
     def adjust_keep_versions(self, amount):
         """Adjust retained DAT version count using +/- buttons."""
+        if self.keep_all_versions_var.get():
+            return
+
         current_value = int(self.keep_versions_value_var.get())
         new_value = max(1, current_value + amount)
 
         self.keep_versions_value_var.set(str(new_value))
         self.last_keep_versions_value = str(new_value)
+        self.toggle_keep_all_versions()
 
     def toggle_keep_all_versions(self):
         """Enable or disable keep-version controls."""
         keep_all = self.keep_all_versions_var.get()
 
         if keep_all:
-            self.last_keep_versions_value = self.keep_versions_value_var.get()
-            state = "disabled"
+            current = self.keep_versions_value_var.get()
+            if current != "All":
+                self.last_keep_versions_value = current
+            self.keep_versions_value_var.set("All")
+            minus_state = plus_state = "disabled"
         else:
             self.keep_versions_value_var.set(self.last_keep_versions_value)
-            state = "normal"
+            minus_state = "normal" if int(self.last_keep_versions_value) > 1 else "disabled"
+            plus_state = "normal"
 
-        self.keep_versions_minus_button.configure(state=state)
-        self.keep_versions_plus_button.configure(state=state)
+        self.keep_versions_minus_button.configure(state=minus_state)
+        self.keep_versions_plus_button.configure(state=plus_state)
 
     def save_settings_placeholder(self):
         """Validate and save global settings."""
@@ -982,7 +990,7 @@ class DatCuratorGUI:
         self.create_section(
             content,
             row_number,
-            "DAT version retention",
+            "DAT archive retention",
             self.format_metadata_value(
                 archive_guidance
                 or "Choose how many archived DAT versions should be retained."
@@ -1018,21 +1026,21 @@ class DatCuratorGUI:
             variable=self.keep_all_versions_var,
             command=self.toggle_keep_all_versions,
         )
-        keep_all_checkbox.grid(row=0, column=0, sticky="w", padx=(0, 24))
+        keep_all_checkbox.grid(row=0, column=0, columnspan=2, sticky="w", pady=(0, 10))
 
         keep_versions_label = ctk.CTkLabel(
             keep_versions_row,
-            text="Versions to keep:",
+            text="Archived versions to keep:",
             font=ctk.CTkFont(weight="bold"),
             anchor="w",
         )
-        keep_versions_label.grid(row=0, column=1, sticky="w", padx=(0, 8))
+        keep_versions_label.grid(row=1, column=0, sticky="w", padx=(0, 12))
 
         keep_versions_frame = ctk.CTkFrame(
             keep_versions_row,
             fg_color="transparent",
         )
-        keep_versions_frame.grid(row=0, column=2, sticky="w")
+        keep_versions_frame.grid(row=1, column=1, sticky="w")
 
         self.keep_versions_minus_button = ctk.CTkButton(
             keep_versions_frame,
@@ -1068,7 +1076,8 @@ class DatCuratorGUI:
             "Safety",
             self.format_metadata_value(
                 safety_guidance
-                or "Controls whether dat-curator may clean managed DATRoot folders."
+                or "Allow removal of verified, previously owned DATs that are no longer "
+                   "required. Unrelated files and externally modified DATs are protected."
             ),
         )
         row_number += 2
@@ -1077,7 +1086,7 @@ class DatCuratorGUI:
 
         cleanup_checkbox = ctk.CTkCheckBox(
             content,
-            text="Allow DatRoot cleanup",
+            text="Allow removal of obsolete owned DATs",
             variable=self.allow_cleanup_var,
         )
         cleanup_checkbox.grid(

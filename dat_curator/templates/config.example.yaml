@@ -11,25 +11,24 @@ metadata:
 
 safety:
   guidance_notes: >
-    Controls whether dat-curator may clean managed DAT deployment
-    folders.
+    Controls whether dat-curator may remove verified, previously owned DATs
+    that are no longer required by an approved deployment.
 
   warning: >
-    When allow_datroot_cleanup is true, dat-curator may delete files
-    and subfolders inside configured managed DAT deployment folders,
-    such as DatRoot/Redump and DatRoot/No-Intro.
-
-    dat-curator will not intentionally delete the configured parent
-    DAT folder itself. Only enable this option if you understand that
-    dat-curator will fully manage the source folders it deploys into.
+    When allow_datroot_cleanup is false, deployments requiring owned DAT
+    removal are blocked. When true, verified superseded or explicitly
+    deselected DATs may be removed. Unowned files and externally modified
+    DATs are protected in either mode. Ensure the deployment paths and
+    selections are correct before enabling this setting.
 
   allow_datroot_cleanup: false
 
 archive:
   guidance_notes: >
-    Controls how many archived DAT versions are retained per platform.
-    Use -1 to keep all versions, 1 to keep only the latest version, or N
-    to keep the latest N versions. 0 is not allowed.
+    Controls how many archived DAT versions are retained per platform,
+    including the latest. Use -1 to keep all versions, 1 to keep only the
+    latest version, or N to keep the latest N versions. 0 is not allowed.
+    This setting does not control DatRoot removals.
 
   keep_versions: 5
 

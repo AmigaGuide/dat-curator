@@ -10,19 +10,21 @@ settings:
       files that are copied without extraction.
 
   archive:
-    title: DAT version retention
+    title: DAT archive retention
     gui_notes: >
-      Choose how many previous DAT versions dat-curator should keep.
-
-      Keeping more versions gives you more history, but uses more disk space.
+      Choose how many archived DAT versions to keep, including the latest.
+      Keeping all versions preserves the full history in the project's archive.
+      This does not control the removal of superseded DATs from DatRoot.
 
   safety:
     title: Safety
     gui_notes: >
-      Allow dat-curator to clean folders it manages before deploying updated DAT files.
+      Allow removal of verified, previously owned DATs that are no longer
+      required, including superseded DATs with changed filenames and explicitly
+      deselected collections.
 
-      Only enable this when the configured deployment folders are correct
-      and do not contain unrelated files you wish to retain.
+      With this disabled, deployments requiring such removals are blocked.
+      Unowned files and externally modified DATs are protected in either mode.
 
 sources:
   redump:
