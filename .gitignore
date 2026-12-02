@@ -216,3 +216,5 @@ research/
 *.dat
 *.xml
 *.json
+# Bundled first-run DAT statistics
+!/dat_curator/templates/dat_statistics_baseline.json

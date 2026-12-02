@@ -33,9 +33,13 @@ def main():
         return
 
     if args.command == "statistics":
-        from .dat_statistics import run_statistics_refresh
+        from .dat_statistics import run_statistics_export, run_statistics_refresh
 
-        if not run_statistics_refresh(PROJECT_ROOT, args.source):
+        if args.source == "export":
+            success = run_statistics_export(PROJECT_ROOT)
+        else:
+            success = run_statistics_refresh(PROJECT_ROOT, args.source)
+        if not success:
             raise SystemExit(1)
         return
 

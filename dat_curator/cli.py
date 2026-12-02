@@ -66,9 +66,12 @@ def build_parser():
     )
 
     statistics = subparsers.add_parser(
-        "statistics", help="Refresh offline statistics for manifest-owned DAT content.",
+        "statistics", help="Refresh offline DAT statistics or export a distributable baseline.",
     )
-    statistics.add_argument("source", nargs="?", choices=sorted(SOURCES))
+    statistics.add_argument(
+        "source", nargs="?", choices=sorted(SOURCES) + ["export"],
+        help="Refresh one source, or export bundled reference statistics; omit to refresh all.",
+    )
 
     recovery = subparsers.add_parser(
         "recovery",

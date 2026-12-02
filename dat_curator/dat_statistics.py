@@ -9,6 +9,7 @@ import json
 import os
 import re
 import tempfile
+from datetime import datetime, timezone
 from itertools import chain
 from pathlib import Path
 from xml.parsers import expat
@@ -601,3 +602,180 @@ def run_statistics_refresh(project, source=None, emit=print):
             emit(f"{source_name}: statistics refresh stopped: {error}")
             success = False
     return success
+
+
+BASELINE_SCHEMA = "dat-curator.statistics.baseline.v1"
+BASELINE_RELATIVE = "dat_curator/templates/dat_statistics_baseline.json"
+_BASELINE_TOTALS = (
+    "rom_count", "rom_size_bytes", "rom_unknown_size_count",
+    "disk_count", "disk_size_bytes", "disk_unknown_size_count",
+)
+
+
+def baseline_collection_id(source, identifier, collection_version=None):
+    """Use public collection identities rather than configured destinations.
+
+    Most ownership IDs are already stable. HBMAME currently keys ownership
+    by the original YAML selection, which may contain an old release.
+    Normal sets use their versionless name; update ranges remain exact.
+    """
+    if source == "hbmame":
+        name = collection_version if collection_version is not None else identifier
+        if name.startswith("HBMAME - Update "):
+            return name
+        return re.sub(r"\b0\.\d+(?:\.\d+)?\s+", "", name).strip()
+    return identifier
+
+
+def summarise_collection_statistics(collection):
+    """Summarise one complete cache snapshot, without paths or file identities."""
+    stats = [entry["statistics"] for entry in collection["files"]]
+    return {
+        "collection_version": collection["version"],
+        "dat_count": len(stats),
+        "header_versions": sorted({item["version"] for item in stats if item["version"]}),
+        "header_dates": sorted({item["date"] for item in stats if item["date"]}),
+        **{key: sum(item[key] for item in stats) for key in _BASELINE_TOTALS},
+    }
+
+
+def _add_chd_reference_sizes(source, collections):
+    """Attach a reference only for the exact matching dir2dat CHD variant.
+
+    Logical disk entries and physical CHD files may have different counts.
+    Do not substitute counts or change the declared statistics themselves.
+    """
+    if source not in {"mame", "mameref", "hbmame"}:
+        return 0
+    suffix = " (dir2dat)"
+    count = 0
+    for identifier, entry in collections.items():
+        if source == "mame":
+            category, name = json.loads(identifier)
+            companion_id = json.dumps([category, name + suffix], ensure_ascii=False)
+        else:
+            name = identifier
+            companion_id = name + suffix
+        if (not re.search(r"\bCHDs\b", name)
+                or name.endswith(suffix)
+                or not entry["disk_count"] or entry["rom_count"]
+                or entry["disk_unknown_size_count"] != entry["disk_count"]):
+            continue
+        companion = collections.get(companion_id)
+        if (companion is None
+                or companion["collection_version"] != entry["collection_version"] + suffix
+                or not companion["rom_count"] or companion["disk_count"]
+                or companion["rom_unknown_size_count"]):
+            continue
+        entry["reference_size"] = {
+            "bytes": companion["rom_size_bytes"],
+            "collection": companion_id,
+            "collection_version": companion["collection_version"],
+        }
+        count += 1
+    return count
+
+
+def _write_baseline(project, baseline):
+    """Publish an explicit developer export atomically; keep an identical file."""
+    parent = require_transaction_directory(project)
+    for part in ("dat_curator", "templates"):
+        parent = require_transaction_directory(parent / part)
+    status, path = file_location(project, BASELINE_RELATIVE)
+    if status not in {"file", "missing"}:
+        raise DatStatisticsError("Unsafe baseline destination.")
+    payload = (json.dumps(baseline, indent=2, ensure_ascii=False, sort_keys=True) + "\n").encode("utf-8")
+    if status == "file" and path.read_bytes() == payload:
+        return False
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="wb", dir=parent, prefix=".statistics-",
+                                         suffix=".tmp", delete=False) as stream:
+            temporary = Path(stream.name)
+            stream.write(payload)
+            stream.flush()
+            os.fsync(stream.fileno())
+        location, _ = file_location(project, BASELINE_RELATIVE)
+        if location not in {"file", "missing"}:
+            raise DatStatisticsError("Unsafe baseline destination.")
+        os.replace(temporary, path)
+        return True
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+
+
+def export_statistics_baseline(project, emit=print):
+    """Export complete, current manifest-matching *cached* statistics.
+
+    This developer operation never reads DAT content, requests archives,
+    or copies private paths, hashes, configuration or ownership records
+    into the distributable file. Stale snapshots are not exported.
+    """
+    project = Path(project).absolute()
+    if find_project_recovery_blockers(project):
+        raise DatStatisticsError("Unfinished or unsafe deployment state; export deferred.")
+
+    roots = {}
+    for source in sorted(SOURCES):
+        location, _ = file_location(project, f"data/state/deployment/{source}.json")
+        if location == "missing":
+            emit(f"{source}: no ownership manifest; omitted from baseline.")
+            continue
+        if location != "file":
+            raise DatStatisticsError(f"{source}: unsafe ownership manifest.")
+        roots[source] = _configured_root(project, source)
+    if not roots:
+        raise DatStatisticsError("No ownership manifests available to export.")
+
+    baseline = {
+        "schema": BASELINE_SCHEMA,
+        "exported_on": datetime.now(timezone.utc).date().isoformat(),
+        "sources": {},
+    }
+    with deployment_lock(project, next(iter(roots.values()))):
+        if find_project_recovery_blockers(project):
+            raise DatStatisticsError("Unfinished or unsafe deployment state; export deferred.")
+        for source, root in roots.items():
+            if _configured_root(project, source) != root:
+                raise DatStatisticsError(f"{source}: configuration changed before export.")
+            manifest = _owned_manifest(project, source, root)
+            cache = load_statistics_cache(project, source, root)
+            collections = {}
+            for identifier, owned in manifest["collections"].items():
+                if not owned["files"]:
+                    continue
+                if collection_statistics_status(cache, manifest, identifier) != "current":
+                    raise DatStatisticsError(
+                        f"{source}: statistics missing or stale for {identifier!r}. "
+                        "Refresh statistics before exporting."
+                    )
+                key = baseline_collection_id(source, identifier, owned["version"])
+                if key in collections:
+                    raise DatStatisticsError(f"{source}: ambiguous baseline collection {key!r}.")
+                collections[key] = summarise_collection_statistics(cache["collections"][identifier])
+            if collections:
+                references = _add_chd_reference_sizes(source, collections)
+                baseline["sources"][source] = collections
+                emit(f"{source}: {len(collections):,} collections; "
+                     f"{references:,} corresponding dir2dat size references.")
+            else:
+                emit(f"{source}: no current owned DAT collections; omitted from baseline.")
+        if not baseline["sources"]:
+            raise DatStatisticsError("No current collection statistics to export.")
+        written = _write_baseline(project, baseline)
+
+    total = sum(len(collections) for collections in baseline["sources"].values())
+    emit(f"Baseline: {total:,} collections across {len(baseline['sources'])} sources; "
+         f"{'written' if written else 'unchanged'}: {BASELINE_RELATIVE}")
+    return baseline
+
+
+def run_statistics_export(project, emit=print):
+    """Explicit offline developer command, with no source runs."""
+    try:
+        export_statistics_baseline(project, emit)
+        return True
+    except Exception as error:
+        emit(f"Statistics export stopped: {error}")
+        return False
