@@ -32,6 +32,13 @@ def main():
 
         return
 
+    if args.command == "statistics":
+        from .dat_statistics import run_statistics_refresh
+
+        if not run_statistics_refresh(PROJECT_ROOT, args.source):
+            raise SystemExit(1)
+        return
+
     from .core import create_main_config_if_missing, run_command
     from .logger import Logger
 

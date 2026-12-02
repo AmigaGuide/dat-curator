@@ -1,13 +1,26 @@
-"""Streaming, read-only statistics for XML and ClrMamePro text DATs.
+"""Streaming DAT parsing and independent, manifest-based statistics caching.
 
 Counts declared records, not unique ROM hashes or files on disk.
 The caller can compare the streamed file identity to an ownership record.
 """
 
 import hashlib
+import json
+import os
 import re
+import tempfile
 from itertools import chain
+from pathlib import Path
 from xml.parsers import expat
+
+from .deployment_execute import validate_deployment_root
+from .deployment_journal import find_project_recovery_blockers
+from .deployment_manifest import (
+    SOURCES, load_manifest, new_manifest, normalise_root, validate_manifest,
+)
+from .deployment_plan import file_location
+from .deployment_transaction import deployment_lock, require_transaction_directory
+from .yaml_utils import load_yaml
 
 
 class DatStatisticsError(ValueError):
@@ -341,3 +354,250 @@ def _parse_clrmamepro(blocks, result, count):
                 count(key, fields({"name", "size"}))
             elif raw in (b"(", b")"):
                 raise DatStatisticsError("Unexpected ClrMamePro game field block.")
+
+
+# Cache schema versions describe the parser's statistical interpretation as
+# well as the storage format. Incompatible interpretations must not be reused.
+STATISTICS_SCHEMA = "dat-curator.statistics.v1"
+_COUNT_KEYS = (
+    "rom_count", "rom_size_bytes", "rom_unknown_size_count",
+    "rom_unnamed_count", "rom_outside_count", "rom_directive_count",
+    "rom_orphan_directive_count", "disk_count", "disk_size_bytes",
+    "disk_unknown_size_count", "disk_unnamed_count", "disk_outside_count",
+)
+_FORMATS = {"datafile", "mame", "softwarelist", "softwarelists", "clrmamepro"}
+
+
+def _cache_relative(source):
+    if source not in SOURCES:
+        raise DatStatisticsError(f"Unsupported statistics source: {source}")
+    return f"data/state/statistics/{source}.json"
+
+
+def _empty_cache(source, root):
+    return {
+        "schema": STATISTICS_SCHEMA,
+        "source": source,
+        "destination_root": normalise_root(root),
+        "collections": {},
+    }
+
+
+def _identity(record):
+    return record["sha256"].lower(), record["size"]
+
+
+def _content_index(cache):
+    """Index previously verified statistics by content, not filename."""
+    index = {}
+    for collection in cache["collections"].values():
+        for entry in collection["files"]:
+            stats = entry["statistics"]
+            identity = _identity(stats)
+            if identity in index and index[identity] != stats:
+                raise DatStatisticsError("Conflicting cached statistics for identical DAT content.")
+            index[identity] = stats
+    return index
+
+
+def _validate_cache(cache, source, root):
+    expected = _empty_cache(source, root)
+    if (not isinstance(cache, dict) or set(cache) != set(expected)
+            or any(cache.get(key) != expected[key]
+                   for key in ("schema", "source", "destination_root"))
+            or not isinstance(cache.get("collections"), dict)):
+        raise DatStatisticsError("Invalid or incompatible DAT statistics cache.")
+
+    for identifier, collection in cache["collections"].items():
+        if (not isinstance(collection, dict) or set(collection) != {"version", "files"}
+                or not isinstance(collection["files"], list) or not collection["files"]):
+            raise DatStatisticsError("Invalid cached collection.")
+        # Validate paths, content identities and version using the same
+        # rules as ownership. Historical collections may share old paths.
+        check = new_manifest(source, root)
+        records = []
+        for entry in collection["files"]:
+            if not isinstance(entry, dict) or set(entry) != {"path", "statistics"}:
+                raise DatStatisticsError("Invalid cached DAT entry.")
+            stats = entry["statistics"]
+            if (not isinstance(stats, dict)
+                    or set(stats) != set(_COUNT_KEYS) | {"format", "version", "date", "size", "sha256"}
+                    or stats["format"] not in _FORMATS
+                    or any(type(stats[key]) is not int or stats[key] < 0 for key in _COUNT_KEYS)
+                    or any(stats[key] is not None and not isinstance(stats[key], str)
+                           for key in ("version", "date"))
+                    or stats["rom_unknown_size_count"] > stats["rom_count"]
+                    or stats["disk_unknown_size_count"] > stats["disk_count"]
+                    or stats["rom_orphan_directive_count"] > stats["rom_directive_count"]):
+                raise DatStatisticsError("Invalid cached DAT statistics.")
+            records.append({"path": entry["path"], "size": stats["size"], "sha256": stats["sha256"]})
+        check["collections"][identifier] = {"version": collection["version"], "files": records}
+        validate_manifest(check, source, root)
+    _content_index(cache)
+    return cache
+
+
+def load_statistics_cache(project, source, root):
+    """Read a validated cache, or return an empty snapshot without writing."""
+    location, path = file_location(project, _cache_relative(source))
+    if location == "missing":
+        return _empty_cache(source, root)
+    if location != "file":
+        raise DatStatisticsError(f"Unsafe statistics cache: {path}")
+    with path.open("r", encoding="utf-8") as stream:
+        return _validate_cache(json.load(stream), source, root)
+
+
+def _owned_manifest(project, source, root):
+    location, path = file_location(project, f"data/state/deployment/{source}.json")
+    if location != "file":
+        raise DatStatisticsError(f"Missing or unsafe ownership manifest: {path}")
+    return load_manifest(project, source, root)
+
+
+def _collection_identity(collection, *, cached=False):
+    entries = ((entry["path"], *_identity(entry["statistics"] if cached else entry))
+               for entry in collection["files"])
+    return collection["version"], sorted(entries)
+
+
+def collection_statistics_status(cache, manifest, identifier):
+    """Describe cached content relative to ownership, not current disk state."""
+    cached = cache["collections"].get(identifier)
+    owned = manifest["collections"].get(identifier)
+    if cached is None:
+        return "unavailable"
+    if owned is not None and _collection_identity(cached, cached=True) == _collection_identity(owned):
+        return "current"
+    return "last_known"
+
+
+def _save_statistics_cache(project, source, root, previous, cache):
+    """Atomically publish only changed cache content, under the deployment lock."""
+    if cache == previous:
+        return False
+    path = Path(project) / _cache_relative(source)
+    current = require_transaction_directory(project)
+    for part in ("data", "state", "statistics"):
+        current = current / part
+        current.mkdir(exist_ok=True)
+        require_transaction_directory(current)
+
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=current,
+                                         prefix=f".{source}-", suffix=".tmp", delete=False) as stream:
+            temporary = Path(stream.name)
+            json.dump(cache, stream, indent=2, ensure_ascii=False)
+            stream.write("\n")
+            stream.flush()
+            os.fsync(stream.fileno())
+        if load_statistics_cache(project, source, root) != previous:
+            raise DatStatisticsError("Statistics cache changed during refresh.")
+        os.replace(temporary, path)
+        return True
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+
+
+def _configured_root(project, source):
+    location, path = file_location(project, "config/config.yaml")
+    if location != "file":
+        raise DatStatisticsError("Missing or unsafe configuration.")
+    config = load_yaml(path)
+    return validate_deployment_root(
+        project, Path(config["romvault"]["datroot_parent"]),
+        config["sources"][source]["romset_folder"],
+    )
+
+
+def refresh_source_statistics(project, source, emit=print):
+    """Explicit offline refresh; never modify ownership or deployed DATs.
+
+    Reuse statistics for content verified previously and identified by the
+    trusted ownership manifest. This is not a fresh integrity check of
+    unchanged DATs. New content must match size and SHA-256 after parsing.
+    A failed collection retains its last complete snapshot, if any.
+    """
+    project = Path(project).absolute()
+    _cache_relative(source)
+    if find_project_recovery_blockers(project):
+        raise DatStatisticsError("Unfinished or unsafe deployment state; statistics deferred.")
+    location, _ = file_location(project, f"data/state/deployment/{source}.json")
+    report = {"parsed": 0, "reused": 0, "failed": 0, "current": 0,
+              "last_known": 0, "written": False}
+    if location == "missing":
+        emit(f"{source}: no ownership manifest; skipped.")
+        return report
+    if location != "file":
+        raise DatStatisticsError("Unsafe ownership manifest.")
+    root = _configured_root(project, source)
+
+    with deployment_lock(project, root):
+        if find_project_recovery_blockers(project):
+            raise DatStatisticsError("Unfinished or unsafe deployment state; statistics deferred.")
+        manifest = _owned_manifest(project, source, root)
+        previous = load_statistics_cache(project, source, root)
+        cache = {**previous, "collections": dict(previous["collections"])}
+        index = _content_index(previous)
+        for identifier, collection in manifest["collections"].items():
+            if not collection["files"]:
+                continue
+            entries = []
+            for record in collection["files"]:
+                try:
+                    identity = _identity(record)
+                    if identity in index:
+                        stats = index[identity]
+                        report["reused"] += 1
+                    else:
+                        location, path = file_location(root, record["path"])
+                        if location != "file":
+                            raise DatStatisticsError(f"Owned DAT is {location}.")
+                        if path.stat().st_size != record["size"]:
+                            raise DatStatisticsError("Owned DAT size differs from manifest.")
+                        with path.open("rb") as stream:
+                            stats = parse_dat_statistics(stream)
+                        if _identity(stats) != identity:
+                            raise DatStatisticsError("Owned DAT content differs from manifest.")
+                        index[identity] = stats
+                        report["parsed"] += 1
+                    entries.append({"path": record["path"], "statistics": stats})
+                except (OSError, ValueError) as error:
+                    report["failed"] += 1
+                    emit(f"{source}: statistics unavailable for {record['path']}: {error}")
+
+            if len(entries) == len(collection["files"]):
+                cache["collections"][identifier] = {
+                    "version": collection["version"],
+                    "files": sorted(entries, key=lambda item: item["path"]),
+                }
+
+        if (_configured_root(project, source) != root
+                or _owned_manifest(project, source, root) != manifest):
+            raise DatStatisticsError("Configuration or ownership changed during statistics refresh.")
+        _validate_cache(cache, source, root)
+        report["written"] = _save_statistics_cache(project, source, root, previous, cache)
+        for identifier in cache["collections"]:
+            status = collection_statistics_status(cache, manifest, identifier)
+            report[status] += 1
+    emit(f"{source}: parsed {report['parsed']:,}; reused {report['reused']:,}; "
+         f"failed {report['failed']:,}; current collections {report['current']:,}; "
+         f"last-known collections {report['last_known']:,}; "
+         f"cache {'updated' if report['written'] else 'unchanged'}.")
+    return report
+
+
+def run_statistics_refresh(project, source=None, emit=print):
+    """Refresh selected or all sources without acquisition or deployment."""
+    success = True
+    emit("DAT statistics refresh (manifest-recorded content, not a live integrity audit)")
+    for source_name in (sorted(SOURCES) if source is None else (source,)):
+        try:
+            report = refresh_source_statistics(project, source_name, emit)
+            success = success and not report["failed"]
+        except Exception as error:
+            emit(f"{source_name}: statistics refresh stopped: {error}")
+            success = False
+    return success

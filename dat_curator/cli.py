@@ -65,6 +65,11 @@ def build_parser():
         help="Show derived workflow status for all supported sources.",
     )
 
+    statistics = subparsers.add_parser(
+        "statistics", help="Refresh offline statistics for manifest-owned DAT content.",
+    )
+    statistics.add_argument("source", nargs="?", choices=sorted(SOURCES))
+
     recovery = subparsers.add_parser(
         "recovery",
         help="Inspect or explicitly recover an unfinished deployment transaction.",
