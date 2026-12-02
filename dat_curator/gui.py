@@ -44,6 +44,7 @@ from .status import (
     RECOVERY_REQUIRED,
 )
 from .deployment_recovery import inspect_recovery_for_gui, run_recovery_action
+from .deployment_journal import run_terminal_prune
 from .utils import (
     save_global_settings,
     set_source_enabled,
@@ -1099,7 +1100,64 @@ class DatCuratorGUI:
             pady=(24, 12),
         )
 
+        self.create_transaction_maintenance_section(content, row_number + 1)
         self.set_status("Selected Settings.")
+
+    def create_transaction_maintenance_section(self, content, row_number):
+        """Place maintenance actions below the ordinary settings form."""
+        self.create_section(
+            content, row_number, "Transaction maintenance",
+            "Completed deployments normally release temporary staging and recovery "
+            "copies automatically. Inspect or reclaim any remaining verified payloads "
+            "without changing DAT archives, DatRoot, ToSort or historical journals. "
+            "Unfinished transactions must be resolved first.",
+            columnspan=3,
+        )
+        buttons = ctk.CTkFrame(content, fg_color="transparent")
+        buttons.grid(row=row_number + 2, column=0, columnspan=3,
+                     sticky="w", padx=12, pady=(8, 8))
+        ctk.CTkButton(
+            buttons, text="Inspect transaction storage",
+            command=lambda: self.start_transaction_maintenance(False),
+        ).grid(row=0, column=0, padx=(0, 8))
+        ctk.CTkButton(
+            buttons, text="Reclaim temporary storage",
+            command=lambda: self.start_transaction_maintenance(True),
+        ).grid(row=0, column=1)
+        self.maintenance_report = self.create_section(
+            content, row_number + 3, "Maintenance report",
+            "Select Inspect transaction storage for a read-only verification.",
+            columnspan=3,
+        )
+
+    def start_transaction_maintenance(self, apply):
+        """Run maintenance without rebuilding or saving the Settings form."""
+        if self.source_running or self.current_page != "settings":
+            return
+        if self.source_selection_dirty:
+            self.set_status("Save or discard source selection changes before transaction maintenance.")
+            return
+
+        self.maintenance_report.configure(text="Verifying completed transaction payloads...")
+        self.source_running = True
+        self.set_status("Verifying transaction storage...")
+        self.set_running_controls_locked(True)
+        self.source_worker = threading.Thread(
+            target=self.run_transaction_maintenance_worker,
+            args=(apply,), daemon=False,
+        )
+        self.source_worker.start()
+
+    def run_transaction_maintenance_worker(self, apply):
+        """Use the CLI maintenance engine with the existing confirmation queue."""
+        self.run_confirmed_operation_worker(
+            "prune",
+            lambda emit, confirm: run_terminal_prune(
+                PROJECT_ROOT, apply=apply, emit=emit, confirm=confirm,
+            ),
+            "maintenance_finished" if apply else "maintenance_inspected",
+            "maintenance_stopped",
+        )
 
     def show_source(self, status, force_refresh=False):
         """Show selected source details."""
@@ -2069,7 +2127,7 @@ class DatCuratorGUI:
 
         return None
 
-    def create_section(self, parent, row_number, title, text):
+    def create_section(self, parent, row_number, title, text, *, columnspan=2):
         """Create a titled, automatically wrapping information section."""
         title_label = ctk.CTkLabel(
             parent,
@@ -2080,7 +2138,7 @@ class DatCuratorGUI:
         title_label.grid(
             row=row_number,
             column=0,
-            columnspan=2,
+            columnspan=columnspan,
             sticky="ew",
             padx=12,
             pady=(12, 4),
@@ -2105,7 +2163,7 @@ class DatCuratorGUI:
         body_message.grid(
             row=row_number + 1,
             column=0,
-            columnspan=2,
+            columnspan=columnspan,
             sticky="w",
             padx=12,
             pady=(0, 6),
@@ -2134,6 +2192,8 @@ class DatCuratorGUI:
             )
 
             self.root.after_idle(update_message_width)
+
+        return body_message
 
     def format_metadata_value(self, value):
         """Format metadata values for display."""
@@ -3042,7 +3102,7 @@ class DatCuratorGUI:
         if self.source_running:
             messagebox.showwarning(
                 "Operation running",
-                "A source or recovery operation is currently processing.\n\n"
+                "A source, recovery or maintenance operation is currently processing.\n\n"
                 "Please wait for it to finish before closing dat-curator.",
             )
             return
@@ -3988,6 +4048,19 @@ class DatCuratorGUI:
         self.source_running = False
         self.source_worker = None
         self.set_running_controls_locked(False)
+
+        if status in ("maintenance_inspected", "maintenance_finished", "maintenance_stopped"):
+            report, _ = payload
+            if self.current_page == "settings" and self.maintenance_report.winfo_exists():
+                self.maintenance_report.configure(text=report)
+            self.update_run_all_button()
+            self.set_status({
+                "maintenance_inspected": "Transaction storage inspection complete.",
+                "maintenance_finished": "Transaction maintenance complete.",
+                "maintenance_stopped": "Transaction maintenance stopped or cancelled.",
+            }[status])
+            self.root.after(100, self.process_source_result_queue)
+            return
 
         if status in ("recovery_inspected", "recovery_finished", "recovery_stopped"):
             report, target = payload
@@ -5012,6 +5085,16 @@ class DatCuratorGUI:
 
     def run_recovery_action_worker(self, action, source, transaction):
         """Use the CLI recovery engine; request confirmation on the GUI thread."""
+        self.run_confirmed_operation_worker(
+            action,
+            lambda emit, confirm: run_recovery_action(
+                PROJECT_ROOT, action, source, transaction, emit=emit, confirm=confirm,
+            ),
+            "recovery_finished", "recovery_stopped",
+        )
+
+    def run_confirmed_operation_worker(self, action, operation, completed, stopped):
+        """Share worker, logging and main-thread confirmation for both operations."""
         messages = []
 
         def emit(message):
@@ -5033,14 +5116,11 @@ class DatCuratorGUI:
 
         success = False
         try:
-            success = run_recovery_action(
-                PROJECT_ROOT, action, source, transaction,
-                emit=emit, confirm=confirm,
-            )
+            success = operation(emit, confirm)
         except Exception as error:
-            emit(f"Recovery operation failed: {error}")
+            emit(f"Operation failed: {error}")
         self.source_result_queue.put((
-            "recovery_finished" if success else "recovery_stopped",
+            completed if success else stopped,
             ("\n".join(messages), None),
         ))
 
@@ -5052,9 +5132,22 @@ class DatCuratorGUI:
             questions = {
                 "resume": "Resume this deployment?",
                 "rollback": "Roll back this deployment?",
+                "prune": "Reclaim these verified temporary transaction payloads?",
             }
+            if action == "prune":
+                # Show the full locked report in Settings; keep the modal
+                # concise even when many historical journals have accumulated.
+                self.maintenance_report.configure(text=report)
+                lines = report.splitlines()
+                summary = next(
+                    (index for index, line in enumerate(lines)
+                     if line.startswith("Verified terminal journals:")),
+                    0,
+                )
+                report = "\n".join(lines[summary:])
             if messagebox.askyesno(
-                "Confirm deployment recovery",
+                "Confirm transaction maintenance" if action == "prune"
+                else "Confirm deployment recovery",
                 report + "\n\n" + questions[action],
                 icon="warning",
                 default=messagebox.NO,
