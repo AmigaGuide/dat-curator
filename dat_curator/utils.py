@@ -6,6 +6,7 @@ from .yaml_utils import load_yaml, save_yaml
 
 USER_EDITABLE_PATHS = {
     ("archive", "keep_versions"),
+    ("display", "size_units"),
 
     ("romvault", "datroot_parent"),
     ("romvault", "tosort"),
@@ -145,6 +146,7 @@ def save_global_settings(
     tosort,
     keep_versions,
     allow_datroot_cleanup,
+    size_units=None,
 ):
     """Save global GUI settings into config.yaml."""
     user_config = load_yaml(config_path)
@@ -163,6 +165,11 @@ def save_global_settings(
         ("safety", "allow_datroot_cleanup"),
         bool(allow_datroot_cleanup),
     )
+
+    if size_units is not None:
+        if size_units not in {"binary", "decimal"}:
+            raise ValueError("Unknown DAT size display units.")
+        set_nested_value(config, ("display", "size_units"), size_units)
 
     save_yaml(config_path, config)
 

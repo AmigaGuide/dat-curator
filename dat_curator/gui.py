@@ -45,6 +45,7 @@ from .status import (
 )
 from .deployment_recovery import inspect_recovery_for_gui, run_recovery_action
 from .deployment_journal import run_terminal_prune
+from .dat_statistics import load_selection_statistics, format_selection_statistics
 from .utils import (
     save_global_settings,
     set_source_enabled,
@@ -165,6 +166,8 @@ class DatCuratorGUI:
         self.datroot_value = ""
         self.tosort_value = ""
         self.current_selection_tree = []
+        self.selection_statistics = {}
+        self.statistics_size_units = "binary"
         self.logger_queue = queue.Queue()
         self.source_result_queue = queue.Queue()
         self.recovery_target = None
@@ -728,6 +731,7 @@ class DatCuratorGUI:
             tosort=tosort,
             keep_versions=keep_versions,
             allow_datroot_cleanup=allow_cleanup,
+            size_units="decimal" if self.decimal_sizes_var.get() else "binary",
         )
 
         self.logger.log(
@@ -1085,6 +1089,22 @@ class DatCuratorGUI:
             pady=(8, 8),
         )
 
+        row_number += 1
+
+        self.create_section(
+            content, row_number, "DAT statistics display",
+            "Choose the units used for declared DAT sizes. Binary uses powers of "
+            "1024 (KiB, MiB, GiB, TiB); decimal uses powers of 1000 (kB, MB, GB, TB).",
+            columnspan=3,
+        )
+        row_number += 2
+        self.decimal_sizes_var = ctk.BooleanVar(
+            value=self.get_first_config_value(config, [("display", "size_units")]) == "decimal",
+        )
+        ctk.CTkCheckBox(
+            content, text="Use decimal size units",
+            variable=self.decimal_sizes_var,
+        ).grid(row=row_number, column=0, columnspan=3, sticky="w", padx=12, pady=(8, 8))
         row_number += 1
 
         save_button = ctk.CTkButton(
@@ -2651,7 +2671,13 @@ class DatCuratorGUI:
         return "[ ]"
 
     def create_selection_tree_widget(self, parent, start_row, tree):
-        """Create a read-only visual tree of source selections."""
+        """Create an editable selection tree with read-only DAT information."""
+        self.selection_statistics = load_selection_statistics(
+            PROJECT_ROOT, self.selected_source_name, tree,
+        )
+        self.statistics_size_units = self.get_first_config_value(
+            load_yaml(CONFIG_FILE), [("display", "size_units")],
+        ) or "binary"
         title_label = ctk.CTkLabel(
             parent,
             text="Selection tree",
@@ -2781,6 +2807,30 @@ class DatCuratorGUI:
                 ),
             )
             checkbox.grid(row=0, column=0, columnspan=2, sticky="w", padx=4, pady=2)
+
+            labels = [node["label"]]
+            ancestor = parent_node
+            while ancestor is not None:
+                labels.append(ancestor["label"])
+                ancestor = ancestor.get("_parent")
+            snapshot = self.selection_statistics.get(tuple(reversed(labels)))
+            text, explanation = format_selection_statistics(snapshot, self.statistics_size_units)
+            statistics_label = ctk.CTkLabel(
+                row_frame, text=text, anchor="w", justify="left",
+                font=ctk.CTkFont(size=12),
+                text_color=("gray35", "gray70"),
+                wraplength=650,
+            )
+            statistics_label.grid(row=1, column=0, columnspan=2,
+                                  sticky="w", padx=(32, 4), pady=(0, 3))
+            ToolTip(statistics_label, explanation)
+
+            def wrap_statistics(event, label=statistics_label):
+                width = max(100, event.width - 40)
+                if label.cget("wraplength") != width:
+                    label.configure(wraplength=width)
+
+            row_frame.bind("<Configure>", wrap_statistics, add="+")
 
             row_number += 1
 

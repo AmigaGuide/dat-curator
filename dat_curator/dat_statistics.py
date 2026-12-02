@@ -779,3 +779,235 @@ def run_statistics_export(project, emit=print):
     except Exception as error:
         emit(f"Statistics export stopped: {error}")
         return False
+
+
+def load_statistics_baseline(project, source):
+    """Read portable statistics for one source; reject malformed summaries."""
+    status, path = file_location(project, BASELINE_RELATIVE)
+    if status == "missing":
+        return None, {}
+    if status != "file":
+        raise DatStatisticsError("Unsafe bundled statistics.")
+    with path.open(encoding="utf-8") as stream:
+        baseline = json.load(stream)
+    if (not isinstance(baseline, dict) or baseline.get("schema") != BASELINE_SCHEMA
+            or not isinstance(baseline.get("sources"), dict)):
+        raise DatStatisticsError("Incompatible bundled statistics.")
+    exported = baseline.get("exported_on")
+    if not isinstance(exported, str):
+        raise DatStatisticsError("Missing baseline date.")
+    datetime.strptime(exported, "%Y-%m-%d")
+    collections = baseline["sources"].get(source, {})
+    if not isinstance(collections, dict):
+        raise DatStatisticsError("Invalid bundled collection mapping.")
+    required = set(_BASELINE_TOTALS) | {
+        "collection_version", "dat_count", "header_versions", "header_dates",
+    }
+    for identifier, row in collections.items():
+        if (not identifier or not isinstance(row, dict)
+                or not required <= row.keys()
+                or row.keys() - required - {"reference_size"}
+                or not isinstance(row["collection_version"], str)
+                or type(row["dat_count"]) is not int or row["dat_count"] < 1
+                or any(type(row[key]) is not int or row[key] < 0 for key in _BASELINE_TOTALS)
+                or any(row[f"{kind}_unknown_size_count"] > row[f"{kind}_count"]
+                       for kind in ("rom", "disk"))
+                or any(not isinstance(row[key], list)
+                       or any(not isinstance(value, str) for value in row[key])
+                       for key in ("header_versions", "header_dates"))):
+            raise DatStatisticsError("Invalid bundled collection statistics.")
+    # Re-derive CHD references using the exporter rules rather than trusting
+    # a free-standing estimate, even when loading an older shipped baseline.
+    verified = {key: {k: v for k, v in row.items() if k != "reference_size"}
+                for key, row in collections.items()}
+    _add_chd_reference_sizes(source, verified)
+    if verified != collections:
+        raise DatStatisticsError("Invalid bundled CHD size reference.")
+    return exported, collections
+
+
+def selection_statistics_id(source, labels):
+    """Translate selection-tree labels to the deployment's collection identity."""
+    category, name = labels[0], labels[-1]
+    if source == "redump" and len(labels) == 2:
+        from .redump_deploy import collection_id
+        return collection_id(category, name)
+    if source == "nointro" and len(labels) in (2, 3):
+        from .nointro_deploy import collection_id, normalise_name
+        subcategory = labels[1] if len(labels) == 3 else ""
+        return collection_id(tuple(normalise_name(v) for v in (category, subcategory, name)))
+    if source == "mame" and len(labels) in (2, 3):
+        from .mame_deploy import mame_collection_id
+        return mame_collection_id(category, name)
+    if source == "nonmame" and len(labels) == 2:
+        from .nonmame_deploy import nonmame_collection_id
+        return nonmame_collection_id(category, name)
+    if source in {"mameref", "hbmame", "teknoparrot"} and len(labels) >= 2:
+        return name
+    return None
+
+
+def load_selection_statistics(project, source, tree):
+    """Resolve one source page's leaf statistics using read-only metadata.
+
+    The manifest is authoritative about acquisition, not current disk integrity.
+    A missing/invalid local snapshot must never masquerade as first-run data.
+    If local state is unreadable, suppress bundled fallback for that source.
+    """
+    if source not in SOURCES:
+        return {}
+    manifest = {"collections": {}}
+    cache = {"collections": {}}
+    local_known = True
+    try:
+        ownership_status, _ = file_location(project, f"data/state/deployment/{source}.json")
+        cache_status, _ = file_location(project, _cache_relative(source))
+        if ownership_status != "missing" or cache_status != "missing":
+            root = _configured_root(project, source)
+            if ownership_status != "missing":
+                manifest = _owned_manifest(project, source, root)
+            cache = load_statistics_cache(project, source, root)
+    except Exception:
+        local_known = False
+
+    try:
+        exported, baseline = load_statistics_baseline(project, source)
+    except Exception:
+        exported, baseline = None, {}
+
+    owned = manifest["collections"]
+    cached = cache["collections"]
+    result = {}
+
+    def visit(nodes, parents=()):
+        for node in nodes:
+            labels = (*parents, node["label"])
+            if node["type"] == "category":
+                visit(node["children"], labels)
+                continue
+            identifier = selection_statistics_id(source, labels)
+            if identifier is None:
+                continue
+            baseline_id = baseline_collection_id(source, identifier)
+            candidate = identifier
+            # HBMAME retains the original YAML key; recognise a uniquely
+            # re-keyed ordinary set, but never guess an update range.
+            if source == "hbmame" and identifier not in owned:
+                # Prefer unambiguous current ownership over an old cached
+                # alias. Historical aliases are useful only if no owner exists.
+                matches = {key for key in owned
+                           if baseline_collection_id(source, key) == baseline_id}
+                if not matches and identifier not in cached:
+                    matches = {key for key in cached
+                               if baseline_collection_id(source, key) == baseline_id}
+                if len(matches) > 1:
+                    continue
+                if matches:
+                    candidate = matches.pop()
+
+            if candidate in cached:
+                entry = summarise_collection_statistics(cached[candidate])
+                provenance = (collection_statistics_status(cache, manifest, candidate)
+                              if local_known else "last_known")
+                result[labels] = (provenance, entry, None)
+            elif local_known and candidate not in owned and baseline_id in baseline:
+                result[labels] = ("bundled", baseline[baseline_id], exported)
+
+    visit(tree)
+    return result
+
+
+def format_declared_size(size, units="binary"):
+    """Format an exact byte count using IEC or SI units."""
+    step = 1000 if units == "decimal" else 1024
+    suffixes = ("B", "kB", "MB", "GB", "TB", "PB", "EB") if step == 1000 else (
+        "B", "KiB", "MiB", "GiB", "TiB", "PiB", "EiB")
+    power = 0
+    while power + 1 < len(suffixes) and size >= step ** (power + 1):
+        power += 1
+    return (f"{size:,} B" if not power else
+            f"{size / step ** power:,.2f} {suffixes[power]}")
+
+
+def _display_release(value):
+    """Recognise compact dates without treating ordinary versions as dates."""
+    value = value.strip()
+    if not value or re.fullmatch(r"-?insert (?:version|date)-?", value, re.I):
+        return None
+    candidate = value.strip("()")
+    for pattern, shape in (
+        ("%Y%m%d-%H%M%S", r"\d{8}-\d{6}"),
+        ("%Y%m%d", r"\d{8}"),
+        ("%Y-%m-%d_%H-%M-%S", r"\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}"),
+        ("%Y-%m-%d %H-%M-%S", r"\d{4}-\d{2}-\d{2} \d{2}-\d{2}-\d{2}"),
+    ):
+        if not re.fullmatch(shape, candidate):
+            continue
+        try:
+            date = datetime.strptime(candidate, pattern)
+        except ValueError:
+            continue
+        return date.isoformat(sep=" ", timespec="seconds") if "%H" in pattern else date.date().isoformat()
+    return value
+
+
+def format_selection_statistics(snapshot, units="binary"):
+    """Return concise display text and a provenance/size explanation."""
+    if snapshot is None:
+        return "Statistics not available", "No usable statistics for this collection."
+    provenance, entry, exported = snapshot
+    count = entry["rom_count"] + entry["disk_count"]
+    size = entry["rom_size_bytes"] + entry["disk_size_bytes"]
+    unknown = entry["rom_unknown_size_count"] + entry["disk_unknown_size_count"]
+    reference = entry.get("reference_size") if provenance == "bundled" else None
+    if reference is not None:
+        size_text = "~" + format_declared_size(reference["bytes"], units) + " (reference)"
+        size_help = (f"DAT sizes are unknown. First-run reference: {reference['bytes']:,} bytes "
+                     f"from {reference['collection_version']}. Not a declared size of this DAT.")
+    elif unknown and unknown == count:
+        size_text = "Unknown"
+        size_help = "Size information is not provided by this DAT."
+    else:
+        size_text = format_declared_size(size, units)
+        if unknown:
+            size_text += " + unknown"
+        size_help = f"Declared size: {size:,} bytes."
+
+        if unknown:
+            size_help += f"\n{unknown:,} records have no declared size."
+
+    versions = list(dict.fromkeys(value for raw in entry["header_versions"]
+                                  if (value := _display_release(raw))))
+    dates = list(dict.fromkeys(value for raw in entry["header_dates"]
+                               if (value := _display_release(raw))))
+    release = " / ".join(dict.fromkeys(versions + dates))
+    if not release:
+        release = _display_release(entry["collection_version"]) or "Unknown"
+    elif len(versions) > 1 or len(dates) > 1:
+        release = "Multiple releases"
+    if len(release) > 65:
+        release = release[:62] + "..."
+    origin = {"current": "Current snapshot", "last_known": "Last known",
+              "bundled": f"Bundled ({exported})"}[provenance]
+    lines = [
+        f"ROMs: {entry['rom_count']:,} | Disks: {entry['disk_count']:,}",
+        size_help,
+    ]
+
+    if entry["dat_count"] > 1:
+        lines.insert(0, f"DAT files: {entry['dat_count']:,}")
+
+    if provenance == "last_known":
+        lines.append("Previously acquired statistics.")
+
+    elif provenance == "bundled":
+        lines.append(f"Bundled statistics: {exported}")
+
+    if len(versions) > 1 or len(dates) > 1:
+        lines.append("Contains multiple DAT releases.")
+
+    help_text = "\n".join(lines)
+    return (
+        f"Declared files: {count:,}   |   Declared size: {size_text}   |   Release: {release}   |   {origin}",
+        help_text,
+    )

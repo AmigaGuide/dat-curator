@@ -33,6 +33,10 @@ archive:
 
   keep_versions: 5
 
+display:
+  # Binary uses KiB, MiB, GiB and TiB; decimal uses kB, MB, GB and TB.
+  size_units: binary
+
 romvault:
   guidance_notes: >
     Configure the destination folders used for DAT deployment and
