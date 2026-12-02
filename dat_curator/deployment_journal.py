@@ -8,6 +8,7 @@ Does not execute or recover deployment operations.
 import copy
 import json
 import os
+import re
 import stat
 import tempfile
 from pathlib import Path
@@ -22,7 +23,7 @@ from .deployment_manifest import (
     normalise_root,
     validate_manifest,
 )
-from .deployment_plan import file_location, flatten_collections
+from .deployment_plan import file_location, flatten_collections, matches_record
 from .deployment_preflight import verify_prepared_transaction
 from .deployment_transaction import (
     LOCK_FILENAME,
@@ -595,3 +596,140 @@ def new_transaction_workspace(project_root, source, destination_root):
 
     with deployment_lock(project_root, destination_root) as root:
         yield create_transaction_workspace(root, source)
+
+
+def prune_terminal_payloads(project_root, source, transaction, *, dry_run=True):
+    """Verify or reclaim only journal-owned payloads in a terminal workspace.
+
+    The caller must hold the project deployment lock for mutation.
+    A dry run creates no state. Absent payloads are permitted so interrupted
+    pruning can be retried. Never reconcile historical journals against the
+    current DatRoot, which may already contain a later deployment.
+    """
+    if source not in SOURCES or not isinstance(transaction, str) or not re.fullmatch(
+        r"txn-[a-zA-Z0-9_-]+", transaction
+    ):
+        raise DeploymentJournalError("Invalid transaction identity.")
+
+    def checked_workspace():
+        path = require_transaction_directory(Path(project_root).absolute())
+        for part in ("data", "state", "transactions", source, transaction):
+            path = require_transaction_directory(path / part)
+        return path
+
+    workspace = checked_workspace()
+    path = workspace / JOURNAL_FILENAME
+
+    def checked_directory(directory):
+        current = checked_workspace()
+        for part in directory.relative_to(workspace).parts:
+            current = require_transaction_directory(current / part)
+        return current
+
+    def ordinary_file(root, relative):
+        location, target = file_location(root, relative)
+        if location != "file":
+            raise DeploymentJournalError(f"Missing or unsafe file: {target}")
+        info = target.lstat()
+        if (
+            not stat.S_ISREG(info.st_mode)
+            or getattr(info, "st_file_attributes", 0) & REPARSE_POINT
+            or info.st_nlink != 1
+        ):
+            raise DeploymentJournalError(f"Unsafe or multiply linked file: {target}")
+        return target, (info.st_dev, info.st_ino, info.st_size,
+                        info.st_mtime_ns, info.st_ctime_ns, info.st_nlink)
+
+    _, journal_identity = ordinary_file(workspace, JOURNAL_FILENAME)
+    journal = _read_journal_file(path)
+    recorded = journal.get("destination_root") if isinstance(journal, dict) else None
+    if not isinstance(recorded, str) or not Path(recorded).is_absolute():
+        raise DeploymentJournalError("Invalid recorded deployment root.")
+    journal_path(recorded, workspace)
+    validate_journal(journal, source, recorded)
+    transaction_root = workspace.parent.parent.resolve()
+    destination = Path(recorded).resolve()
+    if destination.is_relative_to(transaction_root) or transaction_root.is_relative_to(destination):
+        raise DeploymentJournalError("Recorded DatRoot overlaps transaction state.")
+    if journal["phase"] not in ("committed", "rolled_back"):
+        raise DeploymentJournalError("Only terminal transaction payloads may be pruned.")
+
+    # Staging includes all DATs in each changed collection, not every DAT
+    # in the proposed manifest. Backups cover only replacement/removal.
+    changed = {a["collection"] for a in journal["actions"]
+               if a["action"] in ("add", "replace")}
+    previous = flatten_collections(journal["existing_manifest"])
+    expected = {
+        "staged": {r["path"]: r for c, v in journal["proposed_manifest"]["collections"].items()
+                   if c in changed for r in v["files"]},
+        "backups": {a["path"]: previous[a["path"].casefold()]["record"]
+                    for a in journal["actions"] if a["action"] in ("replace", "remove")},
+    }
+    files = []
+    directories = []
+
+    def verify(relative, record):
+        checked_workspace()
+        target, before = ordinary_file(workspace, relative)
+        if not matches_record(target, record):
+            raise DeploymentJournalError(f"Payload contents differ: {target}")
+        if ordinary_file(workspace, relative)[1] != before:
+            raise DeploymentJournalError(f"Payload changed during verification: {target}")
+        return target
+
+    for entry in workspace.iterdir():
+        if entry.name not in (JOURNAL_FILENAME, "staged", "backups"):
+            raise DeploymentJournalError(f"Unexpected workspace entry: {entry}")
+
+    for folder, records in expected.items():
+        allowed_dirs = {p.as_posix() for r in records for p in Path(r).parents}
+        base = workspace / folder
+        try:
+            base.lstat()
+        except FileNotFoundError:
+            continue
+        pending = [base]
+        while pending:
+            directory = checked_directory(pending.pop())
+            directories.append(directory)
+            for entry in sorted(directory.iterdir()):
+                relative = entry.relative_to(base).as_posix()
+                info = entry.lstat()
+                if stat.S_ISDIR(info.st_mode):
+                    if relative not in allowed_dirs:
+                        raise DeploymentJournalError(f"Unrecorded payload directory: {entry}")
+                    pending.append(require_transaction_directory(entry))
+                else:
+                    if relative not in records:
+                        raise DeploymentJournalError(f"Unrecorded payload file: {entry}")
+                    target = f"{folder}/{relative}"
+                    verify(target, records[relative])
+                    files.append((target, records[relative]))
+
+    def check_journal():
+        checked_workspace()
+        if ordinary_file(workspace, JOURNAL_FILENAME)[1] != journal_identity:
+            raise DeploymentJournalError("Journal changed during payload verification.")
+
+    check_journal()
+    result = {
+        "phase": journal["phase"],
+        "staged_files": sum(p.startswith("staged/") for p, _ in files),
+        "backup_files": sum(p.startswith("backups/") for p, _ in files),
+        "bytes": sum(r["size"] for _, r in files),
+    }
+    if dry_run:
+        return result
+
+    # All present payloads passed verification before the first mutation.
+    # Recheck each file immediately before unlinking; never use rmtree.
+    for relative, record in files:
+        check_journal()
+        target = verify(relative, record)
+        check_journal()
+        target.unlink()
+    for directory in sorted(directories, key=lambda p: len(p.parts), reverse=True):
+        check_journal()
+        checked_directory(directory).rmdir()
+
+    return result
