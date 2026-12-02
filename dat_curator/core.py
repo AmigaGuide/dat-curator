@@ -4,6 +4,7 @@ import json
 import zipfile
 import yaml
 
+from .dat_statistics import refresh_source_statistics
 from .hbmame import run_hbmame
 from .mame import run_mame
 from .mameref import run_mameref
@@ -347,6 +348,32 @@ def run_source_command(command, logger):
             message="Source finished, but its result could not be saved.",
             details=[str(error)],
         )
+
+    # Statistics are informational. Persist the actual source outcome
+    # first, so a failed or interrupted refresh cannot turn a completed
+    # deployment into a failed source result.
+    if result.outcome == RESULT_COMPLETED:
+        logger.log(f"{result.source_label}: refreshing DAT statistics...")
+        try:
+            report = refresh_source_statistics(
+                PROJECT_ROOT, command, emit=logger.log,
+            )
+            if report["failed"]:
+                logger.log(
+                    f"{result.source_label}: DAT statistics incomplete; "
+                    "source result unchanged."
+                )
+        except KeyboardInterrupt:
+            logger.log(
+                f"{result.source_label}: DAT statistics refresh interrupted; "
+                "completed source result retained."
+            )
+            raise
+        except Exception as error:
+            logger.log(
+                f"{result.source_label}: DAT statistics refresh unavailable: "
+                f"{error}. Source result unchanged."
+            )
 
     return result
 
