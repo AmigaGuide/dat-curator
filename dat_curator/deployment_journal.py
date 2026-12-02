@@ -733,3 +733,99 @@ def prune_terminal_payloads(project_root, source, transaction, *, dry_run=True):
         checked_directory(directory).rmdir()
 
     return result
+
+
+def run_terminal_prune(project_root, *, apply=False, emit=print, confirm=input):
+    """Inspect or explicitly prune historical payloads, never the journals.
+
+    Preview is read-only. Apply holds the project deployment lock across
+    verification, confirmation and cleanup. No unfinished state is allowed.
+    """
+    project = Path(project_root).absolute()
+    root = project / "data/state/transactions"
+
+    def entries():
+        blockers = find_project_recovery_blockers(project)
+        if blockers:
+            path, reason = blockers[0]
+            raise DeploymentJournalError(f"Recovery required: {path}: {reason}")
+        try:
+            root.lstat()
+        except FileNotFoundError:
+            return []
+        require_transaction_directory(root)
+        result = []
+        for directory in sorted(root.iterdir()):
+            if directory.name == LOCK_FILENAME:
+                continue
+            require_transaction_directory(directory)
+            for workspace in sorted(directory.iterdir()):
+                require_transaction_directory(workspace)
+                journal = _read_journal_file(workspace / JOURNAL_FILENAME)
+                result.append((directory.name, workspace.name, journal))
+        return result
+
+    def verified_plan():
+        return [
+            (source, transaction, journal,
+             prune_terminal_payloads(project, source, transaction))
+            for source, transaction, journal in entries()
+        ]
+
+    def report(plan):
+        total = sum(result["bytes"] for _, _, _, result in plan)
+        for source, transaction, _, result in plan:
+            emit(f"{source}/{transaction}: {result['phase']}, "
+                 f"{result['staged_files']:,} staged, {result['backup_files']:,} backup, "
+                 f"{result['bytes']:,} bytes")
+        emit(f"Verified terminal journals: {len(plan)}; payload: {total:,} bytes.")
+        return total
+
+    started = False
+    try:
+        candidates = entries()
+        if not candidates:
+            emit("No completed transactions to prune.")
+            return True
+        if not apply:
+            report(verified_plan())
+            emit("Preview only. No payloads or journals were removed.")
+            return True
+
+        # The lock is project-wide. Any validated historical destination
+        # provides the disjoint-root check; no current DatRoot is modified.
+        recorded = candidates[0][2]["destination_root"]
+        with deployment_lock(project, recorded):
+            plan = verified_plan()
+            total = report(plan)
+            if total == 0:
+                # Empty payload directories may remain after an interrupted
+                # cleanup, so still allow an explicit maintenance pass.
+                emit("No payload bytes remain; only empty managed directories may remain.")
+            emit("Only verified terminal staging and backup payloads will be removed.")
+            emit("Historical journals, DatRoot, ToSort and archives will be retained.")
+            try:
+                answer = confirm("Type PRUNE to confirm, or press Enter to cancel: ")
+            except (EOFError, KeyboardInterrupt):
+                answer = ""
+            if answer != "PRUNE":
+                emit("Cleanup cancelled. No payloads or journals were removed.")
+                return False
+            if verified_plan() != plan:
+                raise DeploymentJournalError("Transaction state changed during confirmation.")
+            started = True
+            removed = 0
+            for source, transaction, _, _ in plan:
+                result = prune_terminal_payloads(project, source, transaction, dry_run=False)
+                removed += result["bytes"]
+                emit(f"{source}/{transaction}: reclaimed {result['bytes']:,} bytes.")
+            emit(f"Reclaimed {removed:,} bytes. Historical journals retained.")
+            return True
+
+    except (Exception, KeyboardInterrupt) as error:
+        emit(f"Transaction cleanup stopped: {error or type(error).__name__}")
+        if started:
+            emit("Some payload cleanup may have completed; retry after investigating.")
+        else:
+            emit("No payloads or journals were removed.")
+        return False

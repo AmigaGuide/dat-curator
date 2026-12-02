@@ -3,6 +3,7 @@ import urllib.error
 from . import __version__
 from .cli import build_parser
 from .deployment_recovery import report_recovery_status, run_recovery_action
+from .deployment_journal import run_terminal_prune
 from .paths import PROJECT_ROOT, LOGS_DIR, ensure_folders
 
 
@@ -19,6 +20,8 @@ def main():
     if args.command == "recovery":
         if args.recovery_action is None:
             success = report_recovery_status(PROJECT_ROOT)
+        elif args.recovery_action == "prune":
+            success = run_terminal_prune(PROJECT_ROOT, apply=args.apply)
         else:
             success = run_recovery_action(
                 PROJECT_ROOT, args.recovery_action,

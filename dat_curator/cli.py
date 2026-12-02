@@ -78,6 +78,13 @@ def build_parser():
         command.add_argument("source", choices=sorted(SOURCES))
         command.add_argument("transaction", help="Exact transaction directory name")
 
+    prune = recovery_actions.add_parser(
+        "prune", help="Preview or reclaim verified completed transaction payloads.",
+    )
+    prune.add_argument(
+        "--apply", action="store_true", help="Request explicit confirmation to reclaim payloads.",
+    )
+
     subparsers.add_parser(
         "all",
         help="Run all supported sources.",

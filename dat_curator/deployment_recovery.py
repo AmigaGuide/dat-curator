@@ -2,7 +2,7 @@
 
 Inspection and reconciliation are read-only. Explicit application,
 finalisation and rollback act on verified journalled destinations.
-Recovery information is retained.
+Unfinished recovery information and terminal journals are retained.
 """
 
 import json
@@ -23,6 +23,7 @@ from .deployment_journal import (
     create_transaction_workspace,
     journal_path,
     load_transaction_journal,
+    prune_terminal_payloads,
     transition_transaction_journal,
     validate_journal,
     write_journal_update,
@@ -892,6 +893,33 @@ def rollback_transaction(
     return updated
 
 
+def _reclaim_terminal_transaction(project_root, source, workspace, emit):
+    """Best-effort cleanup after successful terminal journal persistence.
+
+    Caller holds the deployment lock. Cleanup must not change the outcome
+    of a completed deployment or prevent subsequent handoffs.
+    """
+    try:
+        result = prune_terminal_payloads(
+            project_root, source, workspace.name, dry_run=False
+        )
+        message = (
+            f"{source}: reclaimed {result['bytes']:,} bytes of transaction payload; "
+            "historical journal retained."
+        )
+    except Exception as error:
+        message = (
+            f"Warning: {source} transaction payload cleanup incomplete: "
+            f"{error or type(error).__name__}. Terminal journal retained; "
+            "retry later with recovery prune --apply."
+        )
+    try:
+        emit(message)
+    except Exception:
+        # Reporting a housekeeping result must not fail a committed deployment.
+        pass
+
+
 def deploy_zip_transaction(
     project_root, source, destination_root, datroot_parent,
     transaction_root, existing, proposed, actions, archives, logger,
@@ -960,6 +988,7 @@ def deploy_zip_transaction(
         current=len(actions), total=len(actions),
         message=f"{source} ownership committed.",
     )
+    _reclaim_terminal_transaction(project_root, source, workspace, logger.log)
     return workspace
 
 
@@ -1344,7 +1373,11 @@ def run_recovery_action(project_root, action, source, transaction,
                 rollback_transaction(project, source, root, workspace)
                 emit("Recovery completed: transaction rolled back.")
 
-            emit("Transaction workspace and recovery evidence retained.")
+            try:
+                _reclaim_terminal_transaction(project, source, workspace, emit)
+            except KeyboardInterrupt:
+                emit("Transaction payload cleanup interrupted; terminal journal retained.")
+            emit("Historical transaction journal retained.")
             return True
 
     except (Exception, KeyboardInterrupt) as error:
