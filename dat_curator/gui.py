@@ -14,6 +14,7 @@ from .paths import (
     CACHE_DIR,
     CONFIG_FILE,
     GUI_NOTES_FILE,
+    PROJECT_ROOT,
     SOURCES_DIR,
     STATE_DIR,
 )
@@ -40,8 +41,9 @@ from .redump_options import read_redump_options, save_redump_option
 from .redump import complete_redump_review
 from .status import (
     FAILURE_OUTCOMES, get_all_source_statuses, get_recovery_blockers,
-    RECOVERY_REQUIRED, RECOVERY_NEXT_ACTION,
+    RECOVERY_REQUIRED,
 )
+from .deployment_recovery import inspect_recovery_for_gui, run_recovery_action
 from .utils import (
     save_global_settings,
     set_source_enabled,
@@ -57,6 +59,10 @@ from .source_selection_utils import (
 WINDOW_TITLE = f"dat-curator v{__version__}"
 WARNING_PREFIX = "\u26A0\uFE0E "
 FAILURE_PREFIX = "\u2717 "
+GUI_RECOVERY_GUIDANCE = (
+    "Select Inspect recovery to review the outstanding transaction and its available actions. "
+    "Alternatively, run python -m dat_curator recovery in the project directory."
+)
 
 
 class ToolTip:
@@ -160,6 +166,7 @@ class DatCuratorGUI:
         self.current_selection_tree = []
         self.logger_queue = queue.Queue()
         self.source_result_queue = queue.Queue()
+        self.recovery_target = None
         self.nointro_reviewed_fingerprint = None
         self.source_running = False
         self.source_worker = None
@@ -464,6 +471,8 @@ class DatCuratorGUI:
                 self.show_settings()
             elif previous_page == "about":
                 self.show_about()
+            elif previous_page == "recovery":
+                self.show_recovery_panel()
             else:
                 self.show_welcome()
 
@@ -483,7 +492,7 @@ class DatCuratorGUI:
     def get_source_tooltip(self, status):
         """Return a useful explanation of a source's current status."""
         if status.action_type == RECOVERY_REQUIRED:
-            return f"{status.label}: Recovery required.\n{status.next_action}"
+            return f"{status.label}: Recovery required.\n{GUI_RECOVERY_GUIDANCE}"
 
         if not status.enabled:
             return f"{status.label}: Not enabled."
@@ -534,7 +543,7 @@ class DatCuratorGUI:
             explanation = "Run all unavailable: no sources are enabled."
 
         elif any(status.action_type == RECOVERY_REQUIRED for status in blockers):
-            explanation = RECOVERY_NEXT_ACTION
+            explanation = GUI_RECOVERY_GUIDANCE
 
         elif blockers:
             lines = ["Run all unavailable. Resolve these requirements:"]
@@ -1186,9 +1195,13 @@ class DatCuratorGUI:
         if recovery_required:
             self.create_section(
                 content, row_number, "Deployment recovery required",
-                status.detail + "\n\n" + status.next_action,
+                status.detail + "\n\n" + GUI_RECOVERY_GUIDANCE,
             )
             row_number += 2
+            ctk.CTkButton(
+                content, text="Inspect recovery", command=self.start_recovery_inspection,
+            ).grid(row=row_number, column=0, sticky="w", padx=12, pady=(4, 8))
+            row_number += 1
 
         elif str(status.status).lower() == "review required":
             row_number = self.create_review_gate_panel(
@@ -2834,7 +2847,10 @@ class DatCuratorGUI:
             message = (
                 "Save or discard your platform selection changes "
                 "before running this source."
-                if dirty else status.next_action
+                if dirty else (
+                    GUI_RECOVERY_GUIDANCE
+                    if status.action_type == RECOVERY_REQUIRED else status.next_action
+                )
             )
             next_action.configure(text=message)
 
@@ -3025,8 +3041,8 @@ class DatCuratorGUI:
         """Handle GUI window close event."""
         if self.source_running:
             messagebox.showwarning(
-                "Source running",
-                "A source is currently processing.\n\n"
+                "Operation running",
+                "A source or recovery operation is currently processing.\n\n"
                 "Please wait for it to finish before closing dat-curator.",
             )
             return
@@ -3812,7 +3828,10 @@ class DatCuratorGUI:
 
         value = ctk.CTkLabel(
             next_action,
-            text=status.next_action,
+            text=(
+                GUI_RECOVERY_GUIDANCE
+                if status.action_type == RECOVERY_REQUIRED else status.next_action
+            ),
             anchor="w",
             justify="left",
             wraplength=650,
@@ -3961,9 +3980,26 @@ class DatCuratorGUI:
             self.root.after(100, self.process_source_result_queue)
             return
 
+        if status == "recovery_confirmation":
+            self.handle_recovery_confirmation(payload)
+            self.root.after(100, self.process_source_result_queue)
+            return
+
         self.source_running = False
         self.source_worker = None
         self.set_running_controls_locked(False)
+
+        if status in ("recovery_inspected", "recovery_finished", "recovery_stopped"):
+            report, target = payload
+            self.refresh_statuses()
+            self.show_recovery_panel(report, target)
+            self.set_status({
+                "recovery_inspected": "Recovery inspection complete.",
+                "recovery_finished": "Recovery completed.",
+                "recovery_stopped": "Recovery stopped or cancelled.",
+            }[status])
+            self.root.after(100, self.process_source_result_queue)
+            return
 
         if status in (
             "terms_review_ready",
@@ -4073,7 +4109,7 @@ class DatCuratorGUI:
             self.set_status("Deployment recovery required.")
             messagebox.showwarning(
                 "Deployment recovery required",
-                "\n".join(recovery_blockers) + "\n\n" + RECOVERY_NEXT_ACTION,
+                "\n".join(recovery_blockers) + "\n\n" + GUI_RECOVERY_GUIDANCE,
                 parent=self.root,
             )
             return
@@ -4878,6 +4914,163 @@ class DatCuratorGUI:
 
         self.set_status("Preparing full run...")
 
+    def show_recovery_panel(self, report=None, target=None):
+        """Show shared recovery diagnostics and advisory action availability."""
+        self.current_page = "recovery"
+        self.selected_source_name = None
+        self.selected_source_label = None
+        self.current_selection_tree = []
+        self.run_source_button = None
+        self.source_action_labels = {}
+        self.recovery_target = target
+        self.select_left_button(None)
+        self.update_source_action_buttons()
+        self.clear_right_panel()
+
+        heading = ctk.CTkFrame(self.right_panel, fg_color="transparent")
+        heading.grid(row=0, column=0, sticky="ew", padx=16, pady=(16, 8))
+        heading.grid_columnconfigure(0, weight=1)
+        ctk.CTkLabel(
+            heading, text="Deployment recovery",
+            font=ctk.CTkFont(size=20, weight="bold"), anchor="w",
+        ).grid(row=0, column=0, sticky="w")
+
+        allowed = target[2] if target is not None else ()
+        ctk.CTkButton(
+            heading, text="Inspect recovery", command=self.start_recovery_inspection,
+        ).grid(row=0, column=1, padx=(0, 8))
+        for column, action, label in (
+            (2, "resume", "Resume deployment"),
+            (3, "rollback", "Roll back deployment"),
+        ):
+            ctk.CTkButton(
+                heading, text=label,
+                state="normal" if action in allowed else "disabled",
+                command=lambda selected=action: self.start_recovery_action(selected),
+            ).grid(row=0, column=column, padx=(0, 8))
+
+        outer, content = self.create_scrollable_content_panel(self.right_panel)
+        outer.grid(row=1, column=0, sticky="nsew", padx=16, pady=(0, 16))
+        content.grid_columnconfigure(1, weight=1)
+
+        self.create_section(
+            content, 0, "Recovery report",
+            report if report is not None else (
+                "Inspect recovery to check unfinished transactions. "
+                "Resume and rollback require fresh verification and explicit confirmation."
+            ),
+        )
+
+    def start_recovery_inspection(self):
+        """Inspect recovery in the background, without touching deployment state."""
+        if self.source_running:
+            return
+
+        if self.source_selection_dirty and not self.confirm_switch_away_from_dirty_source(
+            "Deployment recovery"
+        ):
+            return
+
+        self.show_recovery_panel("Inspecting transaction state...")
+        self.source_running = True
+        self.set_status("Inspecting deployment recovery...")
+        self.set_running_controls_locked(True)
+        self.source_worker = threading.Thread(
+            target=self.run_recovery_inspection_worker, daemon=False,
+        )
+        self.source_worker.start()
+
+    def run_recovery_inspection_worker(self):
+        """Inspect journals and DATs without calling Tk from the worker."""
+        try:
+            report, target = inspect_recovery_for_gui(PROJECT_ROOT)
+        except Exception as error:
+            report, target = f"Recovery inspection failed: {error}", None
+        self.source_result_queue.put(("recovery_inspected", (report, target)))
+
+    def start_recovery_action(self, action):
+        """Start a requested action; the worker obtains locked confirmation."""
+        target = self.recovery_target
+        if (
+            self.source_running or self.source_selection_dirty
+            or self.current_page != "recovery" or target is None
+            or action not in target[2]
+        ):
+            return
+
+        source, transaction, _ = target
+        self.show_recovery_panel(f"Preparing verified {action} for {source}/{transaction}...")
+        self.source_running = True
+        self.set_status(f"Preparing deployment {action}...")
+        self.set_running_controls_locked(True)
+        self.source_worker = threading.Thread(
+            target=self.run_recovery_action_worker,
+            args=(action, source, transaction),
+            daemon=False,
+        )
+        self.source_worker.start()
+
+    def run_recovery_action_worker(self, action, source, transaction):
+        """Use the CLI recovery engine; request confirmation on the GUI thread."""
+        messages = []
+
+        def emit(message):
+            messages.append(message)
+            try:
+                self.logger.log(message)
+            except Exception:
+                # A log write failure must not strand a recovery worker.
+                pass
+
+        def confirm(_prompt):
+            # The recovery engine holds the OS lock until this reply arrives
+            # and the transaction has been revalidated and executed.
+            replies = queue.Queue(maxsize=1)
+            self.source_result_queue.put((
+                "recovery_confirmation", ("\n".join(messages), action, replies),
+            ))
+            return replies.get()
+
+        success = False
+        try:
+            success = run_recovery_action(
+                PROJECT_ROOT, action, source, transaction,
+                emit=emit, confirm=confirm,
+            )
+        except Exception as error:
+            emit(f"Recovery operation failed: {error}")
+        self.source_result_queue.put((
+            "recovery_finished" if success else "recovery_stopped",
+            ("\n".join(messages), None),
+        ))
+
+    def handle_recovery_confirmation(self, payload):
+        """Confirm the locked recovery preview on Tk's main thread."""
+        report, action, replies = payload
+        answer = ""
+        try:
+            questions = {
+                "resume": "Resume this deployment?",
+                "rollback": "Roll back this deployment?",
+            }
+            if messagebox.askyesno(
+                "Confirm deployment recovery",
+                report + "\n\n" + questions[action],
+                icon="warning",
+                default=messagebox.NO,
+                parent=self.root,
+            ) is True:
+                # Translate explicit GUI approval into the existing engine's
+                # confirmation token; the CLI still requires typed input.
+                answer = action.upper()
+        except Exception as error:
+            try:
+                self.logger.log(f"Recovery confirmation unavailable: {error}")
+            except Exception:
+                pass
+        finally:
+            replies.put(answer)
+
     def show_welcome(self):
         """Show the default welcome page."""
         self.current_page = "welcome"
@@ -4923,8 +5116,11 @@ class DatCuratorGUI:
         if recovery_status is not None:
             self.create_section(
                 content, 2, "Deployment recovery required",
-                recovery_status.detail + "\n\n" + recovery_status.next_action,
+                recovery_status.detail + "\n\n" + GUI_RECOVERY_GUIDANCE,
             )
+            ctk.CTkButton(
+                content, text="Inspect recovery", command=self.start_recovery_inspection,
+            ).grid(row=4, column=0, sticky="w", padx=12, pady=(4, 8))
             self.set_status("Deployment recovery required.")
         else:
             self.set_status("Welcome.")

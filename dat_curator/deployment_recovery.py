@@ -963,12 +963,15 @@ def deploy_zip_transaction(
     return workspace
 
 
-def report_recovery_status(project_root, emit=print):
+def report_recovery_status(project_root, emit=print, *, on_candidate=None):
     """Report unfinished deployment state without modifying the project.
 
     This is an advisory snapshot intended for use while dat-curator
     is idle. Recovery actions must independently acquire the
     deployment lock and revalidate all relevant state.
+
+    Optionally report a uniquely reconciled candidate to on_candidate.
+    This callback is advisory, never permission to modify state.
 
     Returns True when no unfinished transactions are found.
     Returns False when recovery or investigation is required,
@@ -1122,6 +1125,9 @@ def report_recovery_status(project_root, emit=print):
                         f"{item['path']} ({item['state']})"
                     )
 
+            if on_candidate is not None and len(blockers) == 1:
+                on_candidate(source, workspace, destination_root, journal, result, config)
+
         except Exception as error:
             emit(f"Reconciliation unavailable: {error}")
 
@@ -1132,6 +1138,92 @@ def report_recovery_status(project_root, emit=print):
     return False
 
 
+def _validate_recovery_action(action, phase, result, cleanup):
+    """Check action eligibility against observed transaction state."""
+    classification = result["reconciliation"]
+    if action == "resume":
+        if phase not in ("prepared", "applying", "recovery_required"):
+            raise DeploymentRecoveryError(f"Cannot resume phase: {phase}")
+        if classification not in (
+            "not_applied", "partially_applied", "ownership_pending", "consistent",
+        ):
+            raise DeploymentRecoveryError(
+                f"Cannot safely resume: {classification}"
+            )
+        files = result.get("files", [result])
+        if not cleanup and any(
+            item["operation"] == "remove" and not _file_progress(item)[1]
+            for item in files
+        ):
+            raise DeploymentRecoveryError(
+                "Pending owned DAT removal requires safety.allow_datroot_cleanup."
+            )
+    else:
+        if phase not in ("applying", "recovery_required", "rolling_back"):
+            raise DeploymentRecoveryError(f"Cannot roll back phase: {phase}")
+        permitted = (
+            ("rollback_pending", "rollback_consistent")
+            if phase == "rolling_back" else
+            ("not_applied", "partially_applied", "ownership_pending", "consistent")
+        )
+        if classification not in permitted:
+            raise DeploymentRecoveryError(
+                f"Cannot safely roll back: {classification}"
+            )
+
+
+def _valid_recovery_transaction_name(transaction):
+    import re
+
+    return isinstance(transaction, str) and re.fullmatch(
+        r"txn-[a-zA-Z0-9_-]+", transaction
+    ) is not None
+
+
+def inspect_recovery_for_gui(project_root):
+    """Return the shared read-only report and an advisory action target.
+
+    Only one verified unfinished transaction may be offered for action.
+    The locked execution path revalidates all state before confirmation.
+    """
+    messages = []
+    target = None
+
+    def candidate(source, workspace, root, journal, result, config):
+        nonlocal target
+        if not _valid_recovery_transaction_name(workspace.name):
+            messages.append("Recovery actions unavailable: invalid transaction directory name.")
+            return
+        try:
+            require_directory(root)
+            cleanup = config["safety"]["allow_datroot_cleanup"]
+            if type(cleanup) is not bool:
+                raise DeploymentRecoveryError(
+                    "safety.allow_datroot_cleanup must be boolean."
+                )
+        except Exception as error:
+            messages.append(f"Recovery actions unavailable: {error}")
+            return
+
+        actions = []
+        for action in ("resume", "rollback"):
+            try:
+                _validate_recovery_action(action, journal["phase"], result, cleanup)
+            except DeploymentRecoveryError as error:
+                messages.append(f"{action.capitalize()} unavailable: {error}")
+            else:
+                actions.append(action)
+        if actions:
+            target = (source, workspace.name, tuple(actions))
+            messages.append(
+                "Available actions: " + ", ".join(actions)
+                + " (subject to locked verification and explicit confirmation)."
+            )
+
+    report_recovery_status(project_root, emit=messages.append, on_candidate=candidate)
+    return "\n".join(messages), target
+
+
 def run_recovery_action(project_root, action, source, transaction,
                         *, emit=print, confirm=input):
     """Explicitly resume or roll back one verified unfinished transaction.
@@ -1140,7 +1232,6 @@ def run_recovery_action(project_root, action, source, transaction,
     Never start acquisition, deliver handoffs, prune archives or recover
     terminal transactions. A failed operation retains recovery evidence.
     """
-    import re
     from collections import Counter
 
     from .deployment_execute import validate_deployment_root
@@ -1184,45 +1275,14 @@ def run_recovery_action(project_root, action, source, transaction,
             raise DeploymentRecoveryError("Unverifiable transaction state.")
 
         result = _reconcile_journal(project, source, root, journal)
-        classification = result["reconciliation"]
-        if action == "resume":
-            if phase not in ("prepared", "applying", "recovery_required"):
-                raise DeploymentRecoveryError(f"Cannot resume phase: {phase}")
-            if classification not in (
-                "not_applied", "partially_applied", "ownership_pending", "consistent",
-            ):
-                raise DeploymentRecoveryError(
-                    f"Cannot safely resume: {classification}"
-                )
-            files = result.get("files", [result])
-            if not cleanup and any(
-                item["operation"] == "remove" and not _file_progress(item)[1]
-                for item in files
-            ):
-                raise DeploymentRecoveryError(
-                    "Pending owned DAT removal requires safety.allow_datroot_cleanup."
-                )
-        else:
-            if phase not in ("applying", "recovery_required", "rolling_back"):
-                raise DeploymentRecoveryError(f"Cannot roll back phase: {phase}")
-            permitted = (
-                ("rollback_pending", "rollback_consistent")
-                if phase == "rolling_back" else
-                ("not_applied", "partially_applied", "ownership_pending", "consistent")
-            )
-            if classification not in permitted:
-                raise DeploymentRecoveryError(
-                    f"Cannot safely roll back: {classification}"
-                )
+        _validate_recovery_action(action, phase, result, cleanup)
 
         return journal, result
 
     try:
         if action not in ("resume", "rollback") or source not in SOURCES:
             raise DeploymentRecoveryError("Unsupported recovery action or source.")
-        if not isinstance(transaction, str) or not re.fullmatch(
-            r"txn-[a-zA-Z0-9_-]+", transaction
-        ):
+        if not _valid_recovery_transaction_name(transaction):
             raise DeploymentRecoveryError("Invalid transaction directory name.")
 
         # Do not initialise a missing project or follow unsafe directories.
