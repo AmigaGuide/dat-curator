@@ -46,6 +46,10 @@ REDUMP_STATE_JSON = "redump_inventory.json"
 REDUMP_PENDING_STATE_JSON = "redump_inventory_pending.json"
 
 IGNORED_DOWNLOAD_TYPES = set()
+INDEPENDENT_DAT_TYPES = {
+    "Extras Datfile": "Extras",
+    "Decrypted Datfile": "Decrypted",
+}
 
 
 class RedumpDownloadsParser(HTMLParser):
@@ -290,6 +294,21 @@ def normalise_published_version(value, *, bios=False):
     return value.replace(":", "-")
 
 
+def add_independent_redump_entry(inventory, system, link_text, link):
+    """Represent a standalone DAT offering as a separately selectable System."""
+    name = f"{system} - {INDEPENDENT_DAT_TYPES[link_text]}"
+    if name in inventory["systems"]:
+        raise ValueError(f"Redump independent DAT name conflicts with System {name}")
+    inventory["systems"][name] = {
+        # One matching parent timestamp does not establish an independent
+        # publication schedule. Discover this offering's actual filename.
+        "published_version": None,
+        "parent_published_version": inventory["systems"][system]["published_version"],
+        "available": {"datfile": link},
+        "unsupported": {},
+    }
+
+
 def parse_redump_inventory(html, base_url):
     parser = RedumpDownloadsParser()
     parser.feed(html)
@@ -331,7 +350,7 @@ def parse_redump_inventory(html, base_url):
             "available": {},
             "unsupported": {},
         }
-        extras_datfile = None
+        independent_datfiles = {}
 
         for link in row[2]["links"]:
             link_text = link["text"].strip()
@@ -361,14 +380,10 @@ def parse_redump_inventory(html, base_url):
                     {"text": link_text, "url": link_url}
                 )
 
-            elif link_text == "Extras Datfile":
-                # Extras are independent DAT selections, not supporting
-                # artefacts of the parent System DAT.
-                if extras_datfile is not None:
-                    raise ValueError(
-                        f"Redump has duplicate Extras DAT links for {system}"
-                    )
-                extras_datfile = {
+            elif link_text in INDEPENDENT_DAT_TYPES:
+                if link_text in independent_datfiles:
+                    raise ValueError(f"Redump has duplicate {link_text} links for {system}")
+                independent_datfiles[link_text] = {
                     "text": link_text,
                     "url": link_url,
                 }
@@ -389,20 +404,8 @@ def parse_redump_inventory(html, base_url):
 
         inventory["systems"][system] = system_info
 
-        if extras_datfile is not None:
-            extras_name = f"{system} - Extras"
-            if extras_name in inventory["systems"]:
-                raise ValueError(
-                    f"Redump Extras name conflicts with System {extras_name}"
-                )
-            inventory["systems"][extras_name] = {
-                # The row timestamp describes the parent, not an independently
-                # confirmed Extras version. Keep endpoint discovery for Extras.
-                "published_version": None,
-                "parent_published_version": system_info["published_version"],
-                "available": {"datfile": extras_datfile},
-                "unsupported": {},
-            }
+        for link_text, link in independent_datfiles.items():
+            add_independent_redump_entry(inventory, system, link_text, link)
 
     for row in parser.tables["bios"]:
         if len(row) < 3:
@@ -963,6 +966,16 @@ def get_all_related_artefacts(platform_info, enabled_types=("cuesheets",)):
     return artefacts
 
 
+def redump_dat_variant_matches(platform_info, filename):
+    """Keep decrypted archives separate from ordinary and Extras DATs."""
+    is_decrypted = (
+        platform_info.get("available", {}).get("datfile", {}).get("text")
+        == "Decrypted Datfile"
+    )
+    filename_is_decrypted = " - decrypted - datfile " in filename.casefold()
+    return is_decrypted == filename_is_decrypted
+
+
 def process_redump_dat_type(
     platform, platform_info, archive_root, artefact_type, label, logger,
 ):
@@ -983,6 +996,8 @@ def process_redump_dat_type(
         platform_folder = archive_root / folder_name
         cached = cached_dat_for_version(platform_folder, published, artefact_type)
         if cached is not None:
+            if not redump_dat_variant_matches(platform_info, cached.name):
+                raise ValueError(f"Unexpected Redump DAT variant: {cached.name}")
             logger.log(f"    Published version: {published}")
             logger.log(f"    Status: skipped - verified cached archive: {cached.name}")
             return cached, False, None
@@ -997,6 +1012,8 @@ def process_redump_dat_type(
             raise ValueError("Unable to determine safe DAT filename/version.")
         if classify_redump_file(filename) != archive_kind(artefact_type):
             raise ValueError(f"Unexpected Redump DAT filename: {filename}")
+        if not redump_dat_variant_matches(platform_info, filename):
+            raise ValueError(f"Unexpected Redump DAT variant: {filename}")
         if published and not version_matches(published, version, artefact_type):
             raise ValueError(
                 f"Published version {published} differs from endpoint version {version}; "

@@ -163,7 +163,7 @@ def _deploy_selected_redump_entries(project, selected_systems, selected_bios, lo
     from .redump import (
         validate_redump_inventory, load_inventory_state, valid_archive_file,
         extract_version_from_filename, version_matches, version_folder_name,
-        require_safe_archive_path, approved_retirements,
+        require_safe_archive_path, approved_retirements, redump_dat_variant_matches,
     )
     validate_redump_inventory(inventory)
     choices = selection_keys(selection, inventory)
@@ -237,6 +237,8 @@ def _deploy_selected_redump_entries(project, selected_systems, selected_bios, lo
                     raise DeploymentError(f"Unsafe archive filename: {source}")
                 if source.parent != dat.parent or not require_safe_archive_path(source):
                     raise DeploymentError(f"Missing or unsafe archive: {source}")
+            if not redump_dat_variant_matches(inventory[group][name], dat.name):
+                raise DeploymentError(f"Unexpected acquired DAT variant: {dat}")
             if not valid_archive_file(dat, kind):
                 raise DeploymentError(f"Invalid acquired DAT: {dat}")
             prefix = bios_prefix if group == "bios" else ""
