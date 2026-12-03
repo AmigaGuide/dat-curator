@@ -990,7 +990,7 @@ def format_selection_statistics(snapshot, units="binary"):
     origin = {"current": "Current snapshot", "last_known": "Last known",
               "bundled": f"Bundled ({exported})"}[provenance]
     lines = [
-        f"ROMs: {entry['rom_count']:,} | Disks: {entry['disk_count']:,}",
+        f"ROMs: {entry['rom_count']:,} | CHDs: {entry['disk_count']:,}",
         size_help,
     ]
 

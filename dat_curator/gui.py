@@ -59,6 +59,13 @@ from .source_selection_utils import (
 
 
 WINDOW_TITLE = f"dat-curator v{__version__}"
+SUPPORTED_SOURCES_TEXT = (
+    "It currently supports Redump, No-Intro, MAME, MAME Reference Sets, "
+    "HBMAME, NonMAME and TeknoParrot."
+)
+PROJECT_LINKS = [
+    {"label": "dat-curator on GitHub", "url": "https://github.com/AmigaGuide/dat-curator"},
+]
 WARNING_PREFIX = "\u26A0\uFE0E "
 FAILURE_PREFIX = "\u2717 "
 GUI_RECOVERY_GUIDANCE = (
@@ -782,7 +789,7 @@ class DatCuratorGUI:
         )
 
     def create_source_links(self, parent, start_row, links):
-        """Display clickable source information links."""
+        """Display clickable information links."""
         row_number = start_row
 
         if not links:
@@ -5252,6 +5259,7 @@ class DatCuratorGUI:
             (
                 "dat-curator helps obtain, organise, archive and deploy "
                 "DAT files from supported preservation projects.\n\n"
+                f"{SUPPORTED_SOURCES_TEXT}\n\n"
                 "Use Sources to choose which DAT collections dat-curator "
                 "should manage. Use Settings to configure DAT deployment "
                 "folders, archive retention and safety options.\n\n"
@@ -5276,6 +5284,10 @@ class DatCuratorGUI:
             self.set_status("Deployment recovery required.")
         else:
             self.set_status("Welcome.")
+
+        self.create_source_links(
+            content, 5 if recovery_status is not None else 2, PROJECT_LINKS,
+        )
 
     def show_about(self):
         """Show application information."""
@@ -5308,14 +5320,14 @@ class DatCuratorGUI:
                 "dat-curator is a free, independent application for "
                 "acquiring, organising, archiving and deploying DAT files "
                 "from supported preservation projects.\n\n"
-                "It supports Redump, No-Intro, MAME, MAME Reference Sets, "
-                "HBMAME, NonMAME and TeknoParrot.\n\n"
+                f"{SUPPORTED_SOURCES_TEXT}\n\n"
                 "DAT files can be used with compatible ROM management "
                 "software, including RomVault, clrmamepro and RomCenter. "
                 "dat-curator does not scan or manage ROM collections."
             ),
         )
 
+        self.create_source_links(content, 2, PROJECT_LINKS)
         self.set_status("About dat-curator.")
 
 
