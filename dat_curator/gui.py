@@ -221,7 +221,6 @@ class DatCuratorGUI:
         """Create GUI widgets."""
         self.root.grid_columnconfigure(0, weight=1)
         self.root.grid_rowconfigure(1, weight=1)
-        self.root.grid_rowconfigure(2, weight=0)
 
         self.status_var = ctk.StringVar(value="Ready")
 
@@ -298,14 +297,17 @@ class DatCuratorGUI:
         )
         toolbar_status.grid(row=0, column=7, sticky="e", padx=(10, 8), pady=5)
 
-        main_frame = ctk.CTkFrame(self.root)
-        main_frame.grid(row=1, column=0, sticky="nsew", padx=10, pady=(0, 10))
-        main_frame.grid_columnconfigure(0, weight=1)
-        main_frame.grid_columnconfigure(1, weight=4)
-        main_frame.grid_rowconfigure(0, weight=1)
+        # Native Tk splitters manage the existing CTk panes. Sizes are
+        # session-only; the toolbar stays outside both splitters.
+        self.workspace_splitter = self.create_panel_splitter(self.root, "vertical")
+        self.workspace_splitter.grid(
+            row=1, column=0, sticky="nsew", padx=10, pady=(0, 10),
+        )
+        self.source_splitter = self.create_panel_splitter(
+            self.workspace_splitter, "horizontal",
+        )
 
-        self.left_panel = ctk.CTkFrame(main_frame)
-        self.left_panel.grid(row=0, column=0, sticky="nsew", padx=(0, 10), pady=0)
+        self.left_panel = ctk.CTkFrame(self.source_splitter)
         self.left_panel.grid_columnconfigure(0, weight=1)
         self.left_panel.grid_rowconfigure(1, weight=1)
 
@@ -357,22 +359,11 @@ class DatCuratorGUI:
         self.source_list.grid_columnconfigure(0, minsize=32)
         self.source_list.grid_columnconfigure(1, weight=1)
 
-        self.right_panel = ctk.CTkFrame(main_frame)
-        self.right_panel.grid(row=0, column=1, sticky="nsew", pady=0)
+        self.right_panel = ctk.CTkFrame(self.source_splitter)
         self.right_panel.grid_columnconfigure(0, weight=1)
         self.right_panel.grid_rowconfigure(1, weight=1)
 
-        self.activity_log_frame = ctk.CTkFrame(self.root)
-        self.activity_log_frame.grid(
-            row=2,
-            column=0,
-            sticky="ew",
-            padx=10,
-            pady=(0, 10),
-        )
-
-        self.activity_log_frame.grid_propagate(False)
-        self.activity_log_frame.configure(height=180)
+        self.activity_log_frame = ctk.CTkFrame(self.workspace_splitter)
 
         self.activity_log_frame.grid_columnconfigure(0, weight=1)
         self.activity_log_frame.grid_rowconfigure(1, weight=1)
@@ -425,6 +416,7 @@ class DatCuratorGUI:
         activity_scrollbar.grid(row=0, column=1, sticky="ns")
         self.activity_log_frame._scroll_target = self.activity_log_text
 
+        self.configure_panel_sizes()
         self.bind_scroll_navigation()
 
         self.append_activity_log("GUI started.")
@@ -435,6 +427,58 @@ class DatCuratorGUI:
         #    anchor="w",
         #)
         #status_bar.grid(row=3, column=0, sticky="ew", padx=10, pady=(0, 5))
+
+    def panel_pixels(self, logical_pixels):
+        """Scale native Tk sash and pane sizes for the initial display DPI."""
+        scale = max(1.0, self.root.winfo_fpixels("1i") / 96.0)
+        return round(logical_pixels * scale)
+
+    def create_panel_splitter(self, parent, orientation):
+        """Create a native, draggable divider with a theme-compatible colour."""
+        dark = ctk.get_appearance_mode() == "Dark"
+        return tk.PanedWindow(
+            parent,
+            orient=orientation,
+            background="#444444" if dark else "#d0d0d0",
+            borderwidth=0,
+            relief="flat",
+            sashwidth=self.panel_pixels(8),
+            sashpad=0,
+            sashrelief="flat",
+            sashcursor=("sb_h_double_arrow" if orientation == "horizontal"
+                        else "sb_v_double_arrow"),
+            showhandle=False,
+            opaqueresize=True,
+        )
+
+    def configure_panel_sizes(self):
+        """Set initial proportions and prevent either panel from collapsing."""
+        pixels = self.panel_pixels
+        # Both source panes grow with the window. The log keeps its chosen
+        # height when the window is resized, unless minimum sizes intervene.
+        # CTk and Tk can report different display scaling on Windows.
+        # Reserve space for the Sources heading, Run all, status icons,
+        # the longest current source label and the scrollbar.
+        left_minimum = max(
+            pixels(260),
+            round(self.run_all_button.winfo_reqwidth() * 260 / 85),
+        )
+        self.source_splitter.add(
+            self.left_panel, width=left_minimum, minsize=left_minimum,
+            stretch="always",
+        )
+        self.source_splitter.add(
+            self.right_panel, width=pixels(810), minsize=pixels(500),
+            stretch="always",
+        )
+        self.workspace_splitter.add(
+            self.source_splitter, height=pixels(350), minsize=pixels(245),
+            stretch="always",
+        )
+        self.workspace_splitter.add(
+            self.activity_log_frame, height=pixels(180), minsize=pixels(100),
+            stretch="never",
+        )
 
     def set_status(self, message):
         """Update the GUI status bar message."""
