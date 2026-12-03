@@ -165,6 +165,7 @@ class DatCuratorGUI:
 
     def __init__(self, root, logger):
         self.root = root
+        self.active_scroll_target = None
         self.logger = logger
         self.source_statuses = []
         self.selected_source_name = None
@@ -349,8 +350,10 @@ class DatCuratorGUI:
             "Checking batch readiness...",
         )
 
-        self.source_list = ctk.CTkScrollableFrame(self.left_panel)
-        self.source_list.grid(row=1, column=0, sticky="nsew", padx=8, pady=(0, 8))
+        source_outer, self.source_list = self.create_scrollable_content_panel(
+            self.left_panel, activate=False,
+        )
+        source_outer.grid(row=1, column=0, sticky="nsew", padx=8, pady=(0, 8))
         self.source_list.grid_columnconfigure(0, minsize=32)
         self.source_list.grid_columnconfigure(1, weight=1)
 
@@ -416,19 +419,13 @@ class DatCuratorGUI:
             sticky="nsew",
         )
 
-        activity_scrollbar = ctk.CTkScrollbar(
-            log_container,
-            command=self.activity_log_text.yview,
+        activity_scrollbar = self.create_scroll_controls(
+            log_container, self.activity_log_text,
         )
-        activity_scrollbar.grid(
-            row=0,
-            column=1,
-            sticky="ns",
-        )
+        activity_scrollbar.grid(row=0, column=1, sticky="ns")
+        self.activity_log_frame._scroll_target = self.activity_log_text
 
-        self.activity_log_text.configure(
-            yscrollcommand=activity_scrollbar.set
-        )
+        self.bind_scroll_navigation()
 
         self.append_activity_log("GUI started.")
 
@@ -445,6 +442,10 @@ class DatCuratorGUI:
 
     def clear_right_panel(self):
         """Remove all widgets from the right panel."""
+        old_target = getattr(self.right_panel, "_scroll_target", None)
+        self.right_panel._scroll_target = None
+        if self.active_scroll_target is old_target:
+            self.active_scroll_target = None
         for widget in self.right_panel.winfo_children():
             widget.destroy()
 
@@ -1203,6 +1204,9 @@ class DatCuratorGUI:
             and not self.source_selection_dirty
             and not force_refresh
         ):
+            self.activate_scroll_target(
+                getattr(self.right_panel, "_scroll_target", None),
+            )
             return
 
         if (
@@ -2487,7 +2491,139 @@ class DatCuratorGUI:
 
         return [str(key) for key in value.keys()]
 
-    def create_scrollable_content_panel(self, parent):
+    def create_scroll_controls(self, parent, target):
+        """Create a themed scrollbar with native auto-repeat arrow buttons."""
+        controls = ctk.CTkFrame(parent, fg_color="transparent")
+        controls.grid_rowconfigure(1, weight=1)
+        controls.grid_columnconfigure(0, weight=1)
+
+        colours = self.get_theme_colours()
+        dark = ctk.get_appearance_mode() == "Dark"
+        for row, symbol, direction in ((0, "▲", -1), (2, "▼", 1)):
+            button = tk.Button(
+                controls,
+                text=symbol,
+                command=lambda step=direction: self.scroll_units(target, step),
+                font=("Segoe UI", 9),
+                width=2,
+                padx=0,
+                pady=0,
+                borderwidth=0,
+                highlightthickness=1,
+                highlightbackground=colours["canvas_bg"],
+                highlightcolor=colours["canvas_bg"],
+                relief="flat",
+                background=colours["canvas_bg"],
+                foreground=colours["text_fg"],
+                activebackground="#444444" if dark else "#dcdcdc",
+                activeforeground=colours["text_fg"],
+                repeatdelay=350,
+                repeatinterval=75,
+                takefocus=False,
+            )
+            button.grid(row=row, column=0, sticky="ew")
+
+        scrollbar = ctk.CTkScrollbar(
+            controls, orientation="vertical", command=target.yview,
+        )
+        scrollbar.grid(row=1, column=0, sticky="ns")
+        target.configure(yscrollcommand=scrollbar.set)
+        return controls
+
+    def scroll_units(self, target, direction):
+        """Move a live scroll target by one increment."""
+        if target.winfo_exists():
+            target.yview_scroll(direction, "units")
+
+    def scroll_target_for_widget(self, widget):
+        """Find the enclosing scroll pane, including its child controls."""
+        while widget is not None:
+            target = getattr(widget, "_scroll_target", None)
+            if target is not None:
+                return target if target.winfo_exists() else None
+            widget = getattr(widget, "master", None)
+        return None
+
+    def is_scroll_editing_widget(self, widget):
+        """Leave text editing and editable spin/combo boxes to Tk."""
+        if widget is self.activity_log_text:
+            return False
+        return widget.winfo_class() in {
+            "Entry", "TEntry", "Text", "Spinbox", "TSpinbox", "TCombobox",
+        }
+
+    def activate_scroll_target(self, target):
+        """Select a pane for keyboard navigation without forcing OS focus."""
+        if target is not None and target.winfo_exists():
+            self.active_scroll_target = target
+            target.focus_set()
+
+    def select_scroll_target(self, event):
+        """Clicking a pane selects it; never steal focus from an editor."""
+        target = self.scroll_target_for_widget(event.widget)
+        if target is not None:
+            if self.is_scroll_editing_widget(event.widget):
+                self.active_scroll_target = target
+            else:
+                self.activate_scroll_target(target)
+
+    def handle_scroll_key(self, event):
+        """Route unmodified navigation keys to the focused/active pane."""
+        # Preserve modified key combinations used by text and accessibility tools.
+        if event.state & (0x0001 | 0x0004 | 0x0008 | 0x0080 | 0x20000):
+            return None
+        if self.is_scroll_editing_widget(event.widget):
+            return None
+        target = self.scroll_target_for_widget(event.widget) or self.active_scroll_target
+        if target is None or not target.winfo_exists():
+            return None
+
+        actions = {
+            "Up": (-1, "units"), "Down": (1, "units"),
+            "Prior": (-1, "pages"), "Next": (1, "pages"),
+        }
+        if event.keysym in actions:
+            target.yview_scroll(*actions[event.keysym])
+        elif event.keysym in {"Home", "End"}:
+            target.yview_moveto(0 if event.keysym == "Home" else 1)
+        else:
+            return None
+        return "break"
+
+    def handle_scroll_wheel(self, event):
+        """Route wheel input by pointer pane, not the keyboard's active pane."""
+        target = self.scroll_target_for_widget(event.widget)
+        if target is None or target is self.activity_log_text:
+            # The log is a native Text widget with its own wheel bindings.
+            return None
+        widget = event.widget
+        while widget is not None:
+            if isinstance(widget, ctk.CTkScrollbar):
+                # CTk versions may handle wheel input on their own scrollbar.
+                return None
+            widget = getattr(widget, "master", None)
+        if getattr(event, "num", None) in (4, 5):
+            steps = -3 if event.num == 4 else 3
+        elif event.delta:
+            steps = max(1, abs(event.delta) // 120) * (-3 if event.delta > 0 else 3)
+        else:
+            return None
+        target.yview_scroll(steps, "units")
+        return "break"
+
+    def bind_scroll_navigation(self):
+        """Bind once to this window, not globally to every Tk window."""
+        self.root.bind("<Button-1>", self.select_scroll_target, add="+")
+        # The native Text class may consume a click or navigation key before
+        # the window binding runs. Give the read-only log a widget binding.
+        self.activity_log_text.bind("<Button-1>", self.select_scroll_target, add="+")
+        for key in ("Up", "Down", "Prior", "Next", "Home", "End"):
+            self.root.bind(f"<{key}>", self.handle_scroll_key, add="+")
+            self.activity_log_text.bind(f"<{key}>", self.handle_scroll_key, add="+")
+        for sequence in ("<MouseWheel>", "<Button-4>", "<Button-5>"):
+            self.root.bind(sequence, self.handle_scroll_wheel, add="+")
+
+    def create_scrollable_content_panel(self, parent, *, activate=True):
         """Create a reliable scrollable content area."""
         outer_frame = ctk.CTkFrame(parent)
         outer_frame.grid_columnconfigure(0, weight=1)
@@ -2500,17 +2636,14 @@ class DatCuratorGUI:
             highlightthickness=0,
             borderwidth=0,
             background=colours["canvas_bg"],
+            yscrollincrement=24,
+            takefocus=True,
+            **({} if activate else {"width": 200, "height": 200}),
         )
         canvas.grid(row=0, column=0, sticky="nsew")
-
-        scrollbar = ctk.CTkScrollbar(
-            outer_frame,
-            orientation="vertical",
-            command=canvas.yview,
-        )
-        scrollbar.grid(row=0, column=1, sticky="ns")
-
-        canvas.configure(yscrollcommand=scrollbar.set)
+        parent._scroll_target = canvas
+        controls = self.create_scroll_controls(outer_frame, canvas)
+        controls.grid(row=0, column=1, sticky="ns")
 
         content_frame = ctk.CTkFrame(canvas, fg_color="transparent")
         content_frame._scroll_canvas = canvas
@@ -2521,7 +2654,9 @@ class DatCuratorGUI:
         )
 
         def update_scroll_region(_event=None):
-            """Allow scrolling only when content exceeds the canvas."""
+            """Hide the entire control strip when the content fits."""
+            if not canvas.winfo_exists():
+                return
             canvas_height = canvas.winfo_height()
             canvas_width = canvas.winfo_width()
             content_height = content_frame.winfo_reqheight()
@@ -2531,66 +2666,30 @@ class DatCuratorGUI:
                     scrollregion=(0, 0, canvas_width, canvas_height)
                 )
                 canvas.yview_moveto(0)
-                scrollbar.grid_remove()
+                controls.grid_remove()
             else:
                 canvas.configure(
                     scrollregion=(0, 0, canvas_width, content_height)
                 )
-                scrollbar.grid()
+                controls.grid()
 
         def update_content_width(event):
             """Resize the content and refresh scrolling after layout."""
-            canvas.itemconfigure(
-                content_window,
-                width=event.width,
-            )
-
+            canvas.itemconfigure(content_window, width=event.width)
             canvas.after_idle(update_scroll_region)
-
-        def on_mousewheel(event):
-            """Scroll only when the content exceeds the visible area."""
-            try:
-                if not canvas.winfo_exists():
-                    return "break"
-
-                content_height = content_frame.winfo_reqheight()
-                canvas_height = canvas.winfo_height()
-
-                if content_height <= canvas_height:
-                    canvas.yview_moveto(0)
-                    return "break"
-
-                canvas.yview_scroll(
-                    int(-1 * (event.delta / 120)),
-                    "units",
-                )
-
-            except tk.TclError:
-                return "break"
-
-            return "break"
-
-        def bind_mousewheel(_event=None):
-            """Bind mousewheel scrolling while the pointer is over this canvas."""
-            try:
-                if canvas.winfo_exists():
-                    canvas.bind_all("<MouseWheel>", on_mousewheel)
-            except tk.TclError:
-                pass
-
-        def unbind_mousewheel(_event=None):
-            """Remove mousewheel binding when leaving this canvas."""
-            try:
-                canvas.unbind_all("<MouseWheel>")
-            except tk.TclError:
-                pass
 
         content_frame.bind("<Configure>", update_scroll_region)
         canvas.bind("<Configure>", update_content_width)
-        canvas.bind("<Enter>", bind_mousewheel)
-        canvas.bind("<Leave>", unbind_mousewheel)
-        canvas.bind("<Destroy>", unbind_mousewheel)
 
+        # Restore the default right-hand keyboard destination on page changes.
+        if activate:
+            self.activate_scroll_target(canvas)
+
+            def focus_when_mapped(_event=None):
+                if self.active_scroll_target is canvas:
+                    self.activate_scroll_target(canvas)
+
+            canvas.bind("<Map>", focus_when_mapped, add="+")
         return outer_frame, content_frame
 
     def validate_global_settings(
@@ -3313,9 +3412,11 @@ class DatCuratorGUI:
         """Append a timestamped message to the GUI activity log."""
         timestamp = datetime.now().strftime("%H:%M:%S")
 
+        follow_end = self.activity_log_text.yview()[1] >= 1.0
         self.activity_log_text.configure(state="normal")
         self.activity_log_text.insert("end", f"[{timestamp}] {message}\n")
-        self.activity_log_text.see("end")
+        if follow_end:
+            self.activity_log_text.see("end")
         self.activity_log_text.configure(state="disabled")
 
     def load_review_gate_notes(self):
