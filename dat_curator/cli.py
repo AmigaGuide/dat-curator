@@ -16,6 +16,11 @@ def build_parser():
     )
 
     subparsers.add_parser(
+        "setup",
+        help="Interactively configure global deployment settings.",
+    )
+
+    subparsers.add_parser(
         "redump",
         help="Check/download Redump content and deploy it to configured folders.",
     )

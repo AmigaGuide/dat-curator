@@ -9,8 +9,8 @@ from pathlib import Path
 from urllib.parse import quote, unquote, urlparse
 
 from . import __version__
-from .utils import safe_folder_name, unquote_yaml_value
-from .yaml_utils import load_yaml, remove_metadata_keys
+from .utils import safe_folder_name
+from .yaml_utils import load_yaml, load_main_config, remove_metadata_keys
 from .result import (
     RESULT_COMPLETED, RESULT_DEPLOYMENT_FAILURE, RESULT_NETWORK_FAILURE,
     RESULT_ARCHIVE_FAILURE, SourceResult,
@@ -149,73 +149,23 @@ def github_raw_download_url(url):
 
 
 def load_nonmame_config(config_path):
-    datroot_parent = None
-    nonmame_folder = None
-    allow_datroot_cleanup = None
-    keep_versions = None
-
-    current_section = []
-
-    with config_path.open("r", encoding="utf-8") as file:
-        for raw_line in file:
-            line = raw_line.rstrip("\n")
-
-            if not line.strip() or line.lstrip().startswith("#"):
-                continue
-
-            indent = len(line) - len(line.lstrip(" "))
-            stripped = line.strip()
-
-            if stripped.endswith(":"):
-                level = indent // 2
-                current_section = current_section[:level]
-                current_section.append(stripped[:-1])
-                continue
-
-            if ":" not in stripped:
-                continue
-
-            key, value = stripped.split(":", 1)
-            path_key = tuple(current_section + [key.strip()])
-            value = unquote_yaml_value(value)
-
-            if path_key == ("romvault", "datroot_parent"):
-                datroot_parent = value
-
-            elif path_key == ("sources", "nonmame", "romset_folder"):
-                nonmame_folder = value
-
-            elif path_key == ("safety", "allow_datroot_cleanup"):
-                allow_datroot_cleanup = value.casefold() == "true"
-
-            elif path_key == ("archive", "keep_versions"):
-                keep_versions = int(value)
-
-    if datroot_parent is None:
-        raise NonMameDeploymentError(
-            "Unable to determine romvault.datroot_parent from config.yaml"
-        )
-
-    if nonmame_folder is None:
-        raise NonMameDeploymentError(
-            "Unable to determine sources.nonmame.romset_folder from config.yaml"
-        )
-
-    if allow_datroot_cleanup is None:
-        raise NonMameDeploymentError(
-            "Unable to determine safety.allow_datroot_cleanup from config.yaml"
-        )
-
-    if keep_versions is None:
-        raise NonMameDeploymentError(
-            "Unable to determine archive.keep_versions from config.yaml"
-        )
-
+    config = load_main_config(config_path)
+    try:
+        parent = config["romvault"]["datroot_parent"]
+        folder = config["sources"]["nonmame"]["romset_folder"]
+        cleanup = config["safety"]["allow_datroot_cleanup"]
+        keep = config["archive"]["keep_versions"]
+    except (KeyError, TypeError) as error:
+        raise NonMameDeploymentError(f"Missing or invalid global configuration: {error}") from error
+    if type(cleanup) is not bool:
+        raise NonMameDeploymentError("safety.allow_datroot_cleanup must be boolean.")
+    if type(keep) is not int or (keep != -1 and keep < 1):
+        raise NonMameDeploymentError("archive.keep_versions must be -1 or a positive integer.")
     return {
-        "datroot_parent": datroot_parent,
-        "nonmame_folder": nonmame_folder,
-        "allow_datroot_cleanup": allow_datroot_cleanup,
-        "keep_versions": keep_versions,
+        "datroot_parent": parent,
+        "nonmame_folder": folder,
+        "allow_datroot_cleanup": cleanup,
+        "keep_versions": keep,
     }
 
 

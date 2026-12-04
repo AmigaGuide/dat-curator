@@ -5,7 +5,7 @@ import zipfile
 from pathlib import Path
 from yaml import YAMLError
 
-from .yaml_utils import load_yaml, remove_metadata_keys
+from .yaml_utils import load_yaml, load_main_config, remove_metadata_keys
 from .nointro_archive import (
     NointroArchiveError, acquire_supplemental, love_pack_archive_date,
     validate_archived_supplemental, require_archive_path, supplemental_archive_folder,
@@ -30,7 +30,7 @@ class NointroDeploymentError(Exception):
 
 
 def load_nointro_config(path):
-    raw = load_yaml(path)
+    raw = load_main_config(path)
     source = raw["sources"]["nointro"]
     keep = raw["archive"]["keep_versions"]
     cleanup = raw["safety"]["allow_datroot_cleanup"]

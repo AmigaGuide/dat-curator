@@ -18,7 +18,7 @@ import zipfile
 from pathlib import Path
 from .utils import redump_archive_folder_name
 from .redump_options import read_redump_options
-from .yaml_utils import load_yaml
+from .yaml_utils import load_yaml, load_main_config
 from .archive_inspection import ArchiveInspectionError, inspect_zip
 from .deployment_execute import (
     DeploymentExecutionError, validate_deployment_root, require_directory,
@@ -46,7 +46,7 @@ class DeploymentError(Exception):
 
 
 def load_deployment_config(project_root):
-    config = load_yaml(project_root / "config/config.yaml")
+    config = load_main_config(project_root / "config/config.yaml")
     redump = config["sources"]["redump"]
     keep = config["archive"]["keep_versions"]
     cleanup = config["safety"]["allow_datroot_cleanup"]

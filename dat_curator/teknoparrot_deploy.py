@@ -8,8 +8,7 @@ from pathlib import Path
 from urllib.parse import quote, unquote, urlparse
 
 from . import __version__
-from .utils import unquote_yaml_value
-from .yaml_utils import load_yaml, remove_metadata_keys
+from .yaml_utils import load_yaml, load_main_config, remove_metadata_keys
 from .archive_inspection import (
     ArchiveInspectionError, hash_zip_member, zip_deployment_members,
     validate_deployment_paths,
@@ -105,85 +104,32 @@ def extract_release_version(asset_name):
 
 
 def load_keep_versions(config_path):
-    with config_path.open("r", encoding="utf-8") as file:
-        for raw_line in file:
-            stripped = raw_line.strip()
-
-            if stripped.startswith("keep_versions:"):
-                _, value = stripped.split(":", 1)
-                return int(value.strip())
-
-    return 1
+    config = load_main_config(config_path)
+    try:
+        keep = config["archive"]["keep_versions"]
+    except (KeyError, TypeError) as error:
+        raise TeknoParrotDeploymentError("Missing archive.keep_versions setting.") from error
+    if type(keep) is not int or (keep != -1 and keep < 1):
+        raise TeknoParrotDeploymentError("archive.keep_versions must be -1 or a positive integer.")
+    return keep
 
 
 def load_teknoparrot_config(config_path):
-    datroot_parent = None
-    tosort_folder = None
-    teknoparrot_folder = None
-    allow_datroot_cleanup = None
-
-    current_section = []
-
-    with config_path.open("r", encoding="utf-8") as file:
-        for raw_line in file:
-            line = raw_line.rstrip("\n")
-
-            if not line.strip() or line.lstrip().startswith("#"):
-                continue
-
-            indent = len(line) - len(line.lstrip(" "))
-            stripped = line.strip()
-
-            if stripped.endswith(":"):
-                level = indent // 2
-                current_section = current_section[:level]
-                current_section.append(stripped[:-1])
-                continue
-
-            if ":" not in stripped:
-                continue
-
-            key, value = stripped.split(":", 1)
-            path_key = tuple(current_section + [key.strip()])
-            value = unquote_yaml_value(value)
-
-            if path_key == ("romvault", "datroot_parent"):
-                datroot_parent = value
-
-            elif path_key == ("romvault", "tosort"):
-                tosort_folder = value
-
-            elif path_key == ("sources", "teknoparrot", "romset_folder"):
-                teknoparrot_folder = value
-
-            elif path_key == ("safety", "allow_datroot_cleanup"):
-                allow_datroot_cleanup = value.casefold() == "true"
-
-    if datroot_parent is None:
-        raise TeknoParrotDeploymentError(
-            "Unable to determine romvault.datroot_parent from config.yaml"
-        )
-
-    if tosort_folder is None:
-        raise TeknoParrotDeploymentError(
-            "Unable to determine romvault.tosort from config.yaml"
-        )
-
-    if teknoparrot_folder is None:
-        raise TeknoParrotDeploymentError(
-            "Unable to determine sources.teknoparrot.romset_folder from config.yaml"
-        )
-
-    if allow_datroot_cleanup is None:
-        raise TeknoParrotDeploymentError(
-            "Unable to determine safety.allow_datroot_cleanup from config.yaml"
-        )
-
+    config = load_main_config(config_path)
+    try:
+        parent = config["romvault"]["datroot_parent"]
+        folder = config["sources"]["teknoparrot"]["romset_folder"]
+        cleanup = config["safety"]["allow_datroot_cleanup"]
+        tosort = config["romvault"]["tosort"]
+    except (KeyError, TypeError) as error:
+        raise TeknoParrotDeploymentError(f"Missing or invalid global configuration: {error}") from error
+    if type(cleanup) is not bool:
+        raise TeknoParrotDeploymentError("safety.allow_datroot_cleanup must be boolean.")
     return {
-        "datroot_parent": datroot_parent,
-        "tosort_folder": tosort_folder,
-        "teknoparrot_folder": teknoparrot_folder,
-        "allow_datroot_cleanup": allow_datroot_cleanup,
+        "datroot_parent": parent,
+        "teknoparrot_folder": folder,
+        "allow_datroot_cleanup": cleanup,
+        "tosort_folder": tosort,
     }
 
 

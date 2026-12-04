@@ -67,7 +67,7 @@ from .result import (
     BATCH_FAILED,
     BATCH_BLOCKED,
 )
-from .gui import run_gui
+from .configuration import inspect_configuration, SETUP_COMMAND
 
 
 SOURCE_LABELS = {
@@ -323,6 +323,16 @@ def run_source_command(command, logger):
             review_reason=RECOVERY_REQUIRED,
         )
 
+    configuration = inspect_configuration(CONFIG_FILE, PROJECT_ROOT)
+    if not configuration.ready:
+        return SourceResult(
+            source_name=command,
+            source_label=SOURCE_LABELS[command],
+            outcome=RESULT_CONFIG_FAILURE,
+            message="Global configuration is required before sources can run.",
+            details=[*configuration.issues, f"Run {SETUP_COMMAND}."],
+        )
+
     result = _run_source_command(command, logger)
 
     if not isinstance(result, SourceResult):
@@ -397,6 +407,14 @@ def get_batch_readiness():
 
 def run_all_sources(logger, stop_event=None, progress_callback=None):
     """Run ready, enabled sources sequentially and return a BatchResult."""
+    configuration = inspect_configuration(CONFIG_FILE, PROJECT_ROOT)
+    if not configuration.ready:
+        reasons = [*configuration.issues, f"Run {SETUP_COMMAND}."]
+        for reason in reasons:
+            logger.log(reason)
+        logger.log("Batch processing blocked. No sources were started.")
+        return BatchResult(outcome=BATCH_BLOCKED, total_sources=0, blockers=reasons)
+
     enabled_sources, blockers = get_batch_readiness()
     total_sources = len(enabled_sources)
 
@@ -673,6 +691,8 @@ def run_nointro_terms_command(logger, input_fn=input):
 
 def run_command(command, logger):
     if command == "gui":
+        from .gui import run_gui
+
         run_gui(logger)
         return
 

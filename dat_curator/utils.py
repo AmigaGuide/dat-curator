@@ -1,7 +1,9 @@
 import re
 
+import yaml
+
 from .paths import CONFIG_EXAMPLE_FILE
-from .yaml_utils import load_yaml, save_yaml
+from .yaml_utils import load_yaml, load_main_config, save_yaml_atomic
 
 
 USER_EDITABLE_PATHS = {
@@ -75,7 +77,7 @@ def merge_user_values_into_template(user_config, template_config):
 
 
 def rewrite_config_from_template(config_path):
-    user_config = load_yaml(config_path)
+    user_config = load_main_config(config_path)
     template_config = load_yaml(CONFIG_EXAMPLE_FILE)
 
     merged_config = merge_user_values_into_template(
@@ -83,11 +85,11 @@ def rewrite_config_from_template(config_path):
         template_config=template_config,
     )
 
-    save_yaml(config_path, merged_config)
+    save_yaml_atomic(config_path, merged_config)
 
 
 def set_source_enabled(config_path, source_name, enabled):
-    user_config = load_yaml(config_path)
+    user_config = load_main_config(config_path)
     template_config = load_yaml(CONFIG_EXAMPLE_FILE)
 
     config = merge_user_values_into_template(
@@ -109,7 +111,7 @@ def set_source_enabled(config_path, source_name, enabled):
 
     source_config["enabled"] = bool(enabled)
 
-    save_yaml(config_path, config)
+    save_yaml_atomic(config_path, config)
 
 
 def set_nointro_supplemental_checking(config_path, enabled):
@@ -119,7 +121,7 @@ def set_nointro_supplemental_checking(config_path, enabled):
             "No-Intro supplemental checking must be true or false."
         )
 
-    user_config = load_yaml(config_path)
+    user_config = load_main_config(config_path)
     template_config = load_yaml(CONFIG_EXAMPLE_FILE)
 
     config = merge_user_values_into_template(
@@ -137,7 +139,7 @@ def set_nointro_supplemental_checking(config_path, enabled):
 
     nointro["check_supplemental_dats"] = enabled
 
-    save_yaml(config_path, config)
+    save_yaml_atomic(config_path, config)
 
 
 def save_global_settings(
@@ -149,7 +151,7 @@ def save_global_settings(
     size_units=None,
 ):
     """Save global GUI settings into config.yaml."""
-    user_config = load_yaml(config_path)
+    user_config = load_main_config(config_path)
     template_config = load_yaml(CONFIG_EXAMPLE_FILE)
 
     config = merge_user_values_into_template(
@@ -171,7 +173,7 @@ def save_global_settings(
             raise ValueError("Unknown DAT size display units.")
         set_nested_value(config, ("display", "size_units"), size_units)
 
-    save_yaml(config_path, config)
+    save_yaml_atomic(config_path, config)
 
 
 def safe_folder_name(name):
@@ -197,31 +199,9 @@ def unquote_yaml_value(value):
 
 
 def source_is_enabled(config_path, source_name):
-    current_section = []
-
-    with config_path.open("r", encoding="utf-8") as file:
-        for raw_line in file:
-            line = raw_line.rstrip("\n")
-
-            if not line.strip() or line.lstrip().startswith("#"):
-                continue
-
-            indent = len(line) - len(line.lstrip(" "))
-            stripped = line.strip()
-
-            if stripped.endswith(":"):
-                level = indent // 2
-                current_section = current_section[:level]
-                current_section.append(stripped[:-1])
-                continue
-
-            if ":" not in stripped:
-                continue
-
-            key, value = stripped.split(":", 1)
-            path_key = tuple(current_section + [key.strip()])
-
-            if path_key == ("sources", source_name, "enabled"):
-                return unquote_yaml_value(value).casefold() == "true"
-
-    return False
+    """Read the same typed YAML values used by deployment."""
+    try:
+        config = load_main_config(config_path)
+    except (OSError, UnicodeError, ValueError, yaml.YAMLError):
+        return False
+    return get_nested_value(config, ("sources", source_name, "enabled")) is True

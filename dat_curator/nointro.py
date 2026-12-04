@@ -26,7 +26,7 @@ from .nointro_review import (
     approved_retirements,
 )
 from .archive_inspection import ArchiveInspectionError, zip_deployment_members
-from .yaml_utils import yaml_quote, load_yaml
+from .yaml_utils import yaml_quote, load_yaml, load_main_config
 from .nointro_archive import (
     NointroArchiveError,
     find_archived_love_packs,
@@ -1105,7 +1105,7 @@ def run_nointro(logger, sources_dir, state_dir, project_root):
         project_root / "data" / "archive" / "nointro" / "love-packs"
     )
     config_path = project_root / "config" / "config.yaml"
-    config_data = load_yaml(config_path)
+    config_data = load_main_config(config_path)
 
     check_supplemental_dats = config_data.get(
         "sources", {}

@@ -4,8 +4,8 @@ from pathlib import Path
 from urllib.parse import quote, unquote, urlparse
 
 from . import __version__
-from .utils import safe_folder_name, unquote_yaml_value
-from .yaml_utils import load_yaml, remove_metadata_keys
+from .utils import safe_folder_name
+from .yaml_utils import load_yaml, load_main_config, remove_metadata_keys
 from .result import RESULT_COMPLETED, RESULT_DEPLOYMENT_FAILURE, SourceResult
 from .deployment_manifest import (
     DeploymentManifestError, load_manifest, manifest_path,
@@ -40,63 +40,19 @@ def encode_url_path(url):
 
 
 def load_mameref_config(config_path):
-    datroot_parent = None
-    mameref_folder = None
-    allow_datroot_cleanup = None
-
-    current_section = []
-
-    with config_path.open("r", encoding="utf-8") as file:
-        for raw_line in file:
-            line = raw_line.rstrip("\n")
-
-            if not line.strip() or line.lstrip().startswith("#"):
-                continue
-
-            indent = len(line) - len(line.lstrip(" "))
-            stripped = line.strip()
-
-            if stripped.endswith(":"):
-                level = indent // 2
-                current_section = current_section[:level]
-                current_section.append(stripped[:-1])
-                continue
-
-            if ":" not in stripped:
-                continue
-
-            key, value = stripped.split(":", 1)
-            path_key = tuple(current_section + [key.strip()])
-            value = unquote_yaml_value(value)
-
-            if path_key == ("romvault", "datroot_parent"):
-                datroot_parent = value
-
-            elif path_key == ("sources", "mameref", "romset_folder"):
-                mameref_folder = value
-
-            elif path_key == ("safety", "allow_datroot_cleanup"):
-                allow_datroot_cleanup = value.casefold() == "true"
-
-    if datroot_parent is None:
-        raise MameRefDeploymentError(
-            "Unable to determine romvault.datroot_parent from config.yaml"
-        )
-
-    if mameref_folder is None:
-        raise MameRefDeploymentError(
-            "Unable to determine sources.mameref.romset_folder from config.yaml"
-        )
-
-    if allow_datroot_cleanup is None:
-        raise MameRefDeploymentError(
-            "Unable to determine safety.allow_datroot_cleanup from config.yaml"
-        )
-
+    config = load_main_config(config_path)
+    try:
+        parent = config["romvault"]["datroot_parent"]
+        folder = config["sources"]["mameref"]["romset_folder"]
+        cleanup = config["safety"]["allow_datroot_cleanup"]
+    except (KeyError, TypeError) as error:
+        raise MameRefDeploymentError(f"Missing or invalid global configuration: {error}") from error
+    if type(cleanup) is not bool:
+        raise MameRefDeploymentError("safety.allow_datroot_cleanup must be boolean.")
     return {
-        "datroot_parent": datroot_parent,
-        "mameref_folder": mameref_folder,
-        "allow_datroot_cleanup": allow_datroot_cleanup,
+        "datroot_parent": parent,
+        "mameref_folder": folder,
+        "allow_datroot_cleanup": cleanup,
     }
 
 

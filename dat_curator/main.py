@@ -43,6 +43,23 @@ def main():
             raise SystemExit(1)
         return
 
+    from .configuration import configuration_required, inspect_configuration, run_setup
+
+    if args.command == "setup":
+        if not run_setup():
+            raise SystemExit(1)
+        return
+
+    # GUI setup restrictions are introduced in Stage 18B. Keep the existing
+    # GUI bootstrap for now, but never initialise sources via an invalid CLI.
+    if args.command != "gui":
+        state = inspect_configuration()
+        if not state.ready:
+            configuration_required(state.issues)
+            if args.command != "status":
+                raise SystemExit(1)
+            return
+
     from .core import create_main_config_if_missing, run_command
     from .logger import Logger
 
@@ -52,7 +69,8 @@ def main():
     logger.log(f"dat-curator v{__version__} started.")
 
     try:
-        create_main_config_if_missing(logger)
+        if args.command == "gui":
+            create_main_config_if_missing(logger)
     except FileNotFoundError as error:
         logger.log("dat-curator stopped.")
         logger.log(str(error))

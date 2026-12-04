@@ -6,11 +6,12 @@ from pathlib import Path
 from urllib.parse import quote, urlparse, unquote
 
 from . import __version__
-from .utils import safe_folder_name, unquote_yaml_value
+from .utils import safe_folder_name
 from .mame_options import read_mame_options
 from .yaml_utils import (
     METADATA_KEYS,
     load_yaml,
+    load_main_config,
     remove_metadata_keys,
     yaml_quote,
 )
@@ -184,15 +185,14 @@ def write_grouped_yaml_mapping(lines, heading, grouped):
 
 
 def load_keep_versions(config_path):
-    with config_path.open("r", encoding="utf-8") as file:
-        for raw_line in file:
-            stripped = raw_line.strip()
-
-            if stripped.startswith("keep_versions:"):
-                _, value = stripped.split(":", 1)
-                return int(value.strip())
-
-    return 1
+    config = load_main_config(config_path)
+    try:
+        keep = config["archive"]["keep_versions"]
+    except (KeyError, TypeError) as error:
+        raise MameDeploymentError("Missing archive.keep_versions setting.") from error
+    if type(keep) is not int or (keep != -1 and keep < 1):
+        raise MameDeploymentError("archive.keep_versions must be -1 or a positive integer.")
+    return keep
 
 
 def prune_mame_archives(archive_root, keep_versions, logger, *, protected_version=None):
@@ -251,63 +251,19 @@ def encode_url_path(url):
 
 
 def load_mame_config(config_path):
-    datroot_parent = None
-    mame_folder = None
-    allow_datroot_cleanup = None
-
-    current_section = []
-
-    with config_path.open("r", encoding="utf-8") as file:
-        for raw_line in file:
-            line = raw_line.rstrip("\n")
-
-            if not line.strip() or line.lstrip().startswith("#"):
-                continue
-
-            indent = len(line) - len(line.lstrip(" "))
-            stripped = line.strip()
-
-            if stripped.endswith(":"):
-                level = indent // 2
-                current_section = current_section[:level]
-                current_section.append(stripped[:-1])
-                continue
-
-            if ":" not in stripped:
-                continue
-
-            key, value = stripped.split(":", 1)
-            path_key = tuple(current_section + [key.strip()])
-            value = unquote_yaml_value(value)
-
-            if path_key == ("romvault", "datroot_parent"):
-                datroot_parent = value
-
-            elif path_key == ("sources", "mame", "romset_folder"):
-                mame_folder = value
-
-            elif path_key == ("safety", "allow_datroot_cleanup"):
-                allow_datroot_cleanup = value.casefold() == "true"
-
-    if datroot_parent is None:
-        raise MameDeploymentError(
-            "Unable to determine romvault.datroot_parent from config.yaml"
-        )
-
-    if mame_folder is None:
-        raise MameDeploymentError(
-            "Unable to determine sources.mame.romset_folder from config.yaml"
-        )
-
-    if allow_datroot_cleanup is None:
-        raise MameDeploymentError(
-            "Unable to determine safety.allow_datroot_cleanup from config.yaml"
-        )
-
+    config = load_main_config(config_path)
+    try:
+        parent = config["romvault"]["datroot_parent"]
+        folder = config["sources"]["mame"]["romset_folder"]
+        cleanup = config["safety"]["allow_datroot_cleanup"]
+    except (KeyError, TypeError) as error:
+        raise MameDeploymentError(f"Missing or invalid global configuration: {error}") from error
+    if type(cleanup) is not bool:
+        raise MameDeploymentError("safety.allow_datroot_cleanup must be boolean.")
     return {
-        "datroot_parent": datroot_parent,
-        "mame_folder": mame_folder,
-        "allow_datroot_cleanup": allow_datroot_cleanup,
+        "datroot_parent": parent,
+        "mame_folder": folder,
+        "allow_datroot_cleanup": cleanup,
     }
 
 
