@@ -12,7 +12,7 @@ from .result import (
 )
 from .hbmame_deploy import deploy_selected_hbmame_entries
 from .yaml_utils import yaml_quote, load_yaml
-from .mame_options import STRIP_KEY, save_mame_option
+from .mame_options import STRIP_KEY, save_mame_option, versionless_folder_name
 
 
 HBMAME_INDEX_URL = "https://pleasuredome.github.io/pleasuredome/nonmame/hbmame/index.html"
@@ -176,10 +176,7 @@ def is_update_category(category):
 
 
 def versionless_hbmame_folder_name(name, category):
-    if is_update_category(category):
-        return name
-
-    return re.sub(r"\b0\.\d+(?:\.\d+)?\s+", "", name).strip()
+    return versionless_folder_name(name, category, "HBMAME")
 
 
 def destination_folder_for_entry(entry, strip_versions):
@@ -536,6 +533,11 @@ def write_first_run_hbmame_yaml(path, inventory, strip_versions):
         "",
         "    When false, version numbers are kept in non-update",
         "    deployment folder names.",
+        "",
+        "    The GUI updates generated download and skip destinations when",
+        "    this preference changes. When editing this YAML manually after",
+        "    initial setup, update the corresponding destination mappings",
+        "    too; changing the preference alone does not rewrite them.",
         "",
         "    HBMAME Update sets always keep their version range in the",
         "    destination folder name.",

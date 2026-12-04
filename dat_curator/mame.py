@@ -15,6 +15,7 @@ from .result import (
 )
 from .mame_deploy import deploy_selected_mame_entries
 from .yaml_utils import yaml_quote
+from .mame_options import read_mame_options, versionless_folder_name
 
 
 MAME_INDEX_URL = "https://pleasuredome.github.io/pleasuredome/mame/index.html"
@@ -199,14 +200,7 @@ def read_mame_strip_versions_setting(path):
     if not path.exists():
         return DEFAULT_STRIP_VERSIONS_FROM_NON_UPDATE_FOLDERS
 
-    for raw_line in path.read_text(encoding="utf-8").splitlines():
-        stripped = raw_line.strip()
-
-        if stripped.startswith("strip_versions_from_non_update_folders:"):
-            _, value = stripped.split(":", 1)
-            return value.strip().casefold() == "true"
-
-    return DEFAULT_STRIP_VERSIONS_FROM_NON_UPDATE_FOLDERS
+    return read_mame_options(path)["strip_versions_from_non_update_folders"]
 
 
 def mame_setup_complete(mame_yaml_path):
@@ -320,10 +314,7 @@ def is_update_category(category):
 
 
 def versionless_mame_folder_name(name, category):
-    if is_update_category(category):
-        return name
-
-    return re.sub(r"\b0\.\d+\s+", "", name).strip()
+    return versionless_folder_name(name, category, "MAME")
 
 
 def destination_folder_for_entry(entry, strip_versions):
@@ -680,6 +671,11 @@ def write_first_run_mame_yaml(path, inventory, strip_versions, project_root, log
         "",
         "    When false, version numbers are kept in non-update",
         "    deployment folder names.",
+        "",
+        "    The GUI updates generated download and skip destinations when",
+        "    this preference changes. When editing this YAML manually after",
+        "    initial setup, update the corresponding destination mappings",
+        "    too; changing the preference alone does not rewrite them.",
         "",
         "    MAME Update sets always keep their version range in the",
         "    destination folder name.",

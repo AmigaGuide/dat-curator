@@ -42,8 +42,11 @@ from .nointro_review import (
     complete_nointro_review,
     nointro_download_removals,
 )
-from .mame_options import read_mame_options, save_mame_option
-from .hbmame import read_hbmame_initial_option, save_hbmame_initial_option
+from .mame_options import STRIP_KEY, read_mame_options, save_mame_option
+from .hbmame import (
+    read_hbmame_initial_option, read_hbmame_strip_versions_setting,
+    save_hbmame_initial_option,
+)
 from .redump_options import read_redump_options, save_redump_option
 from .redump import complete_redump_review
 from .status import (
@@ -198,6 +201,7 @@ class DatCuratorGUI:
         self.run_source_button = None
         self.source_action_labels = {}
         self.review_complete_button = None
+        self.folder_naming_checkbox = None
         self.current_page = "welcome"
         self.configuration_required = False
         self.project_folders_ready = False
@@ -532,6 +536,7 @@ class DatCuratorGUI:
         for widget in self.right_panel.winfo_children():
             widget.destroy()
         self.review_complete_button = None
+        self.folder_naming_checkbox = None
 
     def clear_source_list(self):
         """Remove all widgets from the left source list."""
@@ -1551,8 +1556,13 @@ class DatCuratorGUI:
                 row_number,
             )
 
-        if status.name == "mame":
+        if status.name == "mame" and (SOURCES_DIR / "mame.yaml").exists():
             row_number = self.create_mame_options_panel(content, row_number)
+
+        if status.name == "hbmame" and (SOURCES_DIR / "hbmame.yaml").exists():
+            # Its first-stage review already contains the naming checkbox.
+            if not review_required or read_hbmame_initial_option(SOURCES_DIR / "hbmame.yaml") is None:
+                row_number = self.create_hbmame_options_panel(content, row_number)
 
         if status.name == "redump":
             row_number = self.create_redump_options_panel(content, row_number)
@@ -1782,15 +1792,16 @@ class DatCuratorGUI:
             row=0, column=0, sticky="w", padx=(12, 8), pady=(12, 6)
         )
 
-        strip_checkbox = ctk.CTkCheckBox(
+        self.folder_naming_checkbox = ctk.CTkCheckBox(
             frame,
             text="Strip versions from non-update folder names",
             variable=self.mame_strip_versions_var,
+            state="disabled" if self.source_selection_dirty else "normal",
             command=lambda: self.on_mame_option_changed(
                 "strip_versions_from_non_update_folders", self.mame_strip_versions_var
             ),
         )
-        strip_checkbox.grid(
+        self.folder_naming_checkbox.grid(
             row=0, column=1, sticky="w", padx=(8, 12), pady=(12, 6)
         )
 
@@ -1814,9 +1825,10 @@ class DatCuratorGUI:
         strip_notice = ctk.CTkLabel(
             frame,
             text=(
-                "Keep destination folder names consistent across releases. "
-                "Update sets retain their version ranges. "
-                "Changes are saved immediately."
+                "Update generated folder mappings immediately; custom names and "
+                "Update set ranges are preserved. No DATs are changed by this setting. "
+                "Deployment requires cleanup permission for removals. "
+                "Save or discard selection changes before changing this setting."
             ),
             anchor="nw",
             justify="left",
@@ -1827,8 +1839,69 @@ class DatCuratorGUI:
         )
         return row_number + 1
 
+    def create_hbmame_options_panel(self, parent, row_number):
+        """Show the persistent HBMAME folder naming preference."""
+        path = SOURCES_DIR / "hbmame.yaml"
+        variable = ctk.BooleanVar(value=read_hbmame_strip_versions_setting(path))
+        frame = ctk.CTkFrame(parent)
+        frame.grid(row=row_number, column=0, columnspan=2, sticky="ew", padx=12, pady=(4, 4))
+        frame.grid_columnconfigure(0, weight=1)
+        self.folder_naming_checkbox = ctk.CTkCheckBox(
+            frame, text="Strip versions from non-update folder names",
+            variable=variable,
+            state="disabled" if self.source_selection_dirty else "normal",
+            command=lambda: self.on_folder_naming_option_changed("HBMAME", variable),
+        )
+        self.folder_naming_checkbox.grid(row=0, column=0, sticky="w", padx=12, pady=(12, 6))
+        ctk.CTkLabel(
+            frame,
+            text=(
+                "Update generated folder mappings immediately; custom names and "
+                "Update set ranges are preserved. No DATs are changed by this setting. "
+                "Deployment requires cleanup permission for removals. "
+                "Save or discard selection changes before changing this setting."
+            ),
+            anchor="nw", justify="left", wraplength=650,
+        ).grid(row=1, column=0, sticky="ew", padx=12, pady=(0, 10))
+        return row_number + 1
+
+    def on_folder_naming_option_changed(self, source_label, variable):
+        """Save the naming policy and reload mappings without losing selections."""
+        if not self.ensure_configuration_ready():
+            return
+        value = variable.get()
+        if self.source_selection_dirty:
+            variable.set(not value)
+            self.set_status("Save or discard source selections before changing folder naming.")
+            return
+        source_name = source_label.lower()
+        try:
+            save_mame_option(
+                SOURCES_DIR / f"{source_name}.yaml", STRIP_KEY, value,
+                source_label=source_label,
+            )
+        except Exception as error:
+            variable.set(not value)
+            self.logger.log(f"Failed to save {source_label} folder naming: {error}")
+            self.set_status(f"Failed to save {source_label} folder naming.")
+            messagebox.showerror(f"{source_label} configuration", str(error), parent=self.root)
+            return
+
+        # Selection nodes contain destination values as well as check states.
+        # Reload them so a later Save cannot restore previous folder names.
+        for status in self.source_statuses:
+            if status.name == source_name:
+                self.show_source(status, force_refresh=True)
+                break
+        self.logger.log(f"Saved {source_label} folder naming preference: strip versions = {value}.")
+        self.append_activity_log(f"Saved {source_label} folder naming preference: strip versions = {value}.")
+        self.set_status(f"{source_label} folder naming preference saved.")
+
     def on_mame_option_changed(self, option, variable):
         """Save one MAME preference, restoring the checkbox on failure."""
+        if option == STRIP_KEY:
+            self.on_folder_naming_option_changed("MAME", variable)
+            return
         if not self.ensure_configuration_ready():
             return
         value = variable.get()
@@ -3343,6 +3416,12 @@ class DatCuratorGUI:
         ):
             self.review_complete_button.configure(
                 state="normal" if can_complete_review else "disabled"
+            )
+
+        naming_checkbox = getattr(self, "folder_naming_checkbox", None)
+        if naming_checkbox is not None and naming_checkbox.winfo_exists():
+            naming_checkbox.configure(
+                state="disabled" if dirty or self.source_running else "normal",
             )
 
         next_action = self.source_action_labels.get("next action")
