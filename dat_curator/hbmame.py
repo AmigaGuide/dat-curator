@@ -11,7 +11,8 @@ from .result import (
     SourceResult,
 )
 from .hbmame_deploy import deploy_selected_hbmame_entries
-from .yaml_utils import yaml_quote
+from .yaml_utils import yaml_quote, load_yaml
+from .mame_options import STRIP_KEY, save_mame_option
 
 
 HBMAME_INDEX_URL = "https://pleasuredome.github.io/pleasuredome/nonmame/hbmame/index.html"
@@ -134,15 +135,31 @@ def fetch_hbmame_index_page():
 def read_hbmame_strip_versions_setting(path):
     if not path.exists():
         return DEFAULT_STRIP_VERSIONS_FROM_NON_UPDATE_FOLDERS
+    config = load_yaml(path)
+    if not isinstance(config, dict) or not isinstance(config.get("settings"), dict):
+        raise ValueError("HBMAME configuration lacks a settings mapping.")
+    value = config["settings"].get(STRIP_KEY, DEFAULT_STRIP_VERSIONS_FROM_NON_UPDATE_FOLDERS)
+    if type(value) is not bool:
+        raise ValueError("HBMAME folder naming preference must be true or false.")
+    return value
 
-    for raw_line in path.read_text(encoding="utf-8").splitlines():
-        stripped = raw_line.strip()
 
-        if stripped.startswith("strip_versions_from_non_update_folders:"):
-            _, value = stripped.split(":", 1)
-            return value.strip().casefold() == "true"
+def read_hbmame_initial_option(path):
+    """Return the folder-naming preference only during initial setup."""
+    if not path.exists():
+        return None
+    config = load_yaml(path)
+    setup = config.get("setup", {}) if isinstance(config, dict) else {}
+    if not isinstance(setup, dict) or setup.get("status") != "initial":
+        return None
+    return read_hbmame_strip_versions_setting(path)
 
-    return DEFAULT_STRIP_VERSIONS_FROM_NON_UPDATE_FOLDERS
+
+def save_hbmame_initial_option(path, enabled):
+    """Save the initial preference without rewriting comments or selections."""
+    return save_mame_option(
+        path, STRIP_KEY, enabled, source_label="HBMAME", require_initial=True,
+    )
 
 
 def hbmame_setup_complete(hbmame_yaml_path):

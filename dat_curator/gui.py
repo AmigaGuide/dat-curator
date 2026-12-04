@@ -43,6 +43,7 @@ from .nointro_review import (
     nointro_download_removals,
 )
 from .mame_options import read_mame_options, save_mame_option
+from .hbmame import read_hbmame_initial_option, save_hbmame_initial_option
 from .redump_options import read_redump_options, save_redump_option
 from .redump import complete_redump_review
 from .status import (
@@ -3798,8 +3799,58 @@ class DatCuratorGUI:
 
         return gate
 
+    def create_hbmame_initial_review(self, parent, row_number, strip_versions):
+        """Expose the folder naming policy before HBMAME inventory generation."""
+        self.create_section(
+            parent, row_number, "Initial HBMAME setup",
+            "Choose how non-update DAT folders should be named. No HBMAME "
+            "inventory has been generated yet, so there are no collections to select.\n\n"
+            "The setting is saved immediately. Mark review complete, then "
+            "run HBMAME again to discover the available DAT collections.",
+        )
+        variable = ctk.BooleanVar(value=strip_versions)
+        frame = ctk.CTkFrame(parent)
+        frame.grid(row=row_number + 2, column=0, columnspan=2, sticky="ew", padx=12, pady=(4, 8))
+        frame.grid_columnconfigure(0, weight=1)
+        ctk.CTkCheckBox(
+            frame, text="Strip versions from non-update folder names",
+            variable=variable,
+            command=lambda: self.on_hbmame_initial_option_changed(variable),
+        ).grid(row=0, column=0, sticky="w", padx=12, pady=(12, 6))
+        self.create_section(
+            frame, 1, "Folder naming",
+            "Enabled: HBMAME ROMs (merged)\n"
+            "Disabled: HBMAME 0.245.32 ROMs (merged)\n\n"
+            "Update sets always retain their version ranges. "
+            "This preference is applied when the initial folder mappings are generated.",
+            columnspan=1,
+        )
+        return row_number + 3
+
+    def on_hbmame_initial_option_changed(self, variable):
+        """Persist the first-stage preference; keep the gate in place."""
+        if not self.ensure_configuration_ready():
+            return
+        value = variable.get()
+        try:
+            save_hbmame_initial_option(SOURCES_DIR / "hbmame.yaml", value)
+        except Exception as error:
+            variable.set(not value)
+            self.logger.log(f"Failed to save HBMAME setting: {error}")
+            self.set_status("Failed to save HBMAME setting.")
+            messagebox.showerror("HBMAME configuration", str(error), parent=self.root)
+            return
+        self.logger.log(f"Saved HBMAME folder naming preference: strip versions = {value}.")
+        self.append_activity_log(f"Saved HBMAME folder naming preference: strip versions = {value}.")
+        self.set_status("HBMAME folder naming preference saved.")
+
     def create_review_gate_panel(self, parent, row_number, status):
         """Create a GUI-facing review gate panel."""
+        if status.name == "hbmame":
+            strip_versions = read_hbmame_initial_option(SOURCES_DIR / "hbmame.yaml")
+            if strip_versions is not None:
+                return self.create_hbmame_initial_review(parent, row_number, strip_versions)
+
         notes = self.load_review_gate_notes()
 
         title = notes.get("title", "Review required")
@@ -4702,12 +4753,20 @@ class DatCuratorGUI:
             self.set_status(f"No review gate file is recorded for {status.label}.")
             return
 
+        confirmation = "Only continue if you have reviewed the changes shown in this panel."
+        if status.name == "hbmame":
+            initial_option = read_hbmame_initial_option(SOURCES_DIR / "hbmame.yaml")
+            if initial_option is not None:
+                policy = "Strip versions" if initial_option else "Keep versions"
+                confirmation = (
+                    f"Folder naming for non-update DATs: {policy}.\n\n"
+                    "The next run will generate the inventory for collection selection. "
+                    "No DATs will be deployed by completing this review."
+                )
+
         confirm = messagebox.askyesno(
             "Mark review complete",
-            (
-                f"Mark review complete for {status.label}?\n\n"
-                "Only continue if you have reviewed the changes shown in this panel."
-            ),
+            f"Mark review complete for {status.label}?\n\n" + confirmation,
         )
 
         if not confirm:
