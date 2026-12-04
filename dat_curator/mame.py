@@ -69,6 +69,8 @@ class MameIndexParser(HTMLParser):
             self.in_link = True
             self.current_href = attrs.get("href")
             self.current_link_text = []
+            # Keep the anchor associated with its own Datfile/Set line.
+            self.current_link_line = "".join(self.current_text).count("\n")
 
     def handle_data(self, data):
         if self.current_tag:
@@ -84,6 +86,7 @@ class MameIndexParser(HTMLParser):
                     {
                         "text": clean_text("".join(self.current_link_text)),
                         "href": self.current_href,
+                        "line": self.current_link_line,
                     }
                 )
 
@@ -93,13 +96,15 @@ class MameIndexParser(HTMLParser):
             return
 
         if tag == self.current_tag:
-            text = clean_block_text("".join(self.current_text))
+            raw_text = "".join(self.current_text)
+            text = clean_block_text(raw_text)
 
             if text or self.current_links:
                 self.blocks.append(
                     {
                         "tag": tag,
                         "text": text,
+                        "lines": raw_text.split("\n"),
                         "links": list(self.current_links),
                     }
                 )
@@ -378,7 +383,7 @@ def is_subsection(text):
     if not text:
         return False
 
-    if text.startswith(("Set:", "Datfile:", "Datfiles:", "Note:")):
+    if text.startswith(("Set:", "Datfile:", "Datfiles:", "Datfile (dir2dat):", "Note:")):
         return False
 
     if is_category(text):
@@ -413,7 +418,7 @@ def parse_mame_blocks(blocks):
     for block in blocks:
         text = block["text"]
         links = block["links"]
-        text_lines = text.splitlines() or [""]
+        text_lines = block["lines"]
 
         if text == START_CATEGORY:
             in_scope = True
@@ -435,8 +440,9 @@ def parse_mame_blocks(blocks):
             current_set_name = None
             continue
 
-        for text_line in text_lines:
+        for line_number, text_line in enumerate(text_lines):
             text_line = clean_text(text_line)
+            line_links = [link for link in links if link["line"] == line_number]
 
             if not text_line:
                 continue
@@ -455,6 +461,17 @@ def parse_mame_blocks(blocks):
             set_name = extract_line_value(text_line, "Set:")
             if set_name:
                 current_set_name = set_name
+                # Magnet links belong to Set lines; record them as unsupported
+                # rather than matching them by caption against DAT links.
+                for link in line_links:
+                    if link["href"].startswith("magnet:"):
+                        unsupported_links.append({
+                            "category": current_category or "Unknown",
+                            "subsection": current_subsection,
+                            "text": clean_text(link["text"]) or set_name,
+                            "url": link["href"],
+                            "type": "magnet",
+                        })
                 continue
 
             dat_type_from_line = None
@@ -474,13 +491,13 @@ def parse_mame_blocks(blocks):
 
             if dat_name:
                 matching_links = [
-                    link for link in links
+                    link for link in line_links
                     if clean_text(link.get("text", "")) == dat_name
                 ]
 
                 if not matching_links:
                     matching_links = [
-                        link for link in links
+                        link for link in line_links
                         if dat_name in clean_text(link.get("text", ""))
                     ]
 
