@@ -50,8 +50,8 @@ def main():
             raise SystemExit(1)
         return
 
-    # GUI setup restrictions are introduced in Stage 18B. Keep the existing
-    # GUI bootstrap for now, but never initialise sources via an invalid CLI.
+    # The GUI manages configuration readiness through its Settings panel.
+    # Never initialise sources via an invalid CLI.
     if args.command != "gui":
         state = inspect_configuration()
         if not state.ready:
@@ -60,21 +60,14 @@ def main():
                 raise SystemExit(1)
             return
 
-    from .core import create_main_config_if_missing, run_command
+    from .core import run_command
     from .logger import Logger
 
-    ensure_folders()
+    if args.command != "gui":
+        ensure_folders()
 
     logger = Logger(LOGS_DIR)
     logger.log(f"dat-curator v{__version__} started.")
-
-    try:
-        if args.command == "gui":
-            create_main_config_if_missing(logger)
-    except FileNotFoundError as error:
-        logger.log("dat-curator stopped.")
-        logger.log(str(error))
-        return
 
     try:
         run_command(args.command, logger)

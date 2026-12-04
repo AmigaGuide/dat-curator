@@ -148,8 +148,8 @@ def get_source_status(source_name, *, recovery_blockers=None):
             status="Config required",
             detail="config/config.yaml does not exist.",
             next_action=(
-                "Run dat-curator once to create config/config.yaml, "
-                "then edit it."
+                "Run python -m dat_curator setup or open the GUI "
+                "and save valid Settings."
             ),
             action_type="edit_config",
             action_target=str(CONFIG_FILE),

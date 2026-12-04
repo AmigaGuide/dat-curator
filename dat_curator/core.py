@@ -1,4 +1,3 @@
-import shutil
 import urllib.error
 import json
 import zipfile
@@ -31,7 +30,6 @@ from .nonmame_deploy import (
 )
 from .paths import (
     CACHE_DIR,
-    CONFIG_EXAMPLE_FILE,
     CONFIG_FILE,
     PROJECT_ROOT,
     SOURCES_DIR,
@@ -84,20 +82,6 @@ SOURCE_LABELS = {
 def source_disabled_message(logger, source_label, source_name):
     logger.log(f"{source_label} is disabled in config/config.yaml.")
     logger.log(f"Set sources.{source_name}.enabled to true to use this source.")
-
-
-def create_main_config_if_missing(logger):
-    if CONFIG_FILE.exists():
-        return
-
-    if CONFIG_EXAMPLE_FILE.exists():
-        shutil.copyfile(CONFIG_EXAMPLE_FILE, CONFIG_FILE)
-        logger.log(f"Created local config from template: {CONFIG_FILE}")
-        return
-
-    raise FileNotFoundError(
-        f"Missing configuration template: {CONFIG_EXAMPLE_FILE}"
-    )
 
 
 def run_redump(logger):

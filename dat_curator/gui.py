@@ -1,5 +1,6 @@
 """CustomTkinter GUI shell for dat-curator."""
 
+from copy import deepcopy
 import customtkinter as ctk
 import tkinter as tk
 import os
@@ -20,6 +21,7 @@ from .paths import (
     PROJECT_ROOT,
     SOURCES_DIR,
     STATE_DIR,
+    ensure_folders,
 )
 from .nointro_archive import NointroArchiveError, ensure_nointro_incoming_folder
 from .nointro_session import (
@@ -50,8 +52,11 @@ from .status import (
 from .deployment_recovery import inspect_recovery_for_gui, run_recovery_action
 from .deployment_journal import run_terminal_prune
 from .dat_statistics import load_selection_statistics, format_selection_statistics
+from .configuration import (
+    inspect_configuration, configuration_candidate, save_configuration,
+    validate_configuration, SETUP_GUIDANCE,
+)
 from .utils import (
-    save_global_settings,
     set_source_enabled,
     set_nointro_supplemental_checking,
 )
@@ -193,6 +198,10 @@ class DatCuratorGUI:
         self.source_action_labels = {}
         self.run_source_button = None
         self.current_page = "welcome"
+        self.configuration_required = False
+        self.project_folders_ready = False
+        self.settings_state = None
+        self.settings_candidate = None
         self.source_selection_dirty = False
         self.dirty_source_name = None
         self.run_all_button = None
@@ -249,13 +258,13 @@ class DatCuratorGUI:
         )
         settings_button.grid(row=0, column=1, padx=(0, 10), pady=5)
 
-        about_button = ctk.CTkButton(
+        self.about_button = ctk.CTkButton(
             navigation,
             text="About",
             width=100,
             command=self.show_about,
         )
-        about_button.grid(row=0, column=2, padx=(0, 10), pady=5)
+        self.about_button.grid(row=0, column=2, padx=(0, 10), pady=5)
 
         self.enable_button = ctk.CTkButton(
             source_actions,
@@ -529,10 +538,66 @@ class DatCuratorGUI:
 
         self.left_buttons = {}
 
+    def enter_settings_only(self, state):
+        """Disable source navigation until global configuration is valid."""
+        self.configuration_required = True
+        self.project_folders_ready = False
+        self.about_button.configure(state="disabled")
+        self.source_statuses = []
+        self.clear_source_list()
+        self.run_all_button.configure(state="disabled")
+        self.run_all_tooltip.text = "Save valid global settings before running sources."
+        ctk.CTkLabel(
+            self.source_list, text="Configuration required",
+            anchor="w", justify="left",
+        ).grid(row=0, column=0, columnspan=2, sticky="ew", padx=8, pady=8)
+
+        if self.source_selection_dirty:
+            self.append_activity_log(
+                "Unsaved source selections discarded because configuration is invalid."
+            )
+        self.source_selection_dirty = False
+        self.dirty_source_name = None
+        self.current_selection_tree = []
+        self.nointro_reviewed_fingerprint = None
+        self.recovery_target = None
+        self.run_source_button = None
+        self.source_action_labels = {}
+
+        self.append_activity_log("Configuration required: " + "; ".join(state.issues))
+        self.render_settings(state)
+        self.set_status("Configuration required. Save valid Settings to continue.")
+
+    def ensure_configuration_ready(self):
+        """Recheck configuration before navigation or a source action."""
+        if self.source_running:
+            return False
+        state = inspect_configuration(CONFIG_FILE, PROJECT_ROOT)
+        if not state.ready:
+            self.enter_settings_only(state)
+            return False
+        if self.configuration_required:
+            # A configuration may have been repaired outside the GUI.
+            # Refresh explicitly instead of allowing a stale action to proceed.
+            self.refresh_statuses()
+            return False
+        return True
+
     def refresh_statuses(self):
         """Refresh displayed source statuses."""
         self.append_activity_log("Refreshing source statuses.")
         self.set_status("Refreshing source statuses...")
+
+        state = inspect_configuration(CONFIG_FILE, PROJECT_ROOT)
+        if not state.ready:
+            self.enter_settings_only(state)
+            return
+
+        self.configuration_required = False
+        self.about_button.configure(state="normal")
+        if not self.project_folders_ready:
+            ensure_folders()
+            self.project_folders_ready = True
 
         previous_source_name = self.selected_source_name
         previous_page = self.current_page
@@ -553,13 +618,16 @@ class DatCuratorGUI:
 
         if not restored:
             if previous_page == "settings":
-                self.show_settings()
+                self.render_settings(state)
             elif previous_page == "about":
                 self.show_about()
             elif previous_page == "recovery":
                 self.show_recovery_panel()
             else:
                 self.show_welcome()
+
+        if self.configuration_required:
+            return
 
         self.save_source_changes_button.configure(state="disabled")
         self.discard_source_changes_button.configure(state="disabled")
@@ -611,6 +679,11 @@ class DatCuratorGUI:
 
     def update_run_all_button(self):
         """Refresh Run all availability and its explanatory tooltip."""
+        if self.configuration_required:
+            self.run_all_button.configure(state="disabled")
+            self.run_all_tooltip.text = "Save valid global settings before running sources."
+            return
+
         from .core import get_batch_readiness
 
         enabled_sources, blockers = get_batch_readiness()
@@ -790,48 +863,54 @@ class DatCuratorGUI:
         self.keep_versions_plus_button.configure(state=plus_state)
 
     def save_settings_placeholder(self):
-        """Validate and save global settings."""
-        datroot_parent = self.datroot_value.strip()
-        tosort = self.tosort_value.strip()
-
-        keep_versions = (
-            -1
-            if self.keep_all_versions_var.get()
+        """Validate and atomically save global settings via the shared setup engine."""
+        if self.source_running or self.settings_state is None:
+            return
+        state = self.settings_state
+        candidate = deepcopy(self.settings_candidate)
+        candidate["romvault"]["datroot_parent"] = self.datroot_value.strip()
+        candidate["romvault"]["tosort"] = self.tosort_value.strip()
+        candidate["archive"]["keep_versions"] = (
+            -1 if self.keep_all_versions_var.get()
             else int(self.keep_versions_value_var.get())
         )
-
-        allow_cleanup = self.allow_cleanup_var.get()
-
-        validation_error = self.validate_global_settings(
-            datroot_parent,
-            tosort,
-            keep_versions,
-            allow_cleanup,
+        candidate["safety"]["allow_datroot_cleanup"] = self.allow_cleanup_var.get()
+        candidate["display"]["size_units"] = (
+            "decimal" if self.decimal_sizes_var.get() else "binary"
         )
 
-        if validation_error:
-            self.logger.log(f"Settings save blocked: {validation_error}")
-            self.set_status(validation_error)
+        issues = validate_configuration(candidate, PROJECT_ROOT)
+        if issues:
+            detail = "\n".join(issues)
+            self.logger.log(f"Settings save blocked: {detail}")
+            self.set_status("Settings invalid. Correct the reported issues.")
+            messagebox.showerror("Invalid settings", detail, parent=self.root)
             return
 
-        save_global_settings(
-            CONFIG_FILE,
-            datroot_parent=datroot_parent,
-            tosort=tosort,
-            keep_versions=keep_versions,
-            allow_datroot_cleanup=allow_cleanup,
-            size_units="decimal" if self.decimal_sizes_var.get() else "binary",
-        )
+        try:
+            backup = save_configuration(state, candidate, CONFIG_FILE, PROJECT_ROOT)
+        except Exception as error:
+            self.logger.log(f"Settings save failed: {error}")
+            self.set_status("Settings not saved.")
+            messagebox.showerror("Settings not saved", str(error), parent=self.root)
+            latest = inspect_configuration(CONFIG_FILE, PROJECT_ROOT)
+            if not latest.ready and latest.original != state.original:
+                self.enter_settings_only(latest)
+            return
 
-        self.logger.log(
-            "Settings saved "
-            f"(datroot_parent={datroot_parent}, "
-            f"tosort={tosort}, "
-            f"keep_versions={keep_versions}, "
-            f"allow_datroot_cleanup={allow_cleanup})"
-        )
+        if backup is not None:
+            self.logger.log(f"Previous configuration preserved: {backup}")
+            self.append_activity_log(f"Previous configuration preserved: {backup.name}")
 
-        self.set_status("Settings saved.")
+        was_required = self.configuration_required
+        self.logger.log("Global settings saved.")
+        self.append_activity_log("Global settings saved. No sources were started.")
+        if was_required:
+            self.current_page = "welcome"
+
+        self.refresh_statuses()
+        if not self.configuration_required:
+            self.set_status("Settings saved.")
 
     def select_folder(self, entry_widget, target):
         """Open a folder picker and update an entry widget."""
@@ -936,7 +1015,21 @@ class DatCuratorGUI:
             )
 
     def show_settings(self):
-        """Show global configuration settings."""
+        """Open Settings, including when the configuration needs repair."""
+        if self.source_running:
+            return
+        state = inspect_configuration(CONFIG_FILE, PROJECT_ROOT)
+        if not state.ready:
+            self.enter_settings_only(state)
+        elif self.configuration_required:
+            self.refresh_statuses()
+        else:
+            self.render_settings(state)
+
+    def render_settings(self, state):
+        """Render a repairable candidate without changing the saved configuration."""
+        self.settings_state = state
+        self.settings_candidate, reset = configuration_candidate(state)
         self.current_page = "settings"
         self.selected_source_name = None
         self.selected_source_label = None
@@ -958,7 +1051,7 @@ class DatCuratorGUI:
         content_outer.grid(row=1, column=0, sticky="nsew", padx=16, pady=(0, 16))
         content.grid_columnconfigure(1, weight=1)
 
-        config = load_yaml(CONFIG_FILE)
+        config = self.settings_candidate
         gui_notes = self.load_gui_notes()
 
         datroot_parent = self.get_first_config_value(
@@ -1030,6 +1123,27 @@ class DatCuratorGUI:
         )
 
         row_number = 0
+        if self.configuration_required:
+            guidance = (
+                "Choose valid destination folders and save Settings to unlock the sources. "
+                "No acquisition or deployment will begin automatically.\n\n"
+                + "\n".join(f"- {issue}" for issue in state.issues)
+            )
+            if reset:
+                guidance += "\n\nInvalid preferences will use template defaults: " + ", ".join(reset)
+            if not state.repairable:
+                guidance += "\n\nRepair the inaccessible configuration manually, then select Refresh."
+            elif state.original is not None:
+                guidance += "\n\nThe previous configuration will be backed up when you save."
+            guidance += (
+                "\n\nIf deployment recovery is needed before setup, use "
+                "python -m dat_curator recovery."
+            )
+            self.create_section(
+                content, row_number, "Configuration required", guidance, columnspan=3,
+            )
+            row_number += 2
+
         self.create_section(
             content,
             row_number,
@@ -1038,7 +1152,7 @@ class DatCuratorGUI:
                 romvault_guidance
                 or "Choose the destination folders used for DAT deployment "
                    "and supported ancillary files."
-            ),
+            ) + "\n\n" + SETUP_GUIDANCE,
             columnspan=3,
         )
         row_number += 2
@@ -1106,7 +1220,7 @@ class DatCuratorGUI:
         if isinstance(keep_versions, int) and keep_versions > 0:
             self.last_keep_versions_value = str(keep_versions)
         else:
-            self.last_keep_versions_value = "1"
+            self.last_keep_versions_value = "5"
 
         self.keep_all_versions_var = ctk.BooleanVar(value=keep_all_initial)
         self.keep_versions_value_var = ctk.StringVar(
@@ -1223,6 +1337,7 @@ class DatCuratorGUI:
         save_button = ctk.CTkButton(
             content,
             text="Save settings",
+            state="normal" if state.repairable else "disabled",
             command=self.save_settings_placeholder,
         )
         save_button.grid(
@@ -1233,8 +1348,9 @@ class DatCuratorGUI:
             pady=(24, 12),
         )
 
-        self.create_transaction_maintenance_section(content, row_number + 1)
-        self.set_status("Selected Settings.")
+        if not self.configuration_required:
+            self.create_transaction_maintenance_section(content, row_number + 1)
+        self.set_status("Configuration required." if self.configuration_required else "Selected Settings.")
 
     def create_transaction_maintenance_section(self, content, row_number):
         """Place maintenance actions below the ordinary settings form."""
@@ -1265,6 +1381,8 @@ class DatCuratorGUI:
 
     def start_transaction_maintenance(self, apply):
         """Run maintenance without rebuilding or saving the Settings form."""
+        if not self.ensure_configuration_ready():
+            return
         if self.source_running or self.current_page != "settings":
             return
         if self.source_selection_dirty:
@@ -1294,6 +1412,8 @@ class DatCuratorGUI:
 
     def show_source(self, status, force_refresh=False):
         """Show selected source details."""
+        if not self.ensure_configuration_ready():
+            return
 
         if (
             self.selected_source_name == status.name
@@ -1609,6 +1729,8 @@ class DatCuratorGUI:
 
     def on_redump_option_changed(self, option, variable):
         """Save a Redump preference and restore the checkbox if it fails."""
+        if not self.ensure_configuration_ready():
+            return
         value = variable.get()
         try:
             save_redump_option(SOURCES_DIR / "redump.yaml", option, value)
@@ -1704,6 +1826,8 @@ class DatCuratorGUI:
 
     def on_mame_option_changed(self, option, variable):
         """Save one MAME preference, restoring the checkbox on failure."""
+        if not self.ensure_configuration_ready():
+            return
         value = variable.get()
         try:
             save_mame_option(SOURCES_DIR / "mame.yaml", option, value)
@@ -1923,6 +2047,8 @@ class DatCuratorGUI:
 
     def open_nointro_terms(self):
         """Begin reviewing the current DAT-o-MATIC Terms."""
+        if not self.ensure_configuration_ready():
+            return
         if (
             not self.nointro_supplemental_var.get()
             or self.source_running
@@ -1975,6 +2101,8 @@ class DatCuratorGUI:
 
     def on_nointro_accept_terms(self):
         """Request explicit consent before submitting Terms."""
+        if not self.ensure_configuration_ready():
+            return
         if not self.nointro_supplemental_var.get():
             self.set_status(
                 "Enable supplemental DAT checking first."
@@ -2102,6 +2230,8 @@ class DatCuratorGUI:
 
     def on_nointro_supplemental_changed(self):
         """Save the No-Intro supplemental checking preference."""
+        if not self.ensure_configuration_ready():
+            return
         enabled = self.nointro_supplemental_var.get()
 
         try:
@@ -2378,6 +2508,8 @@ class DatCuratorGUI:
 
     def set_current_source_enabled(self, enabled):
         """Enable or disable the selected source."""
+        if not self.ensure_configuration_ready():
+            return
         if not self.selected_source_name:
             self.set_status("No source selected.")
             return
@@ -2809,49 +2941,6 @@ class DatCuratorGUI:
 
             canvas.bind("<Map>", focus_when_mapped, add="+")
         return outer_frame, content_frame
-
-    def validate_global_settings(
-        self,
-        datroot_parent,
-        tosort,
-        keep_versions,
-        allow_cleanup,
-    ):
-        """Validate global settings before saving."""
-        if not datroot_parent:
-            return "DatRoot parent folder must be selected."
-
-        if not tosort:
-            return "ToSort folder must be selected."
-
-        if datroot_parent == tosort:
-            return "DatRoot parent and ToSort folders must be different."
-
-        if "Path/To" in datroot_parent or "Path\\To" in datroot_parent:
-            return "DatRoot parent folder still contains a placeholder path."
-
-        if "Path/To" in tosort or "Path\\To" in tosort:
-            return "ToSort folder still contains a placeholder path."
-
-        if keep_versions != -1 and keep_versions < 1:
-            return "DAT versions to keep must be 1 or higher, or Keep all must be selected."
-
-        if allow_cleanup and self.looks_like_drive_root(datroot_parent):
-            return "DatRoot parent folder cannot be a drive root when cleanup is enabled."
-
-        if allow_cleanup and self.looks_like_drive_root(tosort):
-            return "ToSort folder cannot be a drive root when cleanup is enabled."
-
-        return None
-
-    def looks_like_drive_root(self, path):
-        """Return True if a path looks like a Windows drive root."""
-        cleaned = path.strip().replace("/", "\\")
-
-        if len(cleaned) == 3 and cleaned[1:] == ":\\":
-            return True
-
-        return False
 
     def create_selection_tree_preview(self, parent, start_row, tree):
         """Create a read-only preview of the normalised source selection tree."""
@@ -3523,6 +3612,8 @@ class DatCuratorGUI:
 
     def save_source_selection_changes(self, source_name=None, reload_source=True):
         """Save source selection changes back to YAML."""
+        if not self.ensure_configuration_ready():
+            return False
         if not self.source_selection_dirty:
             self.set_status("No source selection changes to save.")
             return False
@@ -4398,6 +4489,9 @@ class DatCuratorGUI:
         self.set_running_controls_locked(False)
 
         if status in ("maintenance_inspected", "maintenance_finished", "maintenance_stopped"):
+            if not self.ensure_configuration_ready():
+                self.root.after(100, self.process_source_result_queue)
+                return
             report, _ = payload
             if self.current_page == "settings" and self.maintenance_report.winfo_exists():
                 self.maintenance_report.configure(text=report)
@@ -4413,6 +4507,9 @@ class DatCuratorGUI:
         if status in ("recovery_inspected", "recovery_finished", "recovery_stopped"):
             report, target = payload
             self.refresh_statuses()
+            if self.configuration_required:
+                self.root.after(100, self.process_source_result_queue)
+                return
             self.show_recovery_panel(report, target)
             self.set_status({
                 "recovery_inspected": "Recovery inspection complete.",
@@ -4428,6 +4525,9 @@ class DatCuratorGUI:
             "terms_completed",
             "terms_failed",
         ):
+            if not self.ensure_configuration_ready():
+                self.root.after(100, self.process_source_result_queue)
+                return
             if status == "terms_completed":
                 self.refresh_statuses()
 
@@ -4509,6 +4609,8 @@ class DatCuratorGUI:
 
     def run_selected_source_placeholder(self):
         """Start the selected source in a background worker thread."""
+        if not self.ensure_configuration_ready():
+            return
         if not self.selected_source_name:
             self.set_status("No source selected.")
             return
@@ -4563,6 +4665,8 @@ class DatCuratorGUI:
 
     def review_source_changes_placeholder(self):
         """Mark the selected source review gate as complete."""
+        if not self.ensure_configuration_ready():
+            return
         if not self.selected_source_name:
             self.set_status("No source selected.")
             return
@@ -4770,6 +4874,8 @@ class DatCuratorGUI:
 
     def start_batch_run(self):
         """Start a real batch run in a background worker thread."""
+        if not self.ensure_configuration_ready():
+            return
         if self.source_running or self.source_selection_dirty:
             return
 
@@ -5096,9 +5202,10 @@ class DatCuratorGUI:
 
                     # Update the source list without destroying the
                     # completed batch results panel.
-                    self.source_statuses = get_all_source_statuses()
-                    self.populate_left_panel()
-                    self.update_run_all_button()
+                    if self.ensure_configuration_ready():
+                        self.source_statuses = get_all_source_statuses()
+                        self.populate_left_panel()
+                        self.update_run_all_button()
 
                 elif event_type == "batch_error":
                     message = (
@@ -5124,9 +5231,10 @@ class DatCuratorGUI:
                     self.set_status(message)
                     self.append_activity_log(message)
 
-                    self.source_statuses = get_all_source_statuses()
-                    self.populate_left_panel()
-                    self.update_run_all_button()
+                    if self.ensure_configuration_ready():
+                        self.source_statuses = get_all_source_statuses()
+                        self.populate_left_panel()
+                        self.update_run_all_button()
 
         except queue.Empty:
             pass
@@ -5384,6 +5492,8 @@ class DatCuratorGUI:
 
     def start_recovery_inspection(self):
         """Inspect recovery in the background, without touching deployment state."""
+        if not self.ensure_configuration_ready():
+            return
         if self.source_running:
             return
 
@@ -5411,6 +5521,8 @@ class DatCuratorGUI:
 
     def start_recovery_action(self, action):
         """Start a requested action; the worker obtains locked confirmation."""
+        if not self.ensure_configuration_ready():
+            return
         target = self.recovery_target
         if (
             self.source_running or self.source_selection_dirty
@@ -5573,6 +5685,8 @@ class DatCuratorGUI:
 
     def show_about(self):
         """Show application information."""
+        if not self.ensure_configuration_ready():
+            return
         self.current_page = "about"
         self.selected_source_name = None
         self.selected_source_label = None
