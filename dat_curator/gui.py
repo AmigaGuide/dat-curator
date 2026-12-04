@@ -197,7 +197,7 @@ class DatCuratorGUI:
         self.nointro_review_addition_vars = {}
         self.run_source_button = None
         self.source_action_labels = {}
-        self.run_source_button = None
+        self.review_complete_button = None
         self.current_page = "welcome"
         self.configuration_required = False
         self.project_folders_ready = False
@@ -531,6 +531,7 @@ class DatCuratorGUI:
             self.active_scroll_target = None
         for widget in self.right_panel.winfo_children():
             widget.destroy()
+        self.review_complete_button = None
 
     def clear_source_list(self):
         """Remove all widgets from the left source list."""
@@ -1480,14 +1481,14 @@ class DatCuratorGUI:
         )
         self.run_source_button.grid(row=0, column=0, padx=(0, 10))
 
-        review_button = ctk.CTkButton(
+        self.review_complete_button = ctk.CTkButton(
             actions,
             text="Mark review complete",
             width=170,
-            state="normal" if review_required else "disabled",
+            state="disabled",
             command=self.review_source_changes_placeholder,
         )
-        review_button.grid(row=0, column=1)
+        self.review_complete_button.grid(row=0, column=1)
 
         content_outer, content = self.create_scrollable_content_panel(self.right_panel)
         content_outer.grid(row=1, column=0, sticky="nsew", padx=16, pady=(0, 16))
@@ -1504,6 +1505,7 @@ class DatCuratorGUI:
             status,
             self.current_selection_tree,
         )
+        self.update_run_state_for_selection_changes()
 
         row_number += 1
 
@@ -3283,7 +3285,7 @@ class DatCuratorGUI:
         self.root.after(250, self.refresh_native_appearance)
 
     def update_run_state_for_selection_changes(self):
-        """Synchronise Run and Next action with unsaved selections."""
+        """Synchronise source actions with unsaved selections."""
         if not self.selected_source_name:
             return
 
@@ -3325,17 +3327,42 @@ class DatCuratorGUI:
                 state="normal" if can_run else "disabled"
             )
 
+        can_complete_review = (
+            status.enabled
+            and review_required
+            and status.action_type not in (
+                RECOVERY_REQUIRED, REVIEW_REASON_TERMS_ACCEPTANCE,
+            )
+            and not self.source_running
+            and not dirty
+        )
+
+        if (
+            self.review_complete_button is not None
+            and self.review_complete_button.winfo_exists()
+        ):
+            self.review_complete_button.configure(
+                state="normal" if can_complete_review else "disabled"
+            )
+
         next_action = self.source_action_labels.get("next action")
 
         if next_action is not None and next_action.winfo_exists():
-            message = (
-                "Save or discard your platform selection changes "
-                "before running this source."
-                if dirty else (
+            if dirty and review_required:
+                message = (
+                    "Save or discard your source selection changes "
+                    "before completing review."
+                )
+            elif dirty:
+                message = (
+                    "Save or discard your platform selection changes "
+                    "before running this source."
+                )
+            else:
+                message = (
                     GUI_RECOVERY_GUIDANCE
                     if status.action_type == RECOVERY_REQUIRED else status.next_action
                 )
-            )
             next_action.configure(text=message)
 
     def mark_source_dirty(self, source_name):
