@@ -6,8 +6,9 @@ settings:
       for DAT files and supported ancillary content.
 
       DatRoot is the configured parent folder for deployed
-      DAT collections. ToSort is used for supported ancillary
-      files that are copied without extraction.
+      DAT collections. ToSort receives supported companion and ancillary files,
+      without extracting ZIP archives. Once delivered, these files are the
+      responsibility of the ROM manager; unchanged deliveries are not repeated.
 
   archive:
     title: DAT archive retention
@@ -36,11 +37,11 @@ sources:
       Redump provides DAT files containing the checksums and metadata needed by compatible ROM management applications to identify, verify and organise disc images. Separate BIOS and supplementary DAT collections are also available for certain systems.
 
     dat_curator_usage: |
-      dat-curator checks Redump's downloads inventory for available DAT files, allowing individual Systems and BIOS collections to be selected for acquisition. Where offered, Extras DATs can also be selected independently of their parent systems.
+      dat-curator checks Redump's downloads inventory for available DAT files, allowing individual Systems and BIOS collections to be selected for acquisition. Where offered, Extras and Decrypted DATs can also be selected independently of their parent systems (for example, Sony PlayStation 3 - Decrypted).
 
       Selected DAT files are downloaded, archived by version and deployed to the configured DAT deployment folders. Existing archives are retained according to the application's version retention settings.
 
-      Optional CUE and SBI companion archives can also be obtained when a selected System's main DAT changes. These archives are preserved as ZIP files and copied unchanged to the configured ToSort folder.
+      Optional CUE and SBI companion archives are delivered as unchanged ZIP files to ToSort once per applicable DAT version. Newly enabled companions can also be delivered for an existing version. Once delivered, these files belong to the ROM manager and are not checked or recreated by dat-curator.
 
       Newly discovered or changed download offerings may require review before acquisition continues, helping prevent unexpected changes to the configured selections.
 
@@ -103,7 +104,7 @@ sources:
 
       Selected DAT files are downloaded and archived before deployment to the configured DAT deployment folders. For bundled EXTRAs collections, dat-curator inspects the archive and allows individual DAT or XML files within it to be selected.
 
-      An optional setting controls whether MAME version numbers are removed from destination folder names for non-update collections. This allows successive releases to use consistent destination folder names. Update sets retain their version ranges so that the releases they connect remain identifiable.
+      An optional setting automatically selects all available update sets. Another setting controls whether MAME version numbers are removed from destination folder names for non-update collections. This allows successive releases to use consistent destination folder names. Update sets retain their version ranges so that the releases they connect remain identifiable.
 
       New or changed offerings may require review before deployment continues. This helps users maintain their chosen collections without silently adopting unexpected changes to Pleasuredome's published inventory.
 
@@ -233,7 +234,7 @@ sources:
     dat_curator_usage: |
       dat-curator checks Eggman's GitHub releases for updated collections, archives the downloaded files, and deploys the selected DATs to the configured destination.
 
-      Recognised supporting archives are copied unchanged to the configured ToSort folder when at least one DAT collection is selected.
+      Recognised supporting files, such as release notes and supplementary ZIP archives, are delivered unchanged to ToSort when at least one DAT collection is selected. A successful handoff is recorded so that unchanged releases do not repeat the delivery, even if the ROM manager has moved the files.
 
     links:
       - label: TeknoParrot official website

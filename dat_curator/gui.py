@@ -213,7 +213,9 @@ class DatCuratorGUI:
         self.root.protocol("WM_DELETE_WINDOW", self.on_window_close)
         ctk.set_appearance_mode("System")
         ctk.set_default_color_theme("blue")
+        self.native_appearance_mode = ctk.get_appearance_mode()
         self.create_widgets()
+        self.root.after(250, self.refresh_native_appearance)
         self.logger.add_listener(self.append_logger_message)
         self.root.after(100, self.process_logger_queue)
         self.root.after(100, self.process_source_result_queue)
@@ -226,14 +228,13 @@ class DatCuratorGUI:
         self.root.grid_columnconfigure(0, weight=1)
         self.root.grid_rowconfigure(1, weight=1)
 
-        self.status_var = ctk.StringVar(value="Ready")
-
         button_frame = ctk.CTkFrame(self.root)
         button_frame.grid(row=0, column=0, sticky="ew", padx=10, pady=10)
-        button_frame.grid_columnconfigure(7, weight=1)
+        navigation = ctk.CTkFrame(button_frame, fg_color="transparent")
+        source_actions = ctk.CTkFrame(button_frame, fg_color="transparent")
 
         refresh_button = ctk.CTkButton(
-            button_frame,
+            navigation,
             text="Refresh",
             width=120,
             command=self.refresh_statuses,
@@ -241,7 +242,7 @@ class DatCuratorGUI:
         refresh_button.grid(row=0, column=0, padx=(0, 10), pady=5)
 
         settings_button = ctk.CTkButton(
-            button_frame,
+            navigation,
             text="Settings",
             width=120,
             command=self.show_settings,
@@ -249,7 +250,7 @@ class DatCuratorGUI:
         settings_button.grid(row=0, column=1, padx=(0, 10), pady=5)
 
         about_button = ctk.CTkButton(
-            button_frame,
+            navigation,
             text="About",
             width=100,
             command=self.show_about,
@@ -257,23 +258,23 @@ class DatCuratorGUI:
         about_button.grid(row=0, column=2, padx=(0, 10), pady=5)
 
         self.enable_button = ctk.CTkButton(
-            button_frame,
+            source_actions,
             text="Enable source",
             width=150,
             command=lambda: self.set_current_source_enabled(True),
         )
-        self.enable_button.grid(row=0, column=3, padx=(0, 10), pady=5)
+        self.enable_button.grid(row=0, column=0, padx=(0, 10), pady=5)
 
         self.disable_button = ctk.CTkButton(
-            button_frame,
+            source_actions,
             text="Disable source",
             width=160,
             command=lambda: self.set_current_source_enabled(False),
         )
-        self.disable_button.grid(row=0, column=4, padx=(0, 10), pady=5)
+        self.disable_button.grid(row=0, column=1, padx=(0, 10), pady=5)
 
         self.discard_source_changes_button = ctk.CTkButton(
-            button_frame,
+            source_actions,
             text="Discard source changes",
             width=150,
             command=self.discard_source_selection_changes,
@@ -281,25 +282,20 @@ class DatCuratorGUI:
 
         self.discard_source_changes_button.grid(
             row=0,
-            column=5,
+            column=2,
             padx=(0, 10),
             pady=5,
         )
 
         self.save_source_changes_button = ctk.CTkButton(
-            button_frame,
+            source_actions,
             text="Save source changes",
             width=170,
             command=self.save_source_selection_changes,
         )
-        self.save_source_changes_button.grid(row=0, column=6, padx=(0, 10), pady=5)
+        self.save_source_changes_button.grid(row=0, column=3, padx=(0, 10), pady=5)
 
-        toolbar_status = ctk.CTkLabel(
-            button_frame,
-            textvariable=self.status_var,
-            anchor="e",
-        )
-        toolbar_status.grid(row=0, column=7, sticky="e", padx=(10, 8), pady=5)
+        self.configure_toolbar_layout(button_frame, navigation, source_actions)
 
         # Native Tk splitters manage the existing CTk panes. Sizes are
         # session-only; the toolbar stays outside both splitters.
@@ -311,7 +307,9 @@ class DatCuratorGUI:
             self.workspace_splitter, "horizontal",
         )
 
-        self.left_panel = ctk.CTkFrame(self.source_splitter)
+        self.left_panel = ctk.CTkFrame(
+            self.source_splitter, bg_color=("#d0d0d0", "#444444"),
+        )
         self.left_panel.grid_columnconfigure(0, weight=1)
         self.left_panel.grid_rowconfigure(1, weight=1)
 
@@ -363,11 +361,15 @@ class DatCuratorGUI:
         self.source_list.grid_columnconfigure(0, minsize=32)
         self.source_list.grid_columnconfigure(1, weight=1)
 
-        self.right_panel = ctk.CTkFrame(self.source_splitter)
+        self.right_panel = ctk.CTkFrame(
+            self.source_splitter, bg_color=("#d0d0d0", "#444444"),
+        )
         self.right_panel.grid_columnconfigure(0, weight=1)
         self.right_panel.grid_rowconfigure(1, weight=1)
 
-        self.activity_log_frame = ctk.CTkFrame(self.workspace_splitter)
+        self.activity_log_frame = ctk.CTkFrame(
+            self.workspace_splitter, bg_color=("#d0d0d0", "#444444"),
+        )
 
         self.activity_log_frame.grid_columnconfigure(0, weight=1)
         self.activity_log_frame.grid_rowconfigure(1, weight=1)
@@ -408,6 +410,7 @@ class DatCuratorGUI:
             font=("Consolas", 11),
             state="disabled",
         )
+        self.activity_log_text._dat_curator_theme_role = "text"
         self.activity_log_text.grid(
             row=0,
             column=0,
@@ -425,12 +428,32 @@ class DatCuratorGUI:
 
         self.append_activity_log("GUI started.")
 
-        #status_bar = ctk.CTkLabel(
-        #    self.root,
-        #    textvariable=self.status_var,
-        #    anchor="w",
-        #)
-        #status_bar.grid(row=3, column=0, sticky="ew", padx=10, pady=(0, 5))
+    def configure_toolbar_layout(self, frame, navigation, source_actions):
+        """Keep all toolbar actions accessible at narrower window widths."""
+        frame.grid_columnconfigure(2, weight=1)
+        compact = True
+        navigation.grid(row=0, column=0, sticky="w")
+        source_actions.grid(row=1, column=0, columnspan=3, sticky="w")
+
+        def reflow(_event=None):
+            nonlocal compact
+            width = frame.winfo_width()
+            if width <= 1:
+                return
+
+            # Widget requests already include the active display scaling.
+            required_width = navigation.winfo_reqwidth() + source_actions.winfo_reqwidth()
+            needs_compact = width < required_width
+
+            if needs_compact != compact:
+                compact = needs_compact
+                if compact:
+                    source_actions.grid(row=1, column=0, columnspan=3, sticky="w")
+                else:
+                    source_actions.grid(row=0, column=1, columnspan=1, sticky="w")
+
+        frame.bind("<Configure>", reflow, add="+")
+        self.root.after_idle(reflow)
 
     def panel_pixels(self, logical_pixels):
         """Scale native Tk sash and pane sizes for the initial display DPI."""
@@ -440,7 +463,7 @@ class DatCuratorGUI:
     def create_panel_splitter(self, parent, orientation):
         """Create a native, draggable divider with a theme-compatible colour."""
         dark = ctk.get_appearance_mode() == "Dark"
-        return tk.PanedWindow(
+        splitter = tk.PanedWindow(
             parent,
             orient=orientation,
             background="#444444" if dark else "#d0d0d0",
@@ -454,6 +477,8 @@ class DatCuratorGUI:
             showhandle=False,
             opaqueresize=True,
         )
+        splitter._dat_curator_theme_role = "splitter"
+        return splitter
 
     def configure_panel_sizes(self):
         """Set initial proportions and prevent either panel from collapsing."""
@@ -485,8 +510,8 @@ class DatCuratorGUI:
         )
 
     def set_status(self, message):
-        """Update the GUI status bar message."""
-        self.status_var.set(message)
+        """Display the current status in the native window title bar."""
+        self.root.title(f"{WINDOW_TITLE} [{message}]" if message else WINDOW_TITLE)
 
     def clear_right_panel(self):
         """Remove all widgets from the right panel."""
@@ -1014,6 +1039,7 @@ class DatCuratorGUI:
                 or "Choose the destination folders used for DAT deployment "
                    "and supported ancillary files."
             ),
+            columnspan=3,
         )
         row_number += 2
 
@@ -1071,6 +1097,7 @@ class DatCuratorGUI:
                 archive_guidance
                 or "Choose how many archived DAT versions should be retained."
             ),
+            columnspan=3,
         )
         row_number += 2
 
@@ -1155,6 +1182,7 @@ class DatCuratorGUI:
                 or "Allow removal of verified, previously owned DATs that are no longer "
                    "required. Unrelated files and externally modified DATs are protected."
             ),
+            columnspan=3,
         )
         row_number += 2
 
@@ -1545,9 +1573,8 @@ class DatCuratorGUI:
         cues_notice = ctk.CTkLabel(
             frame,
             text=(
-                "When a selected System DAT changes, download its "
-                "available CUE archive and copy the ZIP unextracted "
-                "to ToSort."
+                "Deliver the available CUE ZIP once per DAT version to the configured ToSort folder. "
+                "Changes to this option are saved immediately."
             ),
             anchor="nw",
             justify="left",
@@ -1564,9 +1591,8 @@ class DatCuratorGUI:
         sbi_notice = ctk.CTkLabel(
             frame,
             text=(
-                "When a selected System DAT changes, download its "
-                "available SBI archive and copy the ZIP unextracted "
-                "to ToSort."
+                "Deliver the available SBI ZIP once per DAT version to the configured ToSort folder. "
+                "Changes to this option are saved immediately."
             ),
             anchor="nw",
             justify="left",
@@ -1621,7 +1647,7 @@ class DatCuratorGUI:
 
         update_checkbox = ctk.CTkCheckBox(
             frame,
-            text="Download and deploy available Update sets",
+            text="Download and deploy available update sets",
             variable=self.mame_update_sets_var,
             command=lambda: self.on_mame_option_changed(
                 "download_update_sets", self.mame_update_sets_var
@@ -1646,8 +1672,8 @@ class DatCuratorGUI:
         notice = ctk.CTkLabel(
             frame,
             text=(
-                "When enabled, all available Update sets in the current "
-                "Pleasuredome inventory are selected automatically."
+                "Select all available update sets in the current Pleasuredome "
+                "inventory automatically. Changes are saved immediately."
             ),
             anchor="nw",
             justify="left",
@@ -1659,6 +1685,20 @@ class DatCuratorGUI:
             sticky="ew",
             padx=(12, 8),
             pady=(0, 10),
+        )
+        strip_notice = ctk.CTkLabel(
+            frame,
+            text=(
+                "Keep destination folder names consistent across releases. "
+                "Update sets retain their version ranges. "
+                "Changes are saved immediately."
+            ),
+            anchor="nw",
+            justify="left",
+            wraplength=330,
+        )
+        strip_notice.grid(
+            row=1, column=1, sticky="ew", padx=(8, 12), pady=(0, 10),
         )
         return row_number + 1
 
@@ -2261,13 +2301,14 @@ class DatCuratorGUI:
             anchor="nw",
             justify="left",
             font=("Segoe UI", 11),
-            background=colours["text_bg"],
+            background=self.section_background(parent),
             foreground=colours["text_fg"],
             borderwidth=0,
             highlightthickness=0,
             padx=0,
             pady=0,
         )
+        body_message._dat_curator_theme_role = "message"
         body_message.grid(
             row=row_number + 1,
             column=0,
@@ -2589,6 +2630,7 @@ class DatCuratorGUI:
                 repeatinterval=75,
                 takefocus=False,
             )
+            button._dat_curator_theme_role = "scroll_arrow"
             button.grid(row=row, column=0, sticky="ew")
 
         scrollbar = ctk.CTkScrollbar(
@@ -2708,12 +2750,20 @@ class DatCuratorGUI:
             takefocus=True,
             **({} if activate else {"width": 200, "height": 200}),
         )
+        canvas._dat_curator_theme_role = "canvas"
         canvas.grid(row=0, column=0, sticky="nsew")
         parent._scroll_target = canvas
         controls = self.create_scroll_controls(outer_frame, canvas)
         controls.grid(row=0, column=1, sticky="ns")
 
-        content_frame = ctk.CTkFrame(canvas, fg_color="transparent")
+        # Keep both appearance colours at the native Tk/CTk boundary.
+        # A transparent foreground makes descendants look through this
+        # frame to the raw canvas, inheriting only its current colour.
+        canvas_colours = ("#f2f2f2", "#2b2b2b")
+        content_frame = ctk.CTkFrame(
+            canvas, fg_color=canvas_colours, bg_color=canvas_colours,
+            corner_radius=0,
+        )
         content_frame._scroll_canvas = canvas
         content_window = canvas.create_window(
             (0, 0),
@@ -3090,6 +3140,57 @@ class DatCuratorGUI:
             "text_bg": "#f2f2f2",
             "text_fg": "#000000",
         }
+
+    def section_background(self, parent):
+        """Match a native paragraph to its enclosing CustomTkinter frame."""
+        while isinstance(parent, ctk.CTkFrame):
+            colour = parent.cget("fg_color")
+            if colour != "transparent":
+                if isinstance(colour, (tuple, list)):
+                    return colour[ctk.get_appearance_mode() == "Dark"]
+                if colour is not None:
+                    return colour
+            parent = parent.master
+        return self.get_theme_colours()["text_bg"]
+
+    def refresh_native_appearance(self):
+        """Recolour only dat-curator's native Tk widgets after a theme change."""
+        mode = ctk.get_appearance_mode()
+        if mode != self.native_appearance_mode:
+            colours = self.get_theme_colours()
+            dark = mode == "Dark"
+            styles = {
+                "canvas": {"background": colours["canvas_bg"]},
+                "text": {
+                    "background": colours["text_bg"],
+                    "foreground": colours["text_fg"],
+                },
+                "splitter": {"background": "#444444" if dark else "#d0d0d0"},
+                "scroll_arrow": {
+                    "background": colours["canvas_bg"],
+                    "foreground": colours["text_fg"],
+                    "highlightbackground": colours["canvas_bg"],
+                    "highlightcolor": colours["canvas_bg"],
+                    "activebackground": "#444444" if dark else "#dcdcdc",
+                    "activeforeground": colours["text_fg"],
+                },
+            }
+            pending = list(self.root.winfo_children())
+            while pending:
+                widget = pending.pop()
+                role = getattr(widget, "_dat_curator_theme_role", None)
+                if role == "message":
+                    widget.configure(
+                        background=self.section_background(widget.master),
+                        foreground=colours["text_fg"],
+                    )
+                elif role in styles:
+                    widget.configure(**styles[role])
+                pending.extend(widget.winfo_children())
+
+            self.native_appearance_mode = mode
+
+        self.root.after(250, self.refresh_native_appearance)
 
     def update_run_state_for_selection_changes(self):
         """Synchronise Run and Next action with unsaved selections."""
@@ -3516,6 +3617,18 @@ class DatCuratorGUI:
 
             for detail in status.last_details:
                 lines.append(f"- {detail}")
+
+        if (
+            status.last_outcome == "deployment_failure"
+            and "Owned DAT removal requires safety.allow_datroot_cleanup."
+            in (status.last_details or [])
+        ):
+            lines.extend([
+                "",
+                "If you want to allow these removals, enable Settings > Safety > "
+                "Allow removal of obsolete owned DATs, then save settings "
+                "and run the source again. This is independent of archive retention.",
+            ])
 
         if status.last_recorded_at:
             lines.extend([
