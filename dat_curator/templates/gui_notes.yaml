@@ -25,7 +25,9 @@ settings:
       deselected collections.
 
       With this disabled, deployments requiring such removals are blocked.
-      Unowned files and externally modified DATs are protected in either mode.
+      After a successful deployment, folders vacated by owned DAT removal may
+      also be removed if empty. Source roots, unrelated folders, unowned files
+      and externally modified DATs are protected in either mode.
 
 sources:
   redump:

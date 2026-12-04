@@ -5,6 +5,7 @@ finalisation and rollback act on verified journalled destinations.
 Unfinished recovery information and terminal journals are retained.
 """
 
+import errno
 import json
 import os
 import shutil
@@ -893,6 +894,68 @@ def rollback_transaction(
     return updated
 
 
+def _prune_committed_dat_directories(root, journal, emit):
+    """Best-effort removal of empty folders vacated by verified DAT removals.
+
+    Caller holds the deployment lock and has just committed the transaction.
+    Never scan DatRoot for empty folders or remove an entire directory tree.
+    The source root and every parent of a proposed owned DAT are protected.
+    """
+    def report(message):
+        try:
+            emit(message)
+        except Exception:
+            # Housekeeping must not turn a committed deployment into a failure.
+            pass
+
+    try:
+        if journal["phase"] != "committed" or journal.get("removals_approved") is not True:
+            return
+        root = Path(root)
+        validate_journal(journal, journal["source"], root)
+
+        def parent_names(relative):
+            parts = relative.split("/")
+            return ("/".join(parts[:depth]) for depth in range(1, len(parts)))
+
+        protected = {
+            directory.casefold()
+            for item in flatten_collections(journal["proposed_manifest"]).values()
+            for directory in parent_names(item["record"]["path"])
+        }
+        candidates = {}
+        for action in journal["actions"]:
+            # A "missing" action relinquishes ownership but removes no DAT.
+            if action["action"] == "remove":
+                for directory in parent_names(action["path"]):
+                    key = directory.casefold()
+                    if key not in protected:
+                        candidates.setdefault(key, directory)
+
+        for relative in sorted(
+            candidates.values(), key=lambda name: (-name.count("/"), name.casefold())
+        ):
+            directory = root.joinpath(*relative.split("/"))
+            try:
+                # Recheck the entire path without following symlinks/junctions.
+                for ancestor in (*reversed(directory.parents), directory):
+                    require_directory(ancestor)
+                # rmdir refuses non-empty directories, including ones holding
+                # unowned files or unrelated child directories.
+                directory.rmdir()
+            except (OSError, DeploymentExecutionError) as error:
+                if (
+                    getattr(error, "errno", None) in (errno.ENOTEMPTY, errno.EEXIST, errno.ENOENT)
+                    or getattr(error, "winerror", None) == 145
+                ):
+                    continue
+                report(f"Warning: retained deployment folder {relative}: {error}")
+            else:
+                report(f"Removed empty deployment folder: {relative}")
+    except Exception as error:
+        report(f"Warning: deployment folder cleanup incomplete: {error}")
+
+
 def _reclaim_terminal_transaction(project_root, source, workspace, emit):
     """Best-effort cleanup after successful terminal journal persistence.
 
@@ -982,12 +1045,13 @@ def deploy_zip_transaction(
         message=f"Applying verified {source} transaction...",
     )
     apply_transaction(project_root, source, root, workspace)
-    finalise_transaction(project_root, source, root, workspace)
+    committed = finalise_transaction(project_root, source, root, workspace)
     logger.report_progress(
         source=source, phase="deploying_dats",
         current=len(actions), total=len(actions),
         message=f"{source} ownership committed.",
     )
+    _prune_committed_dat_directories(root, committed, logger.log)
     _reclaim_terminal_transaction(project_root, source, workspace, logger.log)
     return workspace
 
@@ -1366,8 +1430,10 @@ def run_recovery_action(project_root, action, source, transaction,
             started = True
             if action == "resume":
                 apply_transaction(project, source, root, workspace)
-                finalise_transaction(project, source, root, workspace)
+                committed = finalise_transaction(project, source, root, workspace)
                 emit("Recovery completed: transaction committed.")
+                if cleanup:
+                    _prune_committed_dat_directories(root, committed, emit)
                 emit("Run the source normally later to complete any outstanding handoffs.")
             else:
                 rollback_transaction(project, source, root, workspace)

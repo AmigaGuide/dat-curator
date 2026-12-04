@@ -1831,9 +1831,9 @@ class DatCuratorGUI:
         strip_notice = ctk.CTkLabel(
             frame,
             text=(
-                "Update generated folder mappings immediately; custom names and "
-                "Update set ranges are preserved. No DATs are changed by this setting. "
-                "Deployment requires cleanup permission for removals. "
+                "Changes are saved immediately. DatRoot folder changes take effect on the "
+                "next successful source run; custom names and Update set ranges are preserved. "
+                "Removing obsolete owned DATs and their empty folders requires cleanup permission. "
                 "Save or discard selection changes before changing this setting."
             ),
             anchor="nw",
@@ -1862,9 +1862,9 @@ class DatCuratorGUI:
         ctk.CTkLabel(
             frame,
             text=(
-                "Update generated folder mappings immediately; custom names and "
-                "Update set ranges are preserved. No DATs are changed by this setting. "
-                "Deployment requires cleanup permission for removals. "
+                "Changes are saved immediately. DatRoot folder changes take effect on the "
+                "next successful source run; custom names and Update set ranges are preserved. "
+                "Removing obsolete owned DATs and their empty folders requires cleanup permission. "
                 "Save or discard selection changes before changing this setting."
             ),
             anchor="nw", justify="left", wraplength=650,

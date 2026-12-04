@@ -12,7 +12,9 @@ metadata:
 safety:
   guidance_notes: >
     Controls whether dat-curator may remove verified, previously owned DATs
-    that are no longer required by an approved deployment.
+    that are no longer required by an approved deployment. Folders vacated by
+    these removals may also be removed if empty; source roots and unrelated
+    folders are kept.
 
   warning: >
     When allow_datroot_cleanup is false, deployments requiring owned DAT
