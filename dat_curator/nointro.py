@@ -32,6 +32,7 @@ from .nointro_archive import (
     find_archived_love_packs,
     find_archived_supplemental,
     ingest_love_pack,
+    ensure_nointro_incoming_folder,
     require_archive_path,
     prune_archived_love_packs,
     plan_supplemental_pruning,
@@ -1099,10 +1100,7 @@ def run_nointro(logger, sources_dir, state_dir, project_root):
     nointro_yaml = sources_dir / "nointro.yaml"
     pending_inventory_json = state_dir / "nointro_pending_inventory.json"
     inventory_json = state_dir / "nointro_inventory.json"
-    incoming_dir = project_root / "data" / "incoming" / "nointro"
-    require_archive_path(incoming_dir, directory=True, missing_ok=True)
-    incoming_dir.mkdir(parents=True, exist_ok=True)
-    require_archive_path(incoming_dir, directory=True)
+    incoming_dir = ensure_nointro_incoming_folder(project_root)
     archive_root = (
         project_root / "data" / "archive" / "nointro" / "love-packs"
     )

@@ -63,15 +63,18 @@ sources:
       No-Intro's DAT-o-MATIC database provides downloadable DAT files containing this information. Compatible ROM management applications use these files to identify, verify and organise game collections against the project's preservation records.
 
     dat_curator_usage: |
-      dat-curator uses a manually downloaded No-Intro Love Pack as its primary source of DAT files. Users obtain a Love Pack from DAT-o-MATIC's Daily downloads page and place the ZIP archive in dat-curator's incoming folder. The application then imports and archives the collection, identifying its platforms and categories for individual selection.
+      dat-curator uses a manually downloaded No-Intro Love Pack as its primary source of DAT files. Obtain a Love Pack from DAT-o-MATIC's Daily downloads page and place the ZIP archive, without extracting it, in data\incoming\nointro within the dat-curator project folder. The local folder link below opens this location in your file manager. The application then imports and archives the collection, identifying its platforms and categories for individual selection.
 
-      An optional supplemental checking feature compares the Love Pack against additional DATs published through DAT-o-MATIC. Where eligible DATs are available outside the Love Pack, dat-curator can acquire and archive them alongside the main collection. Supplemental checking can be disabled without preventing normal Love Pack processing.
+      Optional supplemental checking compares the Love Pack against additional DATs published through DAT-o-MATIC. For example, Nokia - N-Gage (20081203) is currently available as an old discontinued DAT outside the Love Pack. dat-curator can acquire and archive eligible supplemental DATs alongside the main collection. Supplemental checking can be disabled without preventing normal Love Pack processing.
 
       Selected DAT files are deployed to the configured DAT deployment folders. Previous archives are retained according to the application's version retention settings.
 
-      New or changed platform selections may require review before deployment continues. If DAT-o-MATIC requests acceptance of its Terms and Conditions, dat-curator pauses the affected processing and requires explicit user review and acceptance before continuing. Terms acceptance is never submitted automatically.
+      New or changed platform selections may require review before deployment continues. DAT-o-MATIC requires explicit acceptance of its Terms and Conditions before granting access. dat-curator honours this process when checking supplemental DATs: if acceptance is required, processing pauses until the user reviews and explicitly accepts the Terms. Acceptance is never submitted automatically. If supplemental checking is disabled, dat-curator does not need to access the supplemental downloads page; manually downloaded Love Packs can still be processed.
 
     links:
+      - label: Open incoming Love Pack folder (data\incoming\nointro)
+        local_folder: nointro_incoming
+
       - label: No-Intro official website
         url: https://no-intro.org/
 

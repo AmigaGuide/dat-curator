@@ -2,6 +2,9 @@
 
 import customtkinter as ctk
 import tkinter as tk
+import os
+import subprocess
+import sys
 import queue
 import threading
 import webbrowser
@@ -18,6 +21,7 @@ from .paths import (
     SOURCES_DIR,
     STATE_DIR,
 )
+from .nointro_archive import NointroArchiveError, ensure_nointro_incoming_folder
 from .nointro_session import (
     DATOMATIC_TERMS_URL,
     NointroSession,
@@ -858,7 +862,10 @@ class DatCuratorGUI:
 
         for link in links:
             label = link["label"]
-            url = link["url"]
+            if link.get("local_folder") == "nointro_incoming":
+                callback = lambda event: self.open_nointro_incoming_folder()
+            else:
+                callback = lambda event, target=link["url"]: webbrowser.open(target)
 
             link_label = ctk.CTkLabel(
                 parent,
@@ -880,11 +887,28 @@ class DatCuratorGUI:
 
             link_label.bind(
                 "<Button-1>",
-                lambda event, target=url: webbrowser.open(target),
+                callback,
             )
             row_number += 1
 
         return row_number
+
+    def open_nointro_incoming_folder(self):
+        """Open the fixed Love Pack inbox in the operating system file manager."""
+        try:
+            folder = ensure_nointro_incoming_folder(PROJECT_ROOT)
+            if sys.platform == "win32":
+                os.startfile(str(folder))
+            elif sys.platform == "darwin":
+                subprocess.Popen(["open", str(folder)])
+            else:
+                subprocess.Popen(["xdg-open", str(folder)])
+        except (OSError, NointroArchiveError) as error:
+            messagebox.showerror(
+                "No-Intro incoming folder",
+                f"Could not open the incoming folder:\n\n{error}",
+                parent=self.root,
+            )
 
     def show_settings(self):
         """Show global configuration settings."""
@@ -1733,7 +1757,7 @@ class DatCuratorGUI:
             supplemental_frame,
             text=(
                 "Check DAT-o-MATIC for DATs not included "
-                "in the standard Love Pack.\n"
+                "in the Love Pack, e.g. Nokia - N-Gage (20081203).\n"
                 "Changes are saved immediately."
             ),
             anchor="nw",
@@ -1776,8 +1800,8 @@ class DatCuratorGUI:
         terms_description = ctk.CTkLabel(
             terms_frame,
             text=(
-                "Review and explicitly accept the Terms "
-                "when required by DAT-o-MATIC."
+                "DAT-o-MATIC requires explicit Terms acceptance "
+                "when checking for supplemental DATs."
             ),
             anchor="nw",
             justify="left",

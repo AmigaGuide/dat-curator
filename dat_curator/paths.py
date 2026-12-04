@@ -22,3 +22,13 @@ GUI_NOTES_FILE = TEMPLATES_DIR / "gui_notes.yaml"
 def ensure_folders():
     for folder in (CONFIG_DIR, SOURCES_DIR, DATA_DIR, CACHE_DIR, STATE_DIR, LOGS_DIR):
         folder.mkdir(parents=True, exist_ok=True)
+
+    # Make the Love Pack inbox available before the first source run.
+    from .nointro_archive import NointroArchiveError, ensure_nointro_incoming_folder
+
+    try:
+        ensure_nointro_incoming_folder(PROJECT_ROOT)
+    except (OSError, NointroArchiveError):
+        # An inaccessible No-Intro inbox must not prevent other sources from
+        # starting. The No-Intro runner and explicit folder link report errors.
+        pass

@@ -38,6 +38,25 @@ def require_archive_path(path: Path, *, directory=False, missing_ok=False):
     return True
 
 
+def ensure_nointro_incoming_folder(project_root: Path) -> Path:
+    """Prepare the Love Pack inbox and a non-destructive filename-only hint."""
+    incoming_dir = project_root / "data" / "incoming" / "nointro"
+    require_archive_path(incoming_dir, directory=True, missing_ok=True)
+    incoming_dir.mkdir(parents=True, exist_ok=True)
+    require_archive_path(incoming_dir, directory=True)
+
+    hint = incoming_dir / "Place No-Intro Love Pack ZIPs in this folder.txt"
+    try:
+        # Exclusive creation: preserve any existing object or user content.
+        with hint.open("xb"):
+            pass
+    except OSError:
+        # The hint is optional; its absence must not block Love Pack handling.
+        pass
+
+    return incoming_dir
+
+
 def love_pack_archive_date(path: Path) -> str:
     """Extract and validate the date in a Love Pack ZIP filename."""
     match = LOVE_PACK_DATE_PATTERN.search(path.name)
