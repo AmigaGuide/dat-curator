@@ -1,7 +1,13 @@
 """Helpers for normalising source YAML download/skip selections."""
 
+import json
+from pathlib import Path
+
+from yaml import YAMLError
+
+from .deployment_plan import file_location
 from .paths import SOURCES_DIR
-from .yaml_utils import load_yaml, save_yaml
+from .yaml_utils import load_yaml, load_main_config, parse_main_config, save_yaml_atomic
 
 
 METADATA_KEYS = {
@@ -12,6 +18,127 @@ METADATA_KEYS = {
     "supported_content",
     "ignored_content",
 }
+
+
+INITIAL_REVIEW_LABELS = {
+    "redump": "Redump",
+    "nointro": "No-Intro",
+    "mame": "MAME",
+    "mameref": "MAME Reference Sets",
+    "hbmame": "HBMAME",
+    "nonmame": "NonMAME",
+    "teknoparrot": "TeknoParrot",
+}
+
+
+def initial_selection_review_snapshot(sources_dir, source_name, action_target):
+    """Identify an ordinary first-run collection gate, including existing installs.
+
+    Require the writer's specific header and payload, the generated source
+    configuration, and the accepted inventory. Never infer an initial review
+    merely from the presence of a changes file or an empty Download section.
+    """
+    label = INITIAL_REVIEW_LABELS.get(source_name)
+    if label is None or not action_target:
+        return None
+    sources_dir = Path(sources_dir)
+    root = sources_dir.parents[1]
+    if Path(action_target) != sources_dir / f"{source_name}_changes.yaml":
+        return None
+
+    def ordinary_file(relative):
+        kind, path = file_location(root, relative)
+        if kind != "file":
+            raise ValueError(f"Missing or unsafe initial review file: {relative}")
+        return path
+
+    try:
+        gate_path = ordinary_file(f"config/sources/{source_name}_changes.yaml")
+        snapshot = gate_path.read_bytes()
+        text = snapshot.decode("utf-8")
+        if not text.splitlines() or text.splitlines()[0] != f"# dat-curator {label} first-run review gate":
+            return None
+        gate = parse_main_config(text)
+        config = load_main_config(ordinary_file(f"config/sources/{source_name}.yaml"))
+        expected_name = f"{label} Sets & Datfiles" if source_name in ("mame", "hbmame") else label
+        if config.get("source", {}).get("name") != expected_name:
+            return None
+        if not all(isinstance(config.get(key), dict) for key in ("download", "skip")):
+            return None
+        inventory = json.loads(ordinary_file(f"data/state/{source_name}_inventory.json").read_text(encoding="utf-8"))
+
+        if source_name == "redump":
+            if file_location(root, "data/state/redump_inventory_pending.json")[0] != "missing":
+                return None
+            valid = (
+                set(gate) == {"status", "message", "required_action"}
+                and gate["status"] == "first_run_setup_required"
+                and isinstance(gate["message"], str)
+                and isinstance(gate["required_action"], list)
+                and isinstance(inventory.get("inventory"), dict)
+            )
+        elif source_name == "nointro":
+            if file_location(root, "data/state/nointro_pending_inventory.json")[0] != "missing":
+                return None
+            valid = (
+                set(gate) == {"love_pack", "dat_count", "available_platforms"}
+                and isinstance(gate["available_platforms"], dict)
+                and isinstance(inventory["entries"], list)
+                and type(gate["dat_count"]) is int
+                and gate["dat_count"] == len(inventory["entries"])
+                and gate["love_pack"] == (inventory["summary"]["love_pack"] or "none")
+            )
+        elif source_name == "teknoparrot":
+            assets = inventory["assets"]
+            valid = (
+                set(gate) == {"status", "dat_assets", "known_extras", "unknown_assets"}
+                and gate["status"] == "review_required"
+                and gate["unknown_assets"] == []
+                and config["unknown_assets"]["assets"] == []
+                and isinstance(assets, list)
+                and all(asset["type"] in ("dat", "pcsx2x6_extras") for asset in assets)
+                and gate["dat_assets"] == [asset["name"] for asset in assets if asset["type"] == "dat"]
+                and bool(gate["dat_assets"])
+                and gate["known_extras"] == [asset["name"] for asset in assets if asset["type"] == "pcsx2x6_extras"]
+            )
+        else:
+            unsupported_key = (
+                "unsupported_entries" if source_name in ("mame", "hbmame")
+                else "unsupported_links"
+            )
+            keys = {"source", "supported_entries", unsupported_key}
+            if source_name in ("mame", "hbmame"):
+                keys.add("important")
+                if config.get("setup", {}).get("status") != "inventory_generated":
+                    return None
+            if source_name == "nonmame":
+                keys.add("categories")
+                if type(gate.get("categories")) is not int or gate["categories"] != len(inventory["categories"]):
+                    return None
+            valid = (
+                set(gate) == keys
+                and gate["source"] == config["source"]["index_url"]
+                and isinstance(inventory["entries"], list)
+                and isinstance(inventory["unsupported_links"], list)
+                and type(gate["supported_entries"]) is int
+                and gate["supported_entries"] == len(inventory["entries"])
+                and type(gate[unsupported_key]) is int
+                and gate[unsupported_key] == len(inventory["unsupported_links"])
+            )
+        return snapshot if valid else None
+    except (OSError, ValueError, TypeError, KeyError, AttributeError, YAMLError):
+        # Unrecognised, damaged or incomplete reviews remain outstanding.
+        return None
+
+
+def complete_initial_selection_review(sources_dir, source_name, action_target, snapshot):
+    """Remove only the same verified initial gate after successful saving/approval."""
+    if snapshot is None or initial_selection_review_snapshot(
+        sources_dir, source_name, action_target
+    ) != snapshot:
+        return False
+    Path(action_target).unlink()
+    return True
 
 
 def load_source_selection_tree(source_name):
@@ -176,10 +303,11 @@ def save_source_selection_tree(source_name, tree):
     """Save a normalised selection tree back into a source YAML file."""
     source_yaml = SOURCES_DIR / f"{source_name}.yaml"
 
-    if not source_yaml.exists():
+    kind, _ = file_location(SOURCES_DIR.parents[1], f"config/sources/{source_name}.yaml")
+    if kind != "file":
         return False
 
-    config = load_yaml(source_yaml)
+    config = load_main_config(source_yaml)
 
     original_download = config.get("download", {})
     original_skip = config.get("skip", {})
@@ -200,7 +328,7 @@ def save_source_selection_tree(source_name, tree):
     config["download"] = new_download
     config["skip"] = new_skip
 
-    save_yaml(source_yaml, config)
+    save_yaml_atomic(source_yaml, config)
 
     return True
 

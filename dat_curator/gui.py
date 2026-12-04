@@ -68,6 +68,9 @@ from .yaml_utils import load_yaml
 from .source_selection_utils import (
     load_source_selection_tree,
     save_source_selection_tree,
+    collect_leaf_states,
+    initial_selection_review_snapshot,
+    complete_initial_selection_review,
 )
 
 
@@ -202,6 +205,7 @@ class DatCuratorGUI:
         self.source_action_labels = {}
         self.review_complete_button = None
         self.folder_naming_checkbox = None
+        self.initial_review_snapshot = None
         self.current_page = "welcome"
         self.configuration_required = False
         self.project_folders_ready = False
@@ -537,6 +541,7 @@ class DatCuratorGUI:
             widget.destroy()
         self.review_complete_button = None
         self.folder_naming_checkbox = None
+        self.initial_review_snapshot = None
 
     def clear_source_list(self):
         """Remove all widgets from the left source list."""
@@ -1446,6 +1451,7 @@ class DatCuratorGUI:
         self.update_source_action_buttons(status)
 
         self.clear_right_panel()
+        self.initial_review_snapshot = self.get_initial_selection_review(status)
 
         heading = ctk.CTkFrame(self.right_panel, fg_color="transparent")
         heading.grid(row=0, column=0, sticky="ew", padx=16, pady=(16, 8))
@@ -3427,7 +3433,13 @@ class DatCuratorGUI:
         next_action = self.source_action_labels.get("next action")
 
         if next_action is not None and next_action.winfo_exists():
-            if dirty and review_required:
+            if dirty and review_required and getattr(self, "initial_review_snapshot", None):
+                message = (
+                    "Save your source selections to complete the initial review."
+                    if any(collect_leaf_states(self.current_selection_tree))
+                    else "Save or discard changes, then confirm the saved selections."
+                )
+            elif dirty and review_required:
                 message = (
                     "Save or discard your source selection changes "
                     "before completing review."
@@ -3437,6 +3449,8 @@ class DatCuratorGUI:
                     "Save or discard your platform selection changes "
                     "before running this source."
                 )
+            elif review_required and getattr(self, "initial_review_snapshot", None):
+                message = "Choose DAT collections and save, or confirm your saved selections."
             else:
                 message = (
                     GUI_RECOVERY_GUIDANCE
@@ -3727,10 +3741,27 @@ class DatCuratorGUI:
 
         source_name = source_name or self.dirty_source_name or self.selected_source_name
 
-        success = save_source_selection_tree(
-            source_name,
-            self.current_selection_tree,
+        status = next(
+            (item for item in self.source_statuses if item.name == source_name), None,
         )
+        snapshot = (
+            getattr(self, "initial_review_snapshot", None)
+            if status is not None and source_name == self.selected_source_name
+            else None
+        )
+        # The gate was identified when the source panel was rendered. A later
+        # replacement must not be mistaken for the review the user saw.
+        auto_complete = snapshot is not None and any(
+            collect_leaf_states(self.current_selection_tree)
+        )
+        try:
+            success = save_source_selection_tree(
+                source_name,
+                self.current_selection_tree,
+            )
+        except Exception as error:
+            self.logger.log(f"Failed to save source selection changes: {error}")
+            success = False
 
         if not success:
             self.logger.log(
@@ -3746,17 +3777,46 @@ class DatCuratorGUI:
 
         self.source_selection_dirty = False
         self.dirty_source_name = None
+        review_completed = False
+        if auto_complete:
+            try:
+                review_completed = complete_initial_selection_review(
+                    SOURCES_DIR, source_name, status.action_target, snapshot,
+                )
+            except OSError as error:
+                self.logger.log(f"Unable to remove initial review gate: {error}")
+            if review_completed:
+                self.logger.log(f"Initial collection review completed for: {source_name}")
+                self.append_activity_log(f"Initial collection review completed for: {status.label}.")
+            else:
+                self.append_activity_log(
+                    "Selections saved, but initial review completion could not be verified."
+                )
+                messagebox.showwarning(
+                    "Initial review not completed",
+                    "Selections were saved, but the review gate could not be safely completed. "
+                    "Check the current review before running this source.",
+                    parent=self.root,
+                )
+
         self.update_run_all_button()
         self.save_source_changes_button.configure(state="disabled")
         self.discard_source_changes_button.configure(state="disabled")
 
-        if reload_source:
+        if auto_complete:
+            self.refresh_statuses()
+        elif reload_source:
             for status in self.source_statuses:
                 if status.name == source_name:
                     self.show_source(status, force_refresh=True)
                     break
 
-        self.set_status(f"Saved source selection changes for {source_name}.")
+        if review_completed:
+            self.set_status(f"Saved selections and completed initial review for {source_name}.")
+        elif auto_complete:
+            self.set_status(f"Saved selections for {source_name}; check outstanding review.")
+        else:
+            self.set_status(f"Saved source selection changes for {source_name}.")
         return True
 
     def append_logger_message(self, message):
@@ -3950,12 +4010,31 @@ class DatCuratorGUI:
         self.append_activity_log(f"Saved HBMAME folder naming preference: strip versions = {value}.")
         self.set_status("HBMAME folder naming preference saved.")
 
+    def get_initial_selection_review(self, status):
+        """Return the identifiable initial collection review shown to the user."""
+        if str(status.status).lower() != "review required":
+            return None
+        return initial_selection_review_snapshot(
+            SOURCES_DIR, status.name, getattr(status, "action_target", None),
+        )
+
     def create_review_gate_panel(self, parent, row_number, status):
         """Create a GUI-facing review gate panel."""
         if status.name == "hbmame":
             strip_versions = read_hbmame_initial_option(SOURCES_DIR / "hbmame.yaml")
             if strip_versions is not None:
                 return self.create_hbmame_initial_review(parent, row_number, strip_versions)
+
+        if self.get_initial_selection_review(status) is not None:
+            self.create_section(
+                parent, row_number, "Initial collection selection",
+                "Choose your wanted DAT collections below and save source changes. "
+                "Saving a non-empty selection completes this initial review.\n\n"
+                "If your choices are already saved, or you intentionally want no "
+                "collections selected, use Mark review complete to confirm them. "
+                "No acquisition or deployment starts automatically.",
+            )
+            return row_number + 2
 
         notes = self.load_review_gate_notes()
 
@@ -4859,6 +4938,12 @@ class DatCuratorGUI:
             self.set_status(f"No review gate file is recorded for {status.label}.")
             return
 
+        initial_snapshot = self.get_initial_selection_review(status)
+        displayed_snapshot = getattr(self, "initial_review_snapshot", None)
+        if displayed_snapshot is not None and initial_snapshot != displayed_snapshot:
+            self.set_status("Initial review changed; refresh before completing it.")
+            self.append_activity_log("Initial review was not completed because it changed.")
+            return
         confirmation = "Only continue if you have reviewed the changes shown in this panel."
         if status.name == "hbmame":
             initial_option = read_hbmame_initial_option(SOURCES_DIR / "hbmame.yaml")
@@ -4870,6 +4955,12 @@ class DatCuratorGUI:
                     "No DATs will be deployed by completing this review."
                 )
 
+        if initial_snapshot is not None:
+            confirmation = (
+                "Complete the initial collection review using the currently saved "
+                "selections? No acquisition or deployment will start automatically."
+            )
+
         confirm = messagebox.askyesno(
             "Mark review complete",
             f"Mark review complete for {status.label}?\n\n" + confirmation,
@@ -4880,7 +4971,17 @@ class DatCuratorGUI:
             return
 
         try:
-            if status.name == "redump":
+            if initial_snapshot is not None:
+                if not complete_initial_selection_review(
+                    SOURCES_DIR, status.name, changes_path, initial_snapshot,
+                ):
+                    self.set_status("Initial review changed; refresh before completing it.")
+                    self.append_activity_log("Initial review was not completed because it changed.")
+                    return
+                self.logger.log(f"Initial collection review completed for: {status.name}")
+                self.append_activity_log(f"Initial collection review completed for: {status.label}.")
+
+            elif status.name == "redump":
                 redump_yaml = SOURCES_DIR / "redump.yaml"
 
                 selected_additions = self.get_selected_redump_review_additions()
