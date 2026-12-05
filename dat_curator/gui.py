@@ -1690,7 +1690,13 @@ class DatCuratorGUI:
 
     def create_redump_options_panel(self, parent, row_number):
         """Show optional companion ZIP downloads without another heading."""
-        options = read_redump_options(SOURCES_DIR / "redump.yaml")
+        # Redump creates its source YAML on the first inventory run, not
+        # when the source is selected or enabled. Defer these editable
+        # preferences until that file exists.
+        try:
+            options = read_redump_options(SOURCES_DIR / "redump.yaml")
+        except FileNotFoundError:
+            return row_number
         frame = ctk.CTkFrame(parent)
         frame.grid(row=row_number, column=0, columnspan=2,
                    sticky="ew", padx=12, pady=(4, 4))

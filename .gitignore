@@ -218,3 +218,7 @@ research/
 *.json
 # Bundled first-run DAT statistics
 !/dat_curator/templates/dat_statistics_baseline.json
+
+# Private project handover notes
+/PROJECT_STATUS.md
+/DESIGN_DECISIONS.md
