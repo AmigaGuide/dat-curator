@@ -107,7 +107,7 @@ The CustomTkinter GUI provides:
 - Collapsible source information and guidance.
 - A hierarchical selection tree with individual and category-level checkboxes, including partially selected categories.
 - **Save source changes** and **Discard source changes** actions. Unsaved selection changes disable **Run source** until resolved.
-- Source-specific preferences, including MAME Update sets, No-Intro supplemental checking, and Redump CUE/SBI downloads.
+- Source-specific preferences, including MAME folder naming, No-Intro supplemental checking, and Redump CUE/SBI downloads.
 - Review and failure guidance when a source needs attention.
 - A timestamped, real-time activity log and progress messages while sources run.
 

@@ -1767,68 +1767,20 @@ class DatCuratorGUI:
         self.set_status("Redump setting saved.")
 
     def create_mame_options_panel(self, parent, row_number):
-        """Show the two persistent MAME-specific preferences."""
+        """Show the persistent folder naming preference and Update set guidance."""
         path = SOURCES_DIR / "mame.yaml"
-        options = read_mame_options(path)
-
+        variable = ctk.BooleanVar(value=read_mame_options(path)[STRIP_KEY])
         frame = ctk.CTkFrame(parent)
-        frame.grid(
-            row=row_number, column=0, columnspan=2,
-            sticky="ew", padx=12, pady=(4, 4),
-        )
-        frame.grid_columnconfigure(0, weight=1, uniform="mame")
-        frame.grid_columnconfigure(1, weight=1, uniform="mame")
-
-        self.mame_update_sets_var = ctk.BooleanVar(
-            value=options["download_update_sets"]
-        )
-        self.mame_strip_versions_var = ctk.BooleanVar(
-            value=options["strip_versions_from_non_update_folders"]
-        )
-
-        update_checkbox = ctk.CTkCheckBox(
-            frame,
-            text="Download and deploy available update sets",
-            variable=self.mame_update_sets_var,
-            command=lambda: self.on_mame_option_changed(
-                "download_update_sets", self.mame_update_sets_var
-            ),
-        )
-        update_checkbox.grid(
-            row=0, column=0, sticky="w", padx=(12, 8), pady=(12, 6)
-        )
-
+        frame.grid(row=row_number, column=0, columnspan=2, sticky="ew", padx=12, pady=(4, 4))
+        frame.grid_columnconfigure(0, weight=1)
         self.folder_naming_checkbox = ctk.CTkCheckBox(
-            frame,
-            text="Strip versions from non-update folder names",
-            variable=self.mame_strip_versions_var,
+            frame, text="Strip versions from non-update folder names",
+            variable=variable,
             state="disabled" if self.source_selection_dirty else "normal",
-            command=lambda: self.on_mame_option_changed(
-                "strip_versions_from_non_update_folders", self.mame_strip_versions_var
-            ),
+            command=lambda: self.on_mame_option_changed(STRIP_KEY, variable),
         )
-        self.folder_naming_checkbox.grid(
-            row=0, column=1, sticky="w", padx=(8, 12), pady=(12, 6)
-        )
-
-        notice = ctk.CTkLabel(
-            frame,
-            text=(
-                "Select all available update sets in the current Pleasuredome "
-                "inventory automatically. Changes are saved immediately."
-            ),
-            anchor="nw",
-            justify="left",
-            wraplength=330,
-        )
-        notice.grid(
-            row=1,
-            column=0,
-            sticky="ew",
-            padx=(12, 8),
-            pady=(0, 10),
-        )
-        strip_notice = ctk.CTkLabel(
+        self.folder_naming_checkbox.grid(row=0, column=0, sticky="w", padx=12, pady=(12, 6))
+        ctk.CTkLabel(
             frame,
             text=(
                 "Changes are saved immediately. DatRoot folder changes take effect on the "
@@ -1836,13 +1788,16 @@ class DatCuratorGUI:
                 "Removing obsolete owned DATs and their empty folders requires cleanup permission. "
                 "Save or discard selection changes before changing this setting."
             ),
-            anchor="nw",
-            justify="left",
-            wraplength=330,
-        )
-        strip_notice.grid(
-            row=1, column=1, sticky="ew", padx=(8, 12), pady=(0, 10),
-        )
+            anchor="nw", justify="left", wraplength=650,
+        ).grid(row=1, column=0, sticky="ew", padx=12, pady=(0, 10))
+        ctk.CTkLabel(
+            frame,
+            text=(
+                "Choose Update sets in the selection tree below. Saved choices follow newer "
+                "version ranges automatically; standard and dir2dat variants are independent."
+            ),
+            anchor="nw", justify="left", wraplength=650,
+        ).grid(row=2, column=0, sticky="ew", padx=12, pady=(0, 10))
         return row_number + 1
 
     def create_hbmame_options_panel(self, parent, row_number):
@@ -1904,28 +1859,11 @@ class DatCuratorGUI:
         self.set_status(f"{source_label} folder naming preference saved.")
 
     def on_mame_option_changed(self, option, variable):
-        """Save one MAME preference, restoring the checkbox on failure."""
+        """Only the MAME folder naming preference remains editable here."""
         if option == STRIP_KEY:
             self.on_folder_naming_option_changed("MAME", variable)
-            return
-        if not self.ensure_configuration_ready():
-            return
-        value = variable.get()
-        try:
-            save_mame_option(SOURCES_DIR / "mame.yaml", option, value)
-        except Exception as error:
-            variable.set(not value)
-            self.logger.log(f"Failed to save MAME option {option}: {error}")
-            self.set_status("Failed to save MAME setting.")
-            messagebox.showerror(
-                "MAME configuration", f"Could not save the setting:\n\n{error}",
-                parent=self.root,
-            )
-            return
-
-        self.logger.log(f"Saved MAME setting {option}: {value}.")
-        self.append_activity_log(f"Saved MAME setting: {option} = {value}.")
-        self.set_status("MAME setting saved.")
+        elif self.ensure_configuration_ready():
+            self.set_status("Choose MAME Update sets in the selection tree.")
 
     def create_nointro_options_panel(self, parent, row_number):
         """Display No-Intro-specific configuration options."""
@@ -4020,6 +3958,28 @@ class DatCuratorGUI:
 
     def create_review_gate_panel(self, parent, row_number, status):
         """Create a GUI-facing review gate panel."""
+        if status.name == "mame" and status.action_target:
+            try:
+                header = Path(status.action_target).read_text(encoding="utf-8").splitlines()[0]
+            except (OSError, UnicodeError, IndexError):
+                header = ""
+            if header == "# dat-curator MAME setup gate":
+                self.create_section(
+                    parent, row_number, "Initial MAME setup",
+                    "Choose the folder naming preference below, then mark review complete. "
+                    "The next run discovers the DAT collections and downloads the EXTRAs DAT "
+                    "ZIP for inspection, without deploying any DATs.",
+                )
+                return row_number + 2
+            if header == "# dat-curator MAME Update set review gate":
+                self.create_section(
+                    parent, row_number, "Update set choices require review",
+                    "Review the Update sets in the selection tree. Standard and dir2dat "
+                    "variants are independent, and new families start unselected. "
+                    "Save your choices, then mark review complete before running MAME.",
+                )
+                return row_number + 2
+
         if status.name == "hbmame":
             strip_versions = read_hbmame_initial_option(SOURCES_DIR / "hbmame.yaml")
             if strip_versions is not None:

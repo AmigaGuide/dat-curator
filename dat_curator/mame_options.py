@@ -17,10 +17,10 @@ UPDATE_KEY = "download_update_sets"
 
 
 def read_mame_options(path):
-    """Return strip-version and Update sets preferences.
+    """Return folder naming and the legacy Update sets preference.
 
-    Until migration, infer the absent Update sets flag from existing download
-    selections, avoiding an unexpected change in the displayed preference.
+    The Update sets flag is retained here for compatibility with old
+    configurations; MAME deployment now uses individual family selections.
     """
     config = load_yaml(path)
     if not isinstance(config, dict):

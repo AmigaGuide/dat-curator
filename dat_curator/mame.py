@@ -9,11 +9,16 @@ from pathlib import Path
 from . import __version__
 from .result import (
     RESULT_COMPLETED,
+    RESULT_ARCHIVE_FAILURE,
     RESULT_NETWORK_FAILURE,
     RESULT_REVIEW_REQUIRED,
     SourceResult,
 )
-from .mame_deploy import deploy_selected_mame_entries
+from .mame_deploy import (
+    deploy_selected_mame_entries, current_mame_release_version,
+    obtain_mame_extras_archive, MameDeploymentError,
+)
+from .archive_inspection import ArchiveInspectionError
 from .yaml_utils import yaml_quote
 from .mame_options import read_mame_options, versionless_folder_name
 
@@ -127,38 +132,10 @@ def is_mame_extras_entry(entry):
     )
 
 
-def mame_archive_folder_name(name):
-    return re.sub(r'[<>:"/\\|?*]', "_", name).strip()
-
-
-def download_mame_zip_for_inspection(entry, project_root, logger):
-    archive_root = project_root / "data" / "archive" / "mame"
-    archive_folder = archive_root / mame_archive_folder_name(entry["name"])
-    archive_folder.mkdir(parents=True, exist_ok=True)
-
-    filename = Path(entry["url"]).name
-
-    if not filename.lower().endswith(".zip"):
-        filename = f"{mame_archive_folder_name(entry['name'])}.zip"
-
-    destination = archive_folder / filename
-
-    if destination.exists():
-        logger.log(f"MAME EXTRAs ZIP already archived: {destination}")
-        return destination
-
-    logger.log(f"Downloading MAME EXTRAs ZIP for inspection: {entry['url']}")
-
-    request = urllib.request.Request(
-        entry["url"].replace(" ", "%20"),
-        headers={"User-Agent": f"dat-curator/{__version__}"},
+def download_mame_zip_for_inspection(entry, project_root, logger, current_version):
+    return obtain_mame_extras_archive(
+        project_root / "data" / "archive" / "mame", current_version, entry, logger,
     )
-
-    with urllib.request.urlopen(request, timeout=300) as response:
-        destination.write_bytes(response.read())
-
-    logger.log(f"Saved MAME EXTRAs ZIP: {destination}")
-    return destination
 
 
 def inspect_mame_extras_zip(zip_path):
@@ -185,10 +162,17 @@ def expand_mame_extras_entries(entries, project_root, logger):
             expanded.append(entry)
             continue
 
-        zip_path = download_mame_zip_for_inspection(entry, project_root, logger)
+        current_version = current_mame_release_version({"entries": entries})
+        if current_version == "unknown":
+            raise MameDeploymentError("Cannot determine MAME release for EXTRAs inspection.")
+        logger.report_progress(
+            source="mame", phase="inspecting_extras",
+            message="Inspecting the MAME EXTRAs DAT ZIP to discover selectable collections...",
+        )
+        zip_path = download_mame_zip_for_inspection(entry, project_root, logger, current_version)
         inner_files = inspect_mame_extras_zip(zip_path)
 
-        logger.log(f"MAME EXTRAs inner DAT/XML files found: {len(inner_files)}")
+        logger.progress(f"MAME EXTRAs inner DAT/XML files found: {len(inner_files)}")
 
         for inner_file in inner_files:
             expanded_entry = dict(entry)
@@ -244,6 +228,9 @@ def write_initial_mame_yaml(path):
         "    When false, the same source deploys under",
         "    DatRoot/MAME/MAME 0.287 ROMs (merged).",
         "",
+        "    Choose individual Update sets in download or skip. Each",
+        "    selected family follows newer ranges independently, including",
+        "    standard and dir2dat variants.",
         "    MAME Update sets always keep their version range in the",
         "    destination folder name.",
         (
@@ -694,6 +681,9 @@ def write_first_run_mame_yaml(path, inventory, strip_versions, project_root, log
         "    initial setup, update the corresponding destination mappings",
         "    too; changing the preference alone does not rewrite them.",
         "",
+        "    Choose individual Update sets in download or skip. Each",
+        "    selected family follows newer ranges independently, including",
+        "    standard and dir2dat variants.",
         "    MAME Update sets always keep their version range in the",
         "    destination folder name.",
         f"  strip_versions_from_non_update_folders: {str(strip_versions).lower()}",
@@ -870,13 +860,22 @@ def run_mame(logger, sources_dir, state_dir, project_root):
             message="Preparing MAME selections for initial review...",
         )
 
-        write_first_run_mame_yaml(
-            path=mame_yaml,
-            inventory=inventory,
-            strip_versions=strip_versions,
-            project_root=project_root,
-            logger=logger,
-        )
+        try:
+            write_first_run_mame_yaml(
+                path=mame_yaml,
+                inventory=inventory,
+                strip_versions=strip_versions,
+                project_root=project_root,
+                logger=logger,
+            )
+        except (ArchiveInspectionError, MameDeploymentError, OSError, ValueError, zipfile.BadZipFile) as error:
+            logger.log(f"MAME EXTRAs inspection stopped: {error}")
+            return SourceResult(
+                source_name="mame", source_label="MAME",
+                outcome=RESULT_ARCHIVE_FAILURE,
+                message="MAME initial inventory could not be completed safely.",
+                details=[str(error)],
+            )
 
         write_first_run_mame_changes_yaml(changes_yaml, inventory)
 

@@ -106,7 +106,7 @@ sources:
 
       Selected DAT files are downloaded and archived before deployment to the configured DAT deployment folders. For bundled EXTRAs collections, dat-curator inspects the archive and allows individual DAT or XML files within it to be selected.
 
-      An optional setting automatically selects all available update sets. Another setting controls whether MAME version numbers are removed from destination folder names for non-update collections. This allows successive releases to use consistent destination folder names. Update sets retain their version ranges so that the releases they connect remain identifiable.
+      Update set selections follow the published version range of each chosen family automatically; standard and dir2dat variants can be selected independently. A setting controls whether MAME version numbers are removed from destination folder names for non-update collections. This allows successive releases to use consistent destination folder names. Update sets retain their version ranges so that the releases they connect remain identifiable.
 
       New or changed offerings may require review before deployment continues. This helps users maintain their chosen collections without silently adopting unexpected changes to Pleasuredome's published inventory.
 

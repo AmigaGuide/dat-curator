@@ -1,4 +1,7 @@
 import json
+import os
+import tempfile
+from copy import deepcopy
 import shutil
 import urllib.request
 import re
@@ -7,11 +10,13 @@ from urllib.parse import quote, urlparse, unquote
 
 from . import __version__
 from .utils import safe_folder_name
-from .mame_options import read_mame_options
+from .mame_options import UPDATE_KEY
 from .yaml_utils import (
     METADATA_KEYS,
     load_yaml,
     load_main_config,
+    parse_main_config,
+    save_yaml_atomic,
     remove_metadata_keys,
     yaml_quote,
 )
@@ -37,6 +42,7 @@ from .deployment_preflight import DeploymentPreflightError
 from .deployment_execute import DeploymentExecutionError, validate_deployment_root
 from .deployment_recovery import DeploymentRecoveryError, deploy_zip_transaction
 from .path_safety import validate_windows_parts
+import yaml
 from yaml import YAMLError
 
 
@@ -96,76 +102,94 @@ def grouped_unresolved_mapping(unresolved):
     return grouped
 
 
-def find_added_update_entries(inventory, selected):
-    selected_names = set(selected)
-
-    added = []
-
-    for entry in inventory.get("entries", []):
-        if entry["category"] != "MAME Update sets":
-            continue
-
-        if entry["name"] not in selected_names:
-            added.append(entry)
-
-    return added
+UPDATE_CATEGORY = "MAME Update sets"
 
 
-def select_current_mame_update_sets(selected, inventory, mame_yaml, logger):
-    """Use the current inventory for Update sets, not version-specific YAML names.
+def update_range(name):
+    """Return a version-independent family and numeric start/end releases."""
+    match = re.fullmatch(
+        r"(MAME - Update .+?) \(v0\.(\d+) to v0\.(\d+)\)( \(dir2dat\))?", name
+    )
+    if not match or int(match[2]) >= int(match[3]):
+        raise MameDeploymentError(f"Invalid MAME Update set range: {name}")
+    return match[1] + (match[4] or ""), int(match[2]), int(match[3])
 
-    Existing manually selected Update sets are deliberately ignored here.
-    Unrelated MAME download selections remain unchanged. No files are altered.
+
+def reconcile_mame_updates(raw, inventory):
+    """Refresh known families in both Download and Skip without changing choices.
+
+    Never guess between two ranges, roll backwards, or silently select a new
+    family. An absent selected family is left in place for the normal review
+    gate; an absent skipped family stays skipped.
     """
-    enabled = read_mame_options(mame_yaml)["download_update_sets"]
-    effective = {
-        name: details
-        for name, details in selected.items()
-        if details["category"] != "MAME Update sets"
-    }
-
-    old_count = len(selected) - len(effective)
-    if old_count:
-        logger.log(
-            f"MAME: ignoring {old_count} legacy version-specific Update set "
-            "selection(s); using the Update sets preference instead."
-        )
-
-    if not enabled:
-        logger.log("MAME Update sets disabled: no Update sets selected.")
-        return effective
-
-    count = 0
-    selected_update_names = set()
-    for entry in inventory.get("entries", []):
-        if entry.get("category") != "MAME Update sets":
+    current = {}
+    for entry in inventory["entries"]:
+        if entry["category"] != UPDATE_CATEGORY:
             continue
+        name = entry["name"]
+        family, _, _ = update_range(name)
+        if family in current:
+            raise MameDeploymentError(f"Ambiguous MAME Update set family: {family}")
+        if not isinstance(entry.get("url"), str) or not entry["url"].strip():
+            raise MameDeploymentError(f"Missing MAME Update set URL: {name}")
+        current[family] = entry
 
-        name = entry.get("name")
-        url = entry.get("url")
-        if not isinstance(name, str) or not name.strip() or not isinstance(url, str) or not url.strip():
-            raise MameDeploymentError(
-                "MAME Update set inventory contains an entry without a valid name or URL."
-            )
-        if name in effective:
-            raise MameDeploymentError(
-                f"MAME Update set conflicts with another selected entry: {name}"
-            )
-        if name in selected_update_names:
-            raise MameDeploymentError(
-                f"Duplicate MAME Update set in current inventory: {name}"
-            )
+    updated = deepcopy(raw)
+    known = set()
+    for section in ("download", "skip"):
+        configured = flatten_download_mappings(
+            normalise_mame_download_section(raw.get(section, {}))
+        )
+        for name, selection in configured.items():
+            if selection["category"] != UPDATE_CATEGORY:
+                continue
+            family, start, end = update_range(name)
+            if family in known:
+                raise MameDeploymentError(f"Duplicate or contradictory MAME Update set family: {family}")
+            known.add(family)
+            entry = current.get(family)
+            if entry is None or entry["name"] == name:
+                continue
+            _, new_start, new_end = update_range(entry["name"])
+            if new_start < start or new_end <= end:
+                raise MameDeploymentError(f"Non-forward MAME Update set range: {name} -> {entry['name']}")
+            branch = updated[section][UPDATE_CATEGORY]
+            subsection = selection["subsection"]
+            if subsection is not None:
+                branch = branch[subsection]
+            destination = branch.pop(name)
+            # Generated mappings keep the new range; custom paths stay intact.
+            branch[entry["name"]] = entry["name"] if destination == name else destination
 
-        effective[name] = {
-            "category": "MAME Update sets",
-            "subsection": entry.get("subsection"),
-            "destination": entry.get("destination_name") or name,
-        }
-        selected_update_names.add(name)
-        count += 1
+    added = [entry for family, entry in current.items() if family not in known]
+    if added:
+        skip = updated.get("skip")
+        if skip in (None, []):
+            updated["skip"] = skip = {}
+        category = skip.get(UPDATE_CATEGORY)
+        if category in (None, []):
+            skip[UPDATE_CATEGORY] = category = {}
+        for entry in added:
+            branch = category
+            if entry.get("subsection") is not None:
+                branch = branch.setdefault(entry["subsection"], {})
+            branch[entry["name"]] = entry["name"]
 
-    logger.log(f"MAME Update sets enabled: {count} current set(s) selected.")
-    return effective
+    settings = updated.get("settings", {})
+    if not isinstance(settings, dict):
+        raise MameDeploymentError("Invalid MAME settings.")
+    legacy = settings.pop(UPDATE_KEY, None)
+    if legacy is not None and type(legacy) is not bool:
+        raise MameDeploymentError("Invalid legacy MAME Update sets preference.")
+    # A former bulk=true choice or a false flag masking checked entries needs
+    # explicit confirmation under the new tree-authoritative policy.
+    legacy_review = legacy is True or (legacy is False and any(
+        selection["category"] == UPDATE_CATEGORY
+        for selection in flatten_download_mappings(
+            normalise_mame_download_section(raw.get("download", {}))
+        ).values()
+    ))
+    return updated, added, legacy_review
 
 
 def write_grouped_yaml_mapping(lines, heading, grouped):
@@ -432,10 +456,6 @@ def mame_collection_id(category, name):
     return json.dumps([category, versionless_mame_name(name, category)], ensure_ascii=False)
 
 
-def mame_update_family(name):
-    return re.sub(r"\s+\(v0\.\d+\s+to\s+v0\.\d+\)", "", name).strip()
-
-
 def is_mame_update_entry_name(name):
     return name.startswith("MAME - Update ")
 
@@ -474,7 +494,7 @@ def resolve_selected_mame_entries(selected, inventory, entries_by_name):
     return resolved, unresolved
 
 
-def write_mame_deployment_changes_yaml(path, unresolved, added):
+def write_mame_deployment_changes_yaml(path, unresolved, added, *, update_review=False):
     lines = [
         "# dat-curator MAME deployment review gate",
         "#",
@@ -485,6 +505,15 @@ def write_mame_deployment_changes_yaml(path, unresolved, added):
         "# then delete this file and run dat-curator again.",
         "",
     ]
+
+    if update_review:
+        lines = [
+            "# dat-curator MAME Update set review gate",
+            "# Review the Update sets in mame.yaml. The selection tree now controls",
+            "# individual update families, including dir2dat variants.",
+            "# New families are initially skipped. Save choices before completing review.",
+            "",
+        ]
 
     removed_grouped = grouped_unresolved_mapping(unresolved)
     added_grouped = grouped_change_mapping(added)
@@ -497,7 +526,9 @@ def write_mame_deployment_changes_yaml(path, unresolved, added):
 
     lines.append("")
 
-    path.write_text("\n".join(lines), encoding="utf-8")
+    # An externally introduced gate must not be overwritten.
+    with path.open("x", encoding="utf-8") as file:
+        file.write("\n".join(lines))
 
 
 def mame_archive_location(archive_root, current_version, name, entry):
@@ -512,6 +543,58 @@ def mame_archive_location(archive_root, current_version, name, entry):
         filename = f"{safe_folder_name(name)}.zip"
     validate_windows_parts(filename)
     return archive_root / current_version / folder / filename
+
+
+def obtain_mame_extras_archive(archive_root, current_version, entry, logger):
+    """Share the versioned EXTRAs ZIP between discovery and deployment.
+
+    A valid legacy inspection ZIP can seed the new location without network IO.
+    Leave the old copy untouched; never follow a reparse point or publish a
+    partial/corrupt ZIP.
+    """
+    name = entry.get("parent_name") or entry["name"]
+    destination = mame_archive_location(archive_root, current_version, name, entry)
+    # file_location must start above archive_root to inspect its ancestors too.
+    project = archive_root.parents[2]
+    relative = destination.relative_to(project).as_posix()
+    status, _ = file_location(project, relative)
+    if status == "file":
+        logger.log(f"MAME EXTRAs ZIP already archived: {destination}")
+        inspect_zip(destination)
+        return destination
+    if status != "missing":
+        raise MameDeploymentError(f"Unsafe MAME EXTRAs archive: {destination}")
+    legacy_name = Path(entry["url"]).name
+    if not legacy_name.lower().endswith(".zip"):
+        legacy_name = safe_folder_name(name) + ".zip"
+    validate_windows_parts(legacy_name)
+    legacy = archive_root / safe_folder_name(name) / legacy_name
+    legacy_status, _ = file_location(project, legacy.relative_to(project).as_posix())
+    if legacy_status not in ("file", "missing"):
+        raise MameDeploymentError(f"Unsafe legacy MAME EXTRAs archive: {legacy}")
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(dir=destination.parent, suffix=".part",
+                                         prefix=".mame-extras-", delete=False) as output:
+            temporary = Path(output.name)
+        if legacy_status == "file":
+            logger.progress(f"Reusing previously archived MAME EXTRAs ZIP: {legacy.name}")
+            shutil.copyfile(legacy, temporary)
+        else:
+            logger.progress(f"Downloading MAME EXTRAs DAT ZIP for inspection: {name}")
+            download_zip(entry["url"], temporary)
+        if not inspect_zip(temporary):
+            raise MameDeploymentError("MAME EXTRAs ZIP contains no files.")
+        if file_location(project, relative)[0] != "missing":
+            raise MameDeploymentError(f"MAME EXTRAs archive changed during acquisition: {destination}")
+        os.replace(temporary, destination)
+        temporary = None
+        logger.progress(f"MAME EXTRAs DAT ZIP archived: {destination}")
+        return destination
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
 
 
 def obtain_selected_mame_archives(
@@ -569,6 +652,11 @@ def obtain_selected_mame_archives(
         logger.log(f"  Archive version: {current_version}")
 
         destination = mame_archive_location(archive_root, current_version, name, entry)
+        if (
+            entry.get("parent_name") and entry["category"] == "MAME EXTRAs full sets"
+            and destination not in archive_paths.values()
+        ):
+            destination = obtain_mame_extras_archive(archive_root, current_version, entry, logger)
         destination.parent.mkdir(parents=True, exist_ok=True)
 
         if destination.exists():
@@ -679,17 +767,39 @@ def _deploy_selected_mame_entries(project_root, sources_dir, state_dir, logger):
                 message="MAME review is pending.", details=[str(changes_yaml)],
             )
 
-        raw = load_yaml(mame_yaml)
-        configured = flatten_download_mappings(
-            parse_mame_download_mappings(mame_yaml, config=raw)
-        )
-        options = read_mame_options(mame_yaml)
+        if file_location(project_root, mame_yaml.relative_to(project_root).as_posix())[0] != "file":
+            raise MameDeploymentError("Missing or unsafe MAME source configuration.")
+        if file_location(project_root, changes_yaml.relative_to(project_root).as_posix())[0] != "missing":
+            raise MameDeploymentError("Unsafe MAME review gate.")
+        source_snapshot = mame_yaml.read_bytes()
+        raw = parse_main_config(source_snapshot.decode("utf-8"))
         inventory = load_mame_inventory(inventory_json)
         entries_by_name = inventory_entries_by_name(inventory)
-        selected = select_current_mame_update_sets(configured, inventory, mame_yaml, logger)
+        refreshed, added_updates, legacy_review = reconcile_mame_updates(raw, inventory)
+        if refreshed != raw and any(
+            isinstance(event, yaml.AliasEvent)
+            for event in yaml.parse(source_snapshot.decode("utf-8"), Loader=yaml.SafeLoader)
+        ):
+            raise MameDeploymentError("Cannot safely refresh aliased MAME configuration.")
+        if added_updates or legacy_review:
+            # Gate first: failure to save selections must never unlock a run.
+            write_mame_deployment_changes_yaml(changes_yaml, [], added_updates,
+                                               update_review=True)
+        if refreshed != raw:
+            if (file_location(project_root, mame_yaml.relative_to(project_root).as_posix())[0] != "file"
+                    or mame_yaml.read_bytes() != source_snapshot):
+                raise MameDeploymentError("MAME configuration changed during inventory refresh.")
+            save_yaml_atomic(mame_yaml, refreshed)
+            raw = refreshed
+            logger.log("MAME Update set selections refreshed; saved family choices retained.")
+        if added_updates or legacy_review:
+            return SourceResult(
+                source_name="mame", source_label="MAME", outcome=RESULT_REVIEW_REQUIRED,
+                message="Review new MAME Update set choices before deployment.",
+                details=[str(changes_yaml)],
+            )
+        selected = flatten_download_mappings(parse_mame_download_mappings(mame_yaml, config=raw))
         if not selected:
-            if options["download_update_sets"]:
-                raise MameDeploymentError("Enabled MAME Update sets are absent from inventory.")
             logger.log("No MAME DAT entries selected; retaining existing DATs.")
             return SourceResult(
                 source_name="mame", source_label="MAME", outcome=RESULT_COMPLETED,
@@ -717,9 +827,7 @@ def _deploy_selected_mame_entries(project_root, sources_dir, state_dir, logger):
         )
         if unresolved:
             logger.progress("MAME: review required before deployment.")
-            write_mame_deployment_changes_yaml(
-                changes_yaml, unresolved, find_added_update_entries(inventory, selected)
-            )
+            write_mame_deployment_changes_yaml(changes_yaml, unresolved, [])
             logger.log(f"Created review gate: {changes_yaml}")
             return SourceResult(
                 source_name="mame", source_label="MAME", outcome=RESULT_REVIEW_REQUIRED,
@@ -732,11 +840,8 @@ def _deploy_selected_mame_entries(project_root, sources_dir, state_dir, logger):
             raise MameDeploymentError("Cannot determine current MAME release version.")
         logger.log(f"Current MAME archive version: {current_version}")
 
-        # The explicit preference controls Update sets, not obsolete YAML keys.
-        update_category = "MAME Update sets"
+        update_category = UPDATE_CATEGORY
         update_names = {name for name, item in selected.items() if item["category"] == update_category}
-        if options["download_update_sets"] and not update_names:
-            raise MameDeploymentError("Enabled MAME Update sets are absent from inventory.")
 
         selected_ids = set()
         destinations = {}
@@ -754,9 +859,6 @@ def _deploy_selected_mame_entries(project_root, sources_dir, state_dir, logger):
             destinations[key] = entry["url"]
 
         skipped = flatten_download_mappings(normalise_mame_download_section(raw.get("skip", {})))
-        skipped = {
-            name: item for name, item in skipped.items() if item["category"] != update_category
-        }
         skipped_ids = {}
         for name, item in skipped.items():
             key = mame_collection_id(item["category"], name)
@@ -787,20 +889,26 @@ def _deploy_selected_mame_entries(project_root, sources_dir, state_dir, logger):
                 raise MameDeploymentError(
                     "Owned DAT removal requires safety.allow_datroot_cleanup."
                 )
-            # Old update ranges may disappear only if the same family has a
-            # current, fully acquired replacement or updates were explicitly disabled.
-            families = {mame_update_family(name) for name in update_names}
+            # A removed Update range needs a fully acquired forward replacement
+            # in its own family, or an explicit, currently published Skip choice.
+            selected_families = {update_range(name)[0]: name for name in update_names}
+            skipped_families = {
+                update_range(name)[0]: name for name, item in skipped.items()
+                if item["category"] == update_category
+            }
             for identity in {action["collection"] for action in removals} - selected_ids:
                 collection = existing["collections"][identity]
                 name, category = collection["name"], collection["category"]
                 if category == update_category:
-                    if options["download_update_sets"]:
-                        if mame_update_family(name) not in families:
-                            raise MameDeploymentError(
-                                f"No current replacement for owned Update set family: {name}"
-                            )
-                    elif raw.get("settings", {}).get("download_update_sets") is not False:
-                        raise MameDeploymentError("Explicitly disable Update sets before removing owned Update DATs.")
+                    family, start, end = update_range(name)
+                    replacement = selected_families.get(family)
+                    skip_name = skipped_families.get(family)
+                    candidate = replacement or skip_name
+                    if candidate is None or candidate not in entries_by_name:
+                        raise MameDeploymentError(f"No current replacement or explicit deselection for owned Update set: {name}")
+                    _, new_start, new_end = update_range(candidate)
+                    if candidate != name and (new_start < start or new_end <= end):
+                        raise MameDeploymentError(f"No forward replacement for owned Update set: {name}")
                 else:
                     skip_name = skipped_ids.get(identity)
                     if skip_name is None:
@@ -815,7 +923,7 @@ def _deploy_selected_mame_entries(project_root, sources_dir, state_dir, logger):
 
         if (
             changes_yaml.exists()
-            or load_yaml(mame_yaml) != raw
+            or load_main_config(mame_yaml) != raw
             or load_mame_config(config_path) != config
             or load_keep_versions(config_path) != keep_versions
         ):
