@@ -4045,13 +4045,20 @@ class DatCuratorGUI:
                     "current_dat_count", "Unknown"
                 )
 
+                lines.extend(["", "No-Intro inventory comparison:"])
+                if (
+                    previous_pack == current_pack
+                    and previous_pack not in (None, "", "Unknown", "none")
+                ):
+                    lines.append(f"  Love Pack used for both inventories: {current_pack}")
+                else:
+                    lines.extend([
+                        f"  Previous Love Pack: {previous_pack}",
+                        f"  Current Love Pack: {current_pack}",
+                    ])
                 lines.extend([
-                    "",
-                    "Love Pack comparison:",
-                    f"  Previous: {previous_pack}",
-                    f"    DATs: {previous_count}",
-                    f"  Current: {current_pack}",
-                    f"    DATs: {current_count}",
+                    "  Combined DATs (Love Pack and supplemental DATs):",
+                    f"    Previous: {previous_count}    Current: {current_count}",
                     "",
                     "Detected changes:",
                     "",

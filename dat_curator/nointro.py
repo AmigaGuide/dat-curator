@@ -350,7 +350,9 @@ def write_nointro_changes_yaml(changes_yaml, previous_summary, current_summary):
     lines = [
         "# dat-curator No-Intro change review",
         "#",
-        "# The No-Intro Love Pack or DAT-o-MATIC supplemental inventory has changed.",
+        "# The combined No-Intro inventory has changed.",
+        "# DAT counts include both Love Pack and supplemental DATs.",
+        "# The Love Pack filename may be the same if supplemental DATs changed.",
         "# Review this file, update config/sources/nointro.yaml if needed,",
         "# then delete this file and run dat-curator again.",
         "",
