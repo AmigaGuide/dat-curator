@@ -272,6 +272,7 @@ def _deploy_selected_redump_entries(project, selected_systems, selected_bios, lo
                 raise DeploymentError(f"Destination belongs to another Redump collection: {path}")
         actions = build_deployment_plan(existing, proposed, "redump", root)
         for action in actions:
+            logger.log(f"  {action['action']}: {action['path']}")
             if action["action"] == "conflict":
                 raise DeploymentError(f"{action['path']}: {action['reason']}")
         removals = [a for a in actions if a["action"] in ("remove", "missing")]

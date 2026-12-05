@@ -372,6 +372,7 @@ def _deploy_selected_nointro_platforms(project, sources, state, logger, suppleme
                 raise NointroDeploymentError(f"Destination belongs to another No-Intro collection: {path}")
         actions = build_deployment_plan(existing, proposed, "nointro", root)
         for action in actions:
+            logger.log(f"  {action['action']}: {action['path']}")
             if action["action"] == "conflict":
                 raise NointroDeploymentError(f"{action['path']}: {action['reason']}")
         removals = [a for a in actions if a["action"] in ("remove", "missing")]

@@ -555,6 +555,7 @@ def _deploy_selected_teknoparrot_entries(project, sources, state, logger):
                              {"size": extra.stat().st_size, "sha256": file_sha256(extra)}))
         actions = build_deployment_plan(existing, proposed, "teknoparrot", root)
         for action in actions:
+            logger.log(f"  {action['action']}: {action['path']}")
             if action["action"] == "conflict":
                 raise TeknoParrotDeploymentError(f"{action['path']}: {action['reason']}")
         removals = [a for a in actions if a["action"] in ("remove", "missing")]
