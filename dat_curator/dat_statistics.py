@@ -22,6 +22,7 @@ from .deployment_manifest import (
 from .deployment_plan import file_location
 from .deployment_transaction import deployment_lock, require_transaction_directory
 from .yaml_utils import load_yaml
+from .logger import FileProgress
 
 
 class DatStatisticsError(ValueError):
@@ -542,6 +543,8 @@ def refresh_source_statistics(project, source, emit=print):
         previous = load_statistics_cache(project, source, root)
         cache = {**previous, "collections": dict(previous["collections"])}
         index = _content_index(previous)
+        progress = FileProgress(emit, f"{source}: Refreshing DAT statistics",
+                                sum(len(c["files"]) for c in manifest["collections"].values()))
         for identifier, collection in manifest["collections"].items():
             if not collection["files"]:
                 continue
@@ -568,6 +571,7 @@ def refresh_source_statistics(project, source, emit=print):
                 except (OSError, ValueError) as error:
                     report["failed"] += 1
                     emit(f"{source}: statistics unavailable for {record['path']}: {error}")
+                progress.advance()
 
             if len(entries) == len(collection["files"]):
                 cache["collections"][identifier] = {

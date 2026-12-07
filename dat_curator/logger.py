@@ -1,4 +1,43 @@
 from datetime import datetime
+from time import monotonic
+
+
+class FileProgress:
+    """Throttled, advisory file counts for synchronous disk-heavy work.
+
+    Small fast phases remain quiet. Large phases announce their start;
+    slow phases report completed work at most once every two seconds.
+    Reporting must not affect transaction correctness.
+    """
+    def __init__(self, emit, label, total=None):
+        self.emit = emit
+        self.label = label
+        self.total = total
+        self.current = 0
+        self.last_report = monotonic()
+        if total is not None and total >= 50:
+            self._report()
+
+    def _report(self):
+        if self.emit is None:
+            return
+        count = f"{self.current:,}"
+        if self.total is not None:
+            count += f"/{self.total:,}"
+        try:
+            self.emit(f"{self.label}: {count} files processed.")
+        except Exception:
+            # Observability must not turn a successful write into a failure.
+            pass
+
+    def advance(self):
+        self.current += 1
+        if self.emit is None:
+            return
+        now = monotonic()
+        if now - self.last_report >= 2:
+            self._report()
+            self.last_report = now
 
 
 class Logger:

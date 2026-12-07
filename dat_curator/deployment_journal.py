@@ -12,6 +12,8 @@ import re
 import stat
 import tempfile
 from pathlib import Path
+
+from .logger import FileProgress
 from contextlib import contextmanager
 
 from .archive_inspection import (
@@ -251,6 +253,7 @@ def create_transaction_journal(
     workspace,
     *,
     removals_approved=False,
+    emit=None,
 ):
     """Create a prepared journal, refusing to overwrite an existing one.
 
@@ -266,6 +269,7 @@ def create_transaction_journal(
         source,
         destination_root,
         workspace,
+        emit=emit,
     )
 
     journal = {
@@ -598,7 +602,7 @@ def new_transaction_workspace(project_root, source, destination_root):
         yield create_transaction_workspace(root, source)
 
 
-def prune_terminal_payloads(project_root, source, transaction, *, dry_run=True):
+def prune_terminal_payloads(project_root, source, transaction, *, dry_run=True, emit=None):
     """Verify or reclaim only journal-owned payloads in a terminal workspace.
 
     The caller must hold the project deployment lock for mutation.
@@ -667,6 +671,8 @@ def prune_terminal_payloads(project_root, source, transaction, *, dry_run=True):
     }
     files = []
     directories = []
+    # Historical workspaces may already have missing payloads; no invented total.
+    progress = FileProgress(emit, f"{source}: Checking transaction payloads")
 
     def verify(relative, record):
         checked_workspace()
@@ -705,6 +711,7 @@ def prune_terminal_payloads(project_root, source, transaction, *, dry_run=True):
                     target = f"{folder}/{relative}"
                     verify(target, records[relative])
                     files.append((target, records[relative]))
+                    progress.advance()
 
     def check_journal():
         checked_workspace()
@@ -723,11 +730,13 @@ def prune_terminal_payloads(project_root, source, transaction, *, dry_run=True):
 
     # All present payloads passed verification before the first mutation.
     # Recheck each file immediately before unlinking; never use rmtree.
+    progress = FileProgress(emit, f"{source}: Reclaiming transaction payloads", len(files))
     for relative, record in files:
         check_journal()
         target = verify(relative, record)
         check_journal()
         target.unlink()
+        progress.advance()
     for directory in sorted(directories, key=lambda p: len(p.parts), reverse=True):
         check_journal()
         checked_directory(directory).rmdir()

@@ -12,6 +12,7 @@ import shutil
 import tempfile
 from pathlib import Path
 
+from .logger import FileProgress
 from .deployment_manifest import (
     DeploymentManifestError,
     manifest_path,
@@ -118,21 +119,23 @@ def _transaction_progress(files):
     )
 
 
-def _inspect_journal_destination(journal, destination_root):
+def _inspect_journal_destination(journal, destination_root, *, emit=None):
     """Inspect all journalled destinations, retaining single-file results."""
     previous_files = flatten_collections(journal["existing_manifest"])
     proposed_files = flatten_collections(journal["proposed_manifest"])
 
-    files = [
-        _inspect_action(
+    progress = FileProgress(emit, f"{journal['source']}: Checking transaction destinations",
+                            len(journal["actions"]))
+    files = []
+    for action in journal["actions"]:
+        files.append(_inspect_action(
             journal["phase"],
             action,
             destination_root,
             previous_files,
             proposed_files,
-        )
-        for action in journal["actions"]
-    ]
+        ))
+        progress.advance()
 
     if len(files) == 1:
         return files[0]
@@ -322,9 +325,9 @@ def reconcile_transaction_recovery(
     )
 
 
-def _reconcile_journal(project_root, source, destination_root, journal):
+def _reconcile_journal(project_root, source, destination_root, journal, *, emit=None):
     """Reconcile an already loaded transaction journal."""
-    result = _inspect_journal_destination(journal, destination_root)
+    result = _inspect_journal_destination(journal, destination_root, emit=emit)
 
     location, manifest_state = _inspect_persistent_manifest(
         project_root, source, destination_root, journal
@@ -428,7 +431,7 @@ def _check_transaction_intent(project_root, source, root, workspace, journal,
         )
 
 
-def apply_transaction(project_root, source, destination_root, workspace):
+def apply_transaction(project_root, source, destination_root, workspace, *, emit=None):
     """Apply or resume a verified batch without persisting ownership.
 
     Caller must hold the project deployment lock throughout the lifecycle.
@@ -443,7 +446,7 @@ def apply_transaction(project_root, source, destination_root, workspace):
     require_directory(workspace)
 
     journal = load_transaction_journal(source, root, workspace)
-    result = _reconcile_journal(project_root, source, root, journal)
+    result = _reconcile_journal(project_root, source, root, journal, emit=emit)
 
     if journal["phase"] == "prepared":
         if result["reconciliation"] != "not_applied":
@@ -452,7 +455,7 @@ def apply_transaction(project_root, source, destination_root, workspace):
         journal = transition_transaction_journal(
             source, root, workspace, "prepared", "applying"
         )
-        result = _reconcile_journal(project_root, source, root, journal)
+        result = _reconcile_journal(project_root, source, root, journal, emit=emit)
 
     if journal["phase"] not in ("applying", "recovery_required"):
         raise DeploymentRecoveryError("Transaction cannot be applied in this phase.")
@@ -470,6 +473,7 @@ def apply_transaction(project_root, source, destination_root, workspace):
 
     # Verify all outstanding staging and required backups before changing
     # another DAT, including backups for operations already applied.
+    progress = FileProgress(emit, f"{source}: Verifying staged DATs and backups", len(files))
     for action, item in zip(journal["actions"], files):
         relative = action["path"]
         key = relative.casefold()
@@ -489,7 +493,9 @@ def apply_transaction(project_root, source, destination_root, workspace):
                 )
 
             pending.append(action)
+        progress.advance()
 
+    progress = FileProgress(emit, f"{source}: Applying DAT changes", len(pending))
     for action in pending:
         _check_transaction_intent(
             project_root, source, root, workspace, journal,
@@ -523,11 +529,12 @@ def apply_transaction(project_root, source, destination_root, workspace):
             )
         else:
             raise DeploymentRecoveryError("Unexpected pending operation.")
+        progress.advance()
 
     _check_transaction_intent(
         project_root, source, root, workspace, journal, ("original", "both")
     )
-    result = _reconcile_journal(project_root, source, root, journal)
+    result = _reconcile_journal(project_root, source, root, journal, emit=emit)
 
     if result["reconciliation"] not in ("ownership_pending", "consistent"):
         raise DeploymentRecoveryError("Deployment did not reach proposed state.")
@@ -540,6 +547,7 @@ def finalise_transaction(
     source,
     destination_root,
     workspace,
+    *, emit=None,
 ):
     """Persist verified ownership before marking a transaction committed.
 
@@ -559,7 +567,7 @@ def finalise_transaction(
     )
 
     result = _reconcile_journal(
-        project_root, source, destination_root, journal
+        project_root, source, destination_root, journal, emit=emit
     )
 
     if journal["phase"] == "committed":
@@ -604,7 +612,7 @@ def finalise_transaction(
     # Do not mark the journal committed merely because saving returned.
     # Verify the actual DAT and persistent ownership again.
     result = _reconcile_journal(
-        project_root, source, destination_root, journal
+        project_root, source, destination_root, journal, emit=emit
     )
 
     if (
@@ -964,7 +972,7 @@ def _reclaim_terminal_transaction(project_root, source, workspace, emit):
     """
     try:
         result = prune_terminal_payloads(
-            project_root, source, workspace.name, dry_run=False
+            project_root, source, workspace.name, dry_run=False, emit=emit
         )
         message = (
             f"{source}: reclaimed {result['bytes']:,} bytes of transaction payload; "
@@ -1021,11 +1029,14 @@ def deploy_zip_transaction(
         action["collection"] for action in actions
         if action["action"] in ("add", "replace")
     }
+    progress = FileProgress(logger.log, f"{source}: Staging and verifying DATs",
+                            sum(len(proposed["collections"][name]["files"]) for name in changed))
     for name in sorted(changed):
         zip_path, prefix = archives[name]
         records = proposed["collections"][name]["files"]
         if name in flat_dats and Path(zip_path).suffix.casefold() in (".dat", ".xml"):
             stage_plain_dat(zip_path, prefix, records, root, workspace)
+            progress.advance()
         else:
             stage_zip_files(
                 zip_path, prefix, records, root, workspace,
@@ -1033,19 +1044,23 @@ def deploy_zip_transaction(
                 dat_folder=(dat_folders or {}).get(name),
                 flat_dat=name in flat_dats,
                 flat_member=(flat_members or {}).get(name),
+                on_file=progress.advance,
             )
 
-    snapshot_owned_files(existing, actions, source, root, workspace)
+    progress = FileProgress(logger.log, f"{source}: Backing up owned DATs",
+                            sum(a["action"] in ("replace", "remove") for a in actions))
+    snapshot_owned_files(existing, actions, source, root, workspace,
+                         on_file=progress.advance)
     create_transaction_journal(
         existing, proposed, actions, source, root, workspace,
-        removals_approved=removals_approved,
+        removals_approved=removals_approved, emit=logger.log,
     )
     logger.report_progress(
         source=source, phase="deploying_dats", current=0, total=len(actions),
         message=f"Applying verified {source} transaction...",
     )
-    apply_transaction(project_root, source, root, workspace)
-    committed = finalise_transaction(project_root, source, root, workspace)
+    apply_transaction(project_root, source, root, workspace, emit=logger.log)
+    committed = finalise_transaction(project_root, source, root, workspace, emit=logger.log)
     logger.report_progress(
         source=source, phase="deploying_dats",
         current=len(actions), total=len(actions),

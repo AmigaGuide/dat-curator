@@ -8,6 +8,8 @@ This module never modifies DatRoot or the workspace.
 
 from pathlib import Path
 
+from .logger import FileProgress
+
 from .deployment_manifest import validate_manifest
 from .deployment_plan import (
     build_deployment_plan,
@@ -49,6 +51,7 @@ def verify_prepared_transaction(
     source,
     destination_root,
     workspace,
+    *, emit=None,
 ):
     """Revalidate a prepared transaction without changing any files.
 
@@ -90,6 +93,7 @@ def verify_prepared_transaction(
     old_files = flatten_collections(existing_manifest)
     new_files = flatten_collections(proposed_manifest)
 
+    progress = FileProgress(emit, f"{source}: Verifying prepared transaction", len(current_actions))
     for action in current_actions:
         relative_path = action["path"]
         key = relative_path.casefold()
@@ -135,5 +139,7 @@ def verify_prepared_transaction(
             raise DeploymentPreflightError(
                 f"Unsupported deployment action: {operation}"
             )
+
+        progress.advance()
 
     return current_actions

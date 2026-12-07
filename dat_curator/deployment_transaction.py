@@ -195,6 +195,7 @@ def stage_zip_files(
     destination_root,
     workspace,
     *, inner_file=None, dat_folder=None, flat_dat=False, flat_member=None,
+    on_file=None,
 ):
     """Stage and verify the explicitly selected ZIP contents."""
     workspace = check_workspace(destination_root, workspace)
@@ -239,6 +240,8 @@ def stage_zip_files(
 
                 with archive.open(member, "r") as source:
                     copy_verified(source, target, record)
+                if on_file is not None:
+                    on_file()
 
     except (OSError, zipfile.BadZipFile, RuntimeError,
             ArchiveInspectionError) as exc:
@@ -265,6 +268,7 @@ def snapshot_owned_files(
     source,
     destination_root,
     workspace,
+    *, on_file=None,
 ):
     """Preserve verified copies of files planned for replacement/removal.
 
@@ -327,5 +331,7 @@ def snapshot_owned_files(
             ) from exc
 
         snapshots.append(relative_path)
+        if on_file is not None:
+            on_file()
 
     return snapshots
