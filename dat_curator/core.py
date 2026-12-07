@@ -391,8 +391,25 @@ def get_batch_readiness():
     return enabled_sources, blockers
 
 
-def log_cli_review_notice(logger, result):
-    """Show the actionable outcome without changing persisted result metadata."""
+def log_cli_action_notice(logger, result):
+    """Show an actionable stop without changing persisted result metadata."""
+    if (
+        result.outcome == RESULT_DEPLOYMENT_FAILURE
+        and "Owned DAT removal requires safety.allow_datroot_cleanup." in result.details
+    ):
+        log_action_required(logger, f"{result.source_label} - DatRoot cleanup permission required", [
+            f"{result.source_label}: {result.outcome}",
+            result.message, *result.details,
+            "No DATs were deployed or removed by this blocked source. Acquired archives are retained.",
+            "Next action: If you want to permit removal of verified obsolete owned DATs,",
+            "set safety.allow_datroot_cleanup to true in config/config.yaml",
+            "or change the setting using python -m dat_curator setup.",
+            "Then run this source again (or rerun the batch).",
+            "If you do not want these removals, leave cleanup disabled.",
+            "This permission is independent of archive retention.",
+        ])
+        return True
+
     gate = SOURCES_DIR / f"{result.source_name}_changes.yaml"
     has_gate = gate.exists() or gate.is_symlink()
     if result.outcome != RESULT_REVIEW_REQUIRED and not (
@@ -578,7 +595,7 @@ def run_all_sources(logger, stop_event=None, progress_callback=None, *, cli=Fals
         logger.log("Batch outcome: Completed.")
 
     if cli and batch_outcome == BATCH_FAILED:
-        log_cli_review_notice(logger, results[-1])
+        log_cli_action_notice(logger, results[-1])
 
     return batch_result
 
@@ -730,7 +747,7 @@ def run_command(command, logger):
 
     if command in SOURCE_LABELS:
         result = run_source_command(command, logger)
-        if not log_cli_review_notice(logger, result):
+        if not log_cli_action_notice(logger, result):
             log_source_result(logger, result)
         return
 
