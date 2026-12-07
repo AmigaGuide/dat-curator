@@ -23,7 +23,7 @@ from .redump_deploy import (
 from .archive_inspection import zip_deployment_members, ArchiveInspectionError
 from .path_safety import validate_windows_parts
 from .utils import redump_archive_folder_name
-from .redump_options import read_redump_options
+from .redump_options import DEFAULTS as REDUMP_OPTION_DEFAULTS, read_redump_options
 from .yaml_utils import load_yaml, save_yaml_atomic
 from .result import (
     RESULT_COMPLETED,
@@ -595,7 +595,13 @@ def write_first_run_redump_yaml(
                 "Redump System DAT files, BIOS DAT files, "
                 "and optional CUE/SBI ZIP archives."
             ),
+            "companion_downloads": (
+                "Set download_cuesheets and download_sbi in settings "
+                "to true or false to choose which available companion "
+                "ZIP archives to acquire for selected Systems."
+            ),
         },
+        "settings": dict(REDUMP_OPTION_DEFAULTS),
         "download": {
             "systems": [],
             "bios": [],
@@ -628,12 +634,14 @@ status: "first_run_setup_required"
 message: >
   Redump has been scanned for the first time and redump.yaml has been created.
   All available platforms have been placed in the skip section by default.
-  Move any platforms you want into the download section, save redump.yaml,
-  then delete this file and run dat-curator again.
+  Move any platforms you want into the download section and review the
+  CUE/SBI preferences under settings. Save redump.yaml, then delete this
+  file and run dat-curator again.
 
 required_action:
   - "Review config/sources/redump.yaml"
   - "Move wanted platforms from skip to download"
+  - "Review settings.download_cuesheets and settings.download_sbi"
   - "Save config/sources/redump.yaml"
   - "Delete config/sources/redump_changes.yaml"
   - "Run dat-curator again"
@@ -2170,6 +2178,7 @@ def initialise_redump_first_run(sources_dir, cache_dir, state_dir, logger):
         print("Next step:")
         print("  Edit config/sources/redump.yaml")
         print("  Move wanted Systems or BIOS entries from skip to download")
+        print("  Review settings.download_cuesheets and settings.download_sbi")
         print("  Delete config/sources/redump_changes.yaml")
         print("  Run dat-curator again")
         return SourceResult(
