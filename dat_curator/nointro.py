@@ -836,6 +836,18 @@ def write_grouped_yaml_list(lines, heading, grouped, write_heading=True):
                 lines[-1] += " []"
 
 
+def ensure_supplemental_placeholders(download, skip, destinations):
+    """Keep known supplemental categories available for manual YAML editing."""
+    for mapping in (download, skip):
+        supplemental = mapping.setdefault(SPECIAL_DATABASE_SECTION, {})
+        for category in SPECIAL_TO_LOVE_PACK_CATEGORY:
+            supplemental.setdefault(category, [])
+
+    supplemental = destinations.setdefault(SPECIAL_DATABASE_SECTION, {})
+    for category in SPECIAL_TO_LOVE_PACK_CATEGORY:
+        supplemental.setdefault(category, category)
+
+
 def write_first_run_nointro_yaml(nointro_yaml, entries):
     available = sort_grouped_sections(
         grouped_sections(entries, include_available=True)
@@ -846,6 +858,7 @@ def write_first_run_nointro_yaml(nointro_yaml, entries):
 
     download_template = empty_grouped_template(available)
     destination_template = destination_template_from_grouped(available)
+    ensure_supplemental_placeholders(download_template, available, destination_template)
 
     lines = [
         "# dat-curator No-Intro configuration",
@@ -904,7 +917,8 @@ def write_first_run_nointro_yaml(nointro_yaml, entries):
         "",
         "    Categories mirror the Love Pack ZIP structure where possible.",
         "    DAT-o-MATIC-only entries appear under their original",
-        "    subcategory names.",
+        "    subcategory names. Known supplemental categories are included",
+        "    even when supplemental checking is disabled.",
         "",
     ])
 

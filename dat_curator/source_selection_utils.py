@@ -170,6 +170,20 @@ def load_source_selection_tree(source_name):
         selected=False,
     )
 
+    if source_name == "nointro":
+        from .nointro import SPECIAL_DATABASE_SECTION
+
+        # Empty YAML placeholders are useful to CLI users, but must not
+        # appear as selectable collections or inflate GUI group counts.
+        supplemental = merged_tree.get(SPECIAL_DATABASE_SECTION)
+        if supplemental and supplemental["type"] == "category":
+            children = supplemental["children"]
+            for label, node in list(children.items()):
+                if node["type"] == "category" and not node["children"]:
+                    del children[label]
+            if not children:
+                del merged_tree[SPECIAL_DATABASE_SECTION]
+
     return {
         "source": source_name,
         "tree": mapping_to_nodes(merged_tree),
@@ -324,6 +338,13 @@ def save_source_selection_tree(source_name, tree):
 
         if skip_branch is not None:
             new_skip[node["label"]] = skip_branch
+
+    if source_name == "nointro":
+        from .nointro import ensure_supplemental_placeholders
+
+        ensure_supplemental_placeholders(
+            new_download, new_skip, config.setdefault("destinations", {}),
+        )
 
     config["download"] = new_download
     config["skip"] = new_skip
