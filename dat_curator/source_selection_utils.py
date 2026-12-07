@@ -333,6 +333,12 @@ def save_source_selection_tree(source_name, tree):
         download_branch = build_selection_branch(node, selected=True)
         skip_branch = build_selection_branch(node, selected=False)
 
+        # Keep mapping category headings usable for manual CLI selection,
+        # even when all DATs in a category have the same selection state.
+        if source_name in ("mame", "hbmame", "mameref", "nonmame"):
+            download_branch = keep_mapping_categories(node, download_branch)
+            skip_branch = keep_mapping_categories(node, skip_branch)
+
         if download_branch is not None:
             new_download[node["label"]] = download_branch
 
@@ -352,6 +358,22 @@ def save_source_selection_tree(source_name, tree):
     save_yaml_atomic(source_yaml, config)
 
     return True
+
+
+def keep_mapping_categories(node, branch):
+    """Retain empty mapping categories and subcategories, never empty DAT entries."""
+    if node["type"] != "category":
+        return branch
+    if branch is None:
+        branch = {}
+    if not isinstance(branch, dict):
+        return branch
+
+    for child in node.get("children", []):
+        if child["type"] == "category":
+            label = child["label"]
+            branch[label] = keep_mapping_categories(child, branch.get(label))
+    return branch
 
 
 def extract_metadata(section):

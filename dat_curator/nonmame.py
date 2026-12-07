@@ -352,6 +352,9 @@ def write_grouped_yaml_mapping(lines, heading, grouped, write_heading=True):
         return
 
     for category, items in grouped.items():
+        if not items:
+            lines.append(f"  {yaml_quote(category)}: {{}}")
+            continue
         lines.append(f"  {yaml_quote(category)}:")
 
         for name, destination in items.items():
@@ -384,12 +387,14 @@ def write_first_run_nonmame_yaml(path, inventory):
         "download:",
         "  guidance_notes: >",
         "    NonMAME DAT entries listed here will be downloaded and deployed.",
-        "    On first run this section is empty. Move wanted DAT entries",
-        "    here from skip.",
+        "    Empty category mappings are provided for convenience.",
+        "    Move wanted DAT entries from skip into matching categories.",
+        "    Remove the {} when adding entries; use {} for empty mappings.",
         "",
     ]
 
-    write_grouped_yaml_mapping(lines, "download", {}, write_heading=False)
+    download_template = {category: {} for category in skip_template}
+    write_grouped_yaml_mapping(lines, "download", download_template, write_heading=False)
 
     lines.extend([
         "",

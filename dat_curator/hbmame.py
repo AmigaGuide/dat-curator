@@ -445,6 +445,9 @@ def write_grouped_yaml_mapping(lines, heading, grouped, write_heading=True):
         return
 
     for category, subsections in grouped.items():
+        if not subsections or (set(subsections) == {None} and not subsections[None]):
+            lines.append(f"  {yaml_quote(category)}: {{}}")
+            continue
         lines.append(f"  {yaml_quote(category)}:")
 
         for subsection, items in subsections.items():
@@ -455,6 +458,9 @@ def write_grouped_yaml_mapping(lines, heading, grouped, write_heading=True):
                     )
                 continue
 
+            if not items:
+                lines.append(f"    {yaml_quote(subsection)}: {{}}")
+                continue
             lines.append(f"    {yaml_quote(subsection)}:")
 
             for name, destination in items.items():
@@ -563,12 +569,17 @@ def write_first_run_hbmame_yaml(path, inventory, strip_versions):
         "download:",
         "  guidance_notes: >",
         "    HBMAME DAT entries listed here will be downloaded and deployed.",
-        "    On first run this section is empty. Move wanted DAT entries",
-        "    here from skip.",
+        "    Empty category mappings are provided for convenience.",
+        "    Move wanted DAT entries from skip into matching categories.",
+        "    Remove the {} when adding entries; use {} for empty mappings.",
         "",
     ]
 
-    write_grouped_yaml_mapping(lines, "download", {}, write_heading=False)
+    download_template = {
+        category: {subsection: {} for subsection in subsections}
+        for category, subsections in skip_template.items()
+    }
+    write_grouped_yaml_mapping(lines, "download", download_template, write_heading=False)
 
     lines.extend([
         "",
