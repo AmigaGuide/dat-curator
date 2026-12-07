@@ -63,13 +63,19 @@ def main():
     from .core import run_command
     from .logger import Logger
 
-    if args.command != "gui":
+    if args.command not in ("gui", "review"):
         ensure_folders()
 
     logger = Logger(LOGS_DIR)
     logger.log(f"dat-curator v{__version__} started.")
 
     try:
+        if args.command == "review":
+            from .cli_review import run_inventory_review
+
+            if not run_inventory_review(PROJECT_ROOT, args.source, emit=logger.log):
+                raise SystemExit(1)
+            return
         run_command(args.command, logger)
 
     except KeyboardInterrupt:

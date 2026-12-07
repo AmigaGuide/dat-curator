@@ -138,7 +138,7 @@ def nointro_download_removals(gate, config):
     selected = set()
 
     for section, subcategory, name in removed:
-        group = download.get(section, [])
+        group = download.get(section, {} if subcategory else [])
 
         if subcategory:
             if not isinstance(group, dict):
@@ -247,12 +247,12 @@ def complete_nointro_review(
             groups = []
 
             for mapping in (download, skip):
-                group = mapping.get(section)
+                group = mapping.get(section, {} if subcategory else [])
 
                 if subcategory:
                     if not isinstance(group, dict):
                         return False
-                    group = group.get(subcategory)
+                    group = group.get(subcategory, [])
 
                 if not isinstance(group, list):
                     return False

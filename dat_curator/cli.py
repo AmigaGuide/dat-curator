@@ -35,6 +35,11 @@ def build_parser():
         help="Explicitly accept DAT-o-MATIC Terms for No-Intro access.",
     )
 
+    review = subparsers.add_parser(
+        "review", help="Interactively reconcile a later No-Intro or Redump inventory review.",
+    )
+    review.add_argument("source", choices=("nointro", "redump"))
+
     subparsers.add_parser(
         "mame",
         help="Check/download MAME DAT content and deploy to configured folders.",

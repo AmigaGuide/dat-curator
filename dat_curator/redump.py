@@ -24,7 +24,7 @@ from .archive_inspection import zip_deployment_members, ArchiveInspectionError
 from .path_safety import validate_windows_parts
 from .utils import redump_archive_folder_name
 from .redump_options import read_redump_options
-from .yaml_utils import load_yaml
+from .yaml_utils import load_yaml, save_yaml_atomic
 from .result import (
     RESULT_COMPLETED,
     RESULT_CONFIG_FAILURE,
@@ -1629,9 +1629,9 @@ def write_redump_inventory_changes_gate(path, changes):
     lines.append("\nrequired_action:\n")
     lines.append('  - "Review config/sources/redump_changes.yaml"\n')
     lines.append(
-        '  - "Reconcile the reported changes in config/sources/redump.yaml"\n'
+        '  - "Run python -m dat_curator review redump or use the GUI"\n'
     )
-    lines.append('  - "Delete config/sources/redump_changes.yaml"\n')
+    lines.append('  - "Do not delete this later review gate manually"\n')
     lines.append('  - "Run dat-curator again"\n')
 
     path.write_text("".join(lines), encoding="utf-8")
@@ -1710,7 +1710,7 @@ def redump_graveyard_destination(graveyard_root, archive_folder_name):
     """Return a non-conflicting graveyard destination folder."""
     destination = graveyard_root / archive_folder_name
 
-    if not destination.exists():
+    if not destination.exists() and not destination.is_symlink():
         return destination
 
     timestamp = time.strftime("%Y%m%d_%H%M%S")
@@ -1718,7 +1718,7 @@ def redump_graveyard_destination(graveyard_root, archive_folder_name):
 
     counter = 2
 
-    while destination.exists():
+    while destination.exists() or destination.is_symlink():
         destination = graveyard_root / (
             f"{archive_folder_name}__{timestamp}_{counter}"
         )
@@ -1731,12 +1731,14 @@ def reconcile_redump_added_entries(
     redump_yaml,
     redump_changes,
     selected_additions=None,
+    unavailable_additions=None,
 ):
-    """Reconcile newly discovered Redump entries into download or skip."""
+    """Reconcile new entries into download, skip or unavailable."""
     if not redump_yaml.exists() or not redump_changes.exists():
         return False
 
     selected_additions = selected_additions or {}
+    unavailable_additions = unavailable_additions or {}
 
     with redump_changes.open("r", encoding="utf-8") as file:
         gate = yaml.safe_load(file) or {}
@@ -1779,7 +1781,9 @@ def reconcile_redump_added_entries(
             if entry in existing_entries:
                 continue
 
-            if entry in selected:
+            if entry in unavailable_additions.get(group_name, ()):
+                unavailable.append(entry)
+            elif entry in selected:
                 download.append(entry)
             else:
                 skip.append(entry)
@@ -1789,17 +1793,12 @@ def reconcile_redump_added_entries(
 
         download.sort(key=str.casefold)
         skip.sort(key=str.casefold)
+        unavailable.sort(key=str.casefold)
 
     if not changed:
         return False
 
-    with redump_yaml.open("w", encoding="utf-8") as file:
-        yaml.safe_dump(
-            config,
-            file,
-            sort_keys=False,
-            allow_unicode=True,
-        )
+    save_yaml_atomic(redump_yaml, config)
 
     return True
 
@@ -1894,13 +1893,7 @@ def reconcile_redump_removed_entries(
             )
             entries.sort(key=str.casefold)
 
-    with redump_yaml.open("w", encoding="utf-8") as file:
-        yaml.safe_dump(
-            config,
-            file,
-            sort_keys=False,
-            allow_unicode=True,
-        )
+    save_yaml_atomic(redump_yaml, config)
 
     return True
 
@@ -1961,10 +1954,18 @@ def complete_redump_review(
         if group_changes.get("download_types_changed"):
             return False
 
+    unavailable_additions = {
+        group: {
+            name for name in expected_changes[group]["added"]
+            if not pending_inventory[group][name].get("available", {}).get(kind, {}).get("url")
+        }
+        for group, kind in (("systems", "datfile"), ("bios", "bios_datfile"))
+    }
     reconcile_redump_added_entries(
         redump_yaml,
         redump_changes,
         selected_additions=selected_additions,
+        unavailable_additions=unavailable_additions,
     )
 
     reconcile_redump_removed_entries(
@@ -2082,7 +2083,11 @@ def initialise_redump_first_run(sources_dir, cache_dir, state_dir, logger):
 
     if redump_changes.exists():
         logger.log("Redump changes gate detected.")
-        logger.log(f"Review and delete this file before running again: {redump_changes}")
+        if redump_pending_state.exists():
+            logger.log("Run python -m dat_curator review redump or use the GUI.")
+            logger.log("Do not delete this later review gate manually.")
+        else:
+            logger.log(f"Review and delete this file before running again: {redump_changes}")
         return SourceResult(
             source_name="redump",
             source_label="Redump",
@@ -2226,14 +2231,15 @@ def initialise_redump_first_run(sources_dir, cache_dir, state_dir, logger):
             print("Redump inventory changes detected.")
             print(f"Details written to: {redump_changes}")
             print()
-            print("Review redump_changes.yaml, update redump.yaml if needed,")
-            print("delete redump_changes.yaml, then run dat-curator again.")
+            print("Run python -m dat_curator review redump or use the GUI.")
+            print("Do not delete this later review gate manually.")
             return SourceResult(
                 source_name="redump",
                 source_label="Redump",
                 outcome=RESULT_REVIEW_REQUIRED,
                 message="Redump inventory changes require review.",
-                details=[str(redump_changes)],
+                details=[str(redump_changes),
+                         "Run python -m dat_curator review redump or use the GUI."],
             )
 
         inventory = new_inventory

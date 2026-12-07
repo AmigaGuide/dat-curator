@@ -353,8 +353,10 @@ def write_nointro_changes_yaml(changes_yaml, previous_summary, current_summary):
         "# The combined No-Intro inventory has changed.",
         "# DAT counts include both Love Pack and supplemental DATs.",
         "# The Love Pack filename may be the same if supplemental DATs changed.",
-        "# Review this file, update config/sources/nointro.yaml if needed,",
-        "# then delete this file and run dat-curator again.",
+        "# Review these changes with python -m dat_curator review nointro",
+        "# or the GUI. Do not manually delete this later review gate.",
+        "# The review command updates selections and records retirement approvals.",
+        "# Run No-Intro again after successful reconciliation.",
         "",
         "previous_love_pack:",
         f"  {yaml_quote(previous_summary.get('love_pack') or 'none')}",
@@ -1140,7 +1142,13 @@ def run_nointro(logger, sources_dir, state_dir, project_root):
     )
 
     if changes_yaml.exists() or changes_yaml.is_symlink():
-        message = f"Review and delete this file before running again: {changes_yaml}"
+        if pending_inventory_json.exists():
+            message = (
+                f"Review required: {changes_yaml}. "
+                "Run python -m dat_curator review nointro or use the GUI."
+            )
+        else:
+            message = f"Review and delete this file before running again: {changes_yaml}"
 
         logger.log("No-Intro changes gate detected.")
         logger.log(message)
@@ -1171,7 +1179,8 @@ def run_nointro(logger, sources_dir, state_dir, project_root):
             write_nointro_changes_yaml(changes_yaml, current["summary"], pending["summary"])
             return SourceResult("nointro", "No-Intro", RESULT_REVIEW_REQUIRED,
                                 "Retired No-Intro entries require explicit review approval.",
-                                [str(changes_yaml)])
+                                [str(changes_yaml),
+                                 "Run python -m dat_curator review nointro or use the GUI."])
         pending_inventory_json.replace(inventory_json)
         logger.log(f"Accepted pending No-Intro inventory: {inventory_json}")
 
@@ -1488,6 +1497,8 @@ def run_nointro(logger, sources_dir, state_dir, project_root):
                     f"Added platforms: {added_count}",
                     f"Removed platforms: {removed_count}",
                     f"Review file: {changes_yaml}",
+                    "Run python -m dat_curator review nointro or use the GUI.",
+                    "Do not delete this later review gate manually.",
                 ],
             )
 
