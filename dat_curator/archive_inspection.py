@@ -9,6 +9,8 @@ import stat
 import zipfile
 from pathlib import Path
 
+from .logger import ByteProgress
+
 from .path_safety import PathSafetyError
 from .path_safety import validate_windows_parts as check_windows_parts
 
@@ -70,10 +72,11 @@ def validate_zip_member(member):
     return parts
 
 
-def hash_zip_member(archive, member):
+def hash_zip_member(archive, member, *, emit=None):
     """Calculate an uncompressed member's size and SHA-256."""
     digest = hashlib.sha256()
     size = 0
+    progress = ByteProgress(emit, f"Inspecting archive member ({member.filename})", member.file_size)
 
     with archive.open(member, "r") as stream:
         while True:
@@ -84,6 +87,7 @@ def hash_zip_member(archive, member):
 
             digest.update(block)
             size += len(block)
+            progress.advance(len(block))
 
     if size != member.file_size:
         raise ArchiveInspectionError(

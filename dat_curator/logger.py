@@ -40,6 +40,40 @@ class FileProgress:
             self.last_report = now
 
 
+class ByteProgress:
+    """Report real streamed byte counts for slow individual large files.
+
+    No extra timing or log output for ordinary small DATs. The count
+    describes bytes processed, not successful final integrity validation.
+    """
+    def __init__(self, emit, label, total, *, announce=False):
+        self.emit = emit if total >= 16 * 1024 * 1024 else None
+        self.label = label
+        self.total = total
+        self.current = 0
+        if self.emit is not None:
+            self.last_report = monotonic()
+            if announce:
+                self._report()
+
+    def _report(self):
+        mib = 1024 * 1024
+        try:
+            self.emit(f"{self.label}: {self.current / mib:,.1f}/"
+                      f"{self.total / mib:,.1f} MiB processed.")
+        except Exception:
+            pass
+
+    def advance(self, size):
+        if self.emit is None:
+            return
+        self.current += size
+        now = monotonic()
+        if now - self.last_report >= 2:
+            self._report()
+            self.last_report = now
+
+
 class Logger:
     def __init__(self, logs_dir):
         logs_dir.mkdir(parents=True, exist_ok=True)

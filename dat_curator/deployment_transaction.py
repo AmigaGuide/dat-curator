@@ -11,6 +11,8 @@ import zipfile
 from contextlib import contextmanager
 from pathlib import Path
 
+from .logger import ByteProgress
+
 from .archive_inspection import (
     ArchiveInspectionError,
     validate_deployment_paths,
@@ -146,11 +148,12 @@ def deployment_lock(project_root, destination_root):
         yield root
 
 
-def copy_verified(source, destination, expected):
+def copy_verified(source, destination, expected, *, emit=None, description="Copying DAT"):
     """Copy a stream to a new file, verifying size and SHA-256."""
     digest = hashlib.sha256()
     size = 0
     created = False
+    progress = ByteProgress(emit, f"{description} ({destination.name})", expected["size"])
 
     destination.parent.mkdir(parents=True, exist_ok=True)
 
@@ -172,6 +175,7 @@ def copy_verified(source, destination, expected):
 
                 digest.update(block)
                 output.write(block)
+                progress.advance(len(block))
 
         if (
             size != expected["size"]
@@ -195,7 +199,7 @@ def stage_zip_files(
     destination_root,
     workspace,
     *, inner_file=None, dat_folder=None, flat_dat=False, flat_member=None,
-    on_file=None,
+    on_file=None, emit=None,
 ):
     """Stage and verify the explicitly selected ZIP contents."""
     workspace = check_workspace(destination_root, workspace)
@@ -239,7 +243,7 @@ def stage_zip_files(
                 )
 
                 with archive.open(member, "r") as source:
-                    copy_verified(source, target, record)
+                    copy_verified(source, target, record, emit=emit, description="Staging DAT")
                 if on_file is not None:
                     on_file()
 
@@ -250,7 +254,7 @@ def stage_zip_files(
         ) from exc
 
 
-def stage_plain_dat(source_path, destination_prefix, expected_records, destination_root, workspace):
+def stage_plain_dat(source_path, destination_prefix, expected_records, destination_root, workspace, *, emit=None):
     """Stage a single uncompressed DAT with its verified destination identity."""
     workspace = check_workspace(destination_root, workspace)
     parts = validate_destination(destination_prefix) + [Path(source_path).name]
@@ -259,7 +263,8 @@ def stage_plain_dat(source_path, destination_prefix, expected_records, destinati
     if len(expected_records) != 1 or expected_records[0]["path"] != relative:
         raise TransactionPreparationError("Plain DAT differs from proposed manifest.")
     with Path(source_path).open("rb") as source:
-        copy_verified(source, workspace / "staged" / Path(*parts), expected_records[0])
+        copy_verified(source, workspace / "staged" / Path(*parts), expected_records[0],
+                      emit=emit, description="Staging DAT")
 
 
 def snapshot_owned_files(
@@ -268,7 +273,7 @@ def snapshot_owned_files(
     source,
     destination_root,
     workspace,
-    *, on_file=None,
+    *, on_file=None, emit=None,
 ):
     """Preserve verified copies of files planned for replacement/removal.
 
@@ -324,7 +329,7 @@ def snapshot_owned_files(
 
         try:
             with source_path.open("rb") as original:
-                copy_verified(original, target, record)
+                copy_verified(original, target, record, emit=emit, description="Backing up DAT")
         except OSError as exc:
             raise TransactionPreparationError(
                 f"Unable to snapshot {relative_path}: {exc}"

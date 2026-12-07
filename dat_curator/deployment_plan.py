@@ -5,6 +5,8 @@ import os
 import stat
 from pathlib import Path
 
+from .logger import ByteProgress
+
 from .deployment_manifest import (
     validate_manifest,
 )
@@ -13,13 +15,15 @@ from .deployment_manifest import (
 REPARSE_POINT = 0x400
 
 
-def file_sha256(path):
+def file_sha256(path, *, on_bytes=None):
     """Calculate a file's SHA-256 without loading it all into memory."""
     digest = hashlib.sha256()
 
     with path.open("rb") as file:
         for chunk in iter(lambda: file.read(1024 * 1024), b""):
             digest.update(chunk)
+            if on_bytes is not None:
+                on_bytes(len(chunk))
 
     return digest.hexdigest()
 
@@ -65,12 +69,13 @@ def file_location(root, relative_path):
     raise AssertionError("Unreachable file-location state.")
 
 
-def matches_record(path, record):
+def matches_record(path, record, *, emit=None, description="Verifying DAT"):
     """Check that an existing file matches its ownership record."""
     if path.stat().st_size != record["size"]:
         return False
 
-    return file_sha256(path).casefold() == record["sha256"].casefold()
+    progress = ByteProgress(emit, f"{description} ({path.name})", record["size"])
+    return file_sha256(path, on_bytes=progress.advance).casefold() == record["sha256"].casefold()
 
 
 def flatten_collections(manifest):

@@ -22,14 +22,14 @@ from .deployment_manifest import (
 from .deployment_plan import file_location
 from .deployment_transaction import deployment_lock, require_transaction_directory
 from .yaml_utils import load_yaml
-from .logger import FileProgress
+from .logger import FileProgress, ByteProgress
 
 
 class DatStatisticsError(ValueError):
     """A DAT cannot be reliably interpreted by this statistics parser."""
 
 
-def parse_dat_statistics(stream):
+def parse_dat_statistics(stream, *, on_bytes=None):
     """Parse a binary DAT stream without materialising a full document.
 
     Supports Logiqx datafile, MAME machine and MAME software-list XML,
@@ -111,6 +111,9 @@ def parse_dat_statistics(stream):
             result["size"] += len(block)
             digest.update(block)
             yield block
+            # The consumer has now processed this block, not merely read it.
+            if on_bytes is not None:
+                on_bytes(len(block))
 
     # Retain the initial bytes, including any BOM, for the selected parser.
     # A short read is not necessarily EOF.
@@ -561,8 +564,12 @@ def refresh_source_statistics(project, source, emit=print):
                             raise DatStatisticsError(f"Owned DAT is {location}.")
                         if path.stat().st_size != record["size"]:
                             raise DatStatisticsError("Owned DAT size differs from manifest.")
+                        byte_progress = ByteProgress(
+                            emit, f"{source}: Parsing DAT statistics ({path.name})",
+                            record["size"], announce=True,
+                        )
                         with path.open("rb") as stream:
-                            stats = parse_dat_statistics(stream)
+                            stats = parse_dat_statistics(stream, on_bytes=byte_progress.advance)
                         if _identity(stats) != identity:
                             raise DatStatisticsError("Owned DAT content differs from manifest.")
                         index[identity] = stats

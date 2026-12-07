@@ -24,7 +24,7 @@ class DeploymentPreflightError(Exception):
     """Raised when a prepared deployment cannot safely proceed."""
 
 
-def require_matching_file(root, relative_path, record, description):
+def require_matching_file(root, relative_path, record, description, *, emit=None):
     """Require an ordinary file matching the expected size and hash."""
     status, path = file_location(root, relative_path)
 
@@ -34,7 +34,7 @@ def require_matching_file(root, relative_path, record, description):
         )
 
     try:
-        if not matches_record(path, record):
+        if not matches_record(path, record, emit=emit, description=f"Verifying {description}"):
             raise DeploymentPreflightError(
                 f"{description} has changed: {relative_path}"
             )
@@ -111,7 +111,7 @@ def verify_prepared_transaction(
                 workspace / "staged",
                 relative_path,
                 proposed["record"],
-                "Staged DAT",
+                "Staged DAT", emit=emit,
             )
 
         if operation in ("replace", "remove"):
@@ -126,7 +126,7 @@ def verify_prepared_transaction(
                 workspace / "backups",
                 relative_path,
                 previous["record"],
-                "Recovery snapshot",
+                "Recovery snapshot", emit=emit,
             )
 
         if operation not in (

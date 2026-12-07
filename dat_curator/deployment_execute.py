@@ -12,6 +12,8 @@ import stat
 import tempfile
 from pathlib import Path
 
+from .logger import ByteProgress
+
 from .deployment_manifest import validate_manifest
 from .deployment_plan import (
     file_location,
@@ -167,7 +169,7 @@ def apply_single_addition(
 
 
 def apply_verified_addition(
-    relative_path, record, root, workspace, *, from_backup=False
+    relative_path, record, root, workspace, *, from_backup=False, emit=None
 ):
     """Create an absent destination from verified staging or recovery data."""
     root = Path(root)
@@ -189,7 +191,7 @@ def apply_verified_addition(
 
     if from_backup:
         require_matching_file(
-            workspace, f"backups/{relative_path}", record, "Recovery snapshot"
+            workspace, f"backups/{relative_path}", record, "Recovery snapshot", emit=emit
         )
 
     # Verify that the destination is still absent.
@@ -217,7 +219,7 @@ def apply_verified_addition(
 
     try:
         with source_path.open("rb") as source_file:
-            copy_verified(source_file, destination, record)
+            copy_verified(source_file, destination, record, emit=emit, description="Adding DAT")
 
     except (OSError, ValueError) as exc:
         raise DeploymentExecutionError(
@@ -227,7 +229,7 @@ def apply_verified_addition(
     # Confirm the newly written destination is still ordinary.
     status, deployed = file_location(root, relative_path)
 
-    if status != "file" or not matches_record(deployed, record):
+    if status != "file" or not matches_record(deployed, record, emit=emit):
         raise DeploymentExecutionError(
             f"Unexpected destination state after addition: {relative_path}"
         )
@@ -298,7 +300,7 @@ def apply_single_replacement(
     )
 
 
-def apply_verified_replacement(relative_path, previous, proposed, root, workspace):
+def apply_verified_replacement(relative_path, previous, proposed, root, workspace, *, emit=None):
     """Apply one validated and preflighted replacement under exclusive access."""
     root = Path(root)
     workspace = check_workspace(root, workspace)
@@ -308,7 +310,7 @@ def apply_verified_replacement(relative_path, previous, proposed, root, workspac
         raise DeploymentExecutionError("Replacement record path differs.")
 
     require_matching_file(
-        workspace, f"backups/{relative_path}", previous, "Recovery snapshot"
+        workspace, f"backups/{relative_path}", previous, "Recovery snapshot", emit=emit
     )
 
     status, destination = file_location(root, relative_path)
@@ -327,7 +329,7 @@ def apply_verified_replacement(relative_path, previous, proposed, root, workspac
 
     # Revalidate the original immediately before preparing a replacement.
     try:
-        if not matches_record(destination, previous):
+        if not matches_record(destination, previous, emit=emit):
             raise DeploymentExecutionError(
                 f"Owned destination has changed: {relative_path}"
             )
@@ -350,6 +352,7 @@ def apply_verified_replacement(relative_path, previous, proposed, root, workspac
 
         digest = hashlib.sha256()
         size = 0
+        progress = ByteProgress(emit, f"Preparing replacement ({destination.name})", proposed["size"])
 
         with os.fdopen(descriptor, "wb") as output:
             with staged.open("rb") as source_file:
@@ -369,6 +372,7 @@ def apply_verified_replacement(relative_path, previous, proposed, root, workspac
 
                     digest.update(block)
                     output.write(block)
+                    progress.advance(len(block))
 
             output.flush()
             os.fsync(output.fileno())
@@ -384,10 +388,10 @@ def apply_verified_replacement(relative_path, previous, proposed, root, workspac
 
         # Recheck this operation, not the original full deployment plan.
         require_matching_file(
-            workspace, f"staged/{relative_path}", proposed, "Staged DAT"
+            workspace, f"staged/{relative_path}", proposed, "Staged DAT", emit=emit
         )
         require_matching_file(
-            workspace, f"backups/{relative_path}", previous, "Recovery snapshot"
+            workspace, f"backups/{relative_path}", previous, "Recovery snapshot", emit=emit
         )
 
         status, current_destination = file_location(
@@ -399,7 +403,7 @@ def apply_verified_replacement(relative_path, previous, proposed, root, workspac
                 f"Destination changed before replacement: {relative_path}"
             )
 
-        if not matches_record(current_destination, previous):
+        if not matches_record(current_destination, previous, emit=emit):
             raise DeploymentExecutionError(
                 f"Destination content changed: {relative_path}"
             )
@@ -425,7 +429,7 @@ def apply_verified_replacement(relative_path, previous, proposed, root, workspac
     }
 
 
-def apply_verified_removal(relative_path, previous, root, workspace):
+def apply_verified_removal(relative_path, previous, root, workspace, *, emit=None):
     """Remove one preflighted, previously owned DAT under exclusive access.
 
     Caller must validate the approved journal and hold the deployment lock.
@@ -440,13 +444,13 @@ def apply_verified_removal(relative_path, previous, root, workspace):
         raise DeploymentExecutionError("Removal record path differs.")
 
     require_matching_file(
-        workspace, f"backups/{relative_path}", previous, "Recovery snapshot"
+        workspace, f"backups/{relative_path}", previous, "Recovery snapshot", emit=emit
     )
 
     try:
         status, destination = file_location(root, relative_path)
 
-        if status != "file" or not matches_record(destination, previous):
+        if status != "file" or not matches_record(destination, previous, emit=emit):
             raise DeploymentExecutionError(
                 f"Owned destination missing, unsafe or changed: {relative_path}"
             )

@@ -133,7 +133,7 @@ def _inspect_journal_destination(journal, destination_root, *, emit=None):
             action,
             destination_root,
             previous_files,
-            proposed_files,
+            proposed_files, emit=emit,
         ))
         progress.advance()
 
@@ -167,6 +167,7 @@ def _inspect_action(
     destination_root,
     previous_files,
     proposed_files,
+    *, emit=None,
 ):
     """Classify one destination against its journalled file records."""
     relative_path = action["path"]
@@ -230,13 +231,13 @@ def _inspect_action(
         if old_record is not None:
             result["matches_original"] = matches_record(
                 destination,
-                old_record,
+                old_record, emit=emit, description="Checking original DAT",
             )
 
         if new_record is not None:
             result["matches_proposed"] = matches_record(
                 destination,
-                new_record,
+                new_record, emit=emit, description="Checking proposed DAT",
             )
 
     except OSError:
@@ -482,14 +483,14 @@ def apply_transaction(project_root, source, destination_root, workspace, *, emit
         if action["action"] in ("replace", "remove"):
             require_matching_file(
                 workspace, f"backups/{relative}",
-                old_files[key]["record"], "Recovery snapshot",
+                old_files[key]["record"], "Recovery snapshot", emit=emit,
             )
 
         if not after:
             if action["action"] in ("add", "replace"):
                 require_matching_file(
                     workspace, f"staged/{relative}",
-                    new_files[key]["record"], "Staged DAT",
+                    new_files[key]["record"], "Staged DAT", emit=emit,
                 )
 
             pending.append(action)
@@ -502,7 +503,7 @@ def apply_transaction(project_root, source, destination_root, workspace, *, emit
             ("original", "both"),
         )
         item = _inspect_action(
-            journal["phase"], action, root, old_files, new_files
+            journal["phase"], action, root, old_files, new_files, emit=emit
         )
         before, after = _file_progress(item)
 
@@ -516,16 +517,16 @@ def apply_transaction(project_root, source, destination_root, workspace, *, emit
 
         if action["action"] == "add":
             apply_verified_addition(
-                relative, new_files[key]["record"], root, workspace
+                relative, new_files[key]["record"], root, workspace, emit=emit
             )
         elif action["action"] == "replace":
             apply_verified_replacement(
                 relative, old_files[key]["record"],
-                new_files[key]["record"], root, workspace
+                new_files[key]["record"], root, workspace, emit=emit
             )
         elif action["action"] == "remove":
             apply_verified_removal(
-                relative, old_files[key]["record"], root, workspace
+                relative, old_files[key]["record"], root, workspace, emit=emit
             )
         else:
             raise DeploymentRecoveryError("Unexpected pending operation.")
@@ -1035,7 +1036,7 @@ def deploy_zip_transaction(
         zip_path, prefix = archives[name]
         records = proposed["collections"][name]["files"]
         if name in flat_dats and Path(zip_path).suffix.casefold() in (".dat", ".xml"):
-            stage_plain_dat(zip_path, prefix, records, root, workspace)
+            stage_plain_dat(zip_path, prefix, records, root, workspace, emit=logger.log)
             progress.advance()
         else:
             stage_zip_files(
@@ -1044,13 +1045,13 @@ def deploy_zip_transaction(
                 dat_folder=(dat_folders or {}).get(name),
                 flat_dat=name in flat_dats,
                 flat_member=(flat_members or {}).get(name),
-                on_file=progress.advance,
+                on_file=progress.advance, emit=logger.log,
             )
 
     progress = FileProgress(logger.log, f"{source}: Backing up owned DATs",
                             sum(a["action"] in ("replace", "remove") for a in actions))
     snapshot_owned_files(existing, actions, source, root, workspace,
-                         on_file=progress.advance)
+                         on_file=progress.advance, emit=logger.log)
     create_transaction_journal(
         existing, proposed, actions, source, root, workspace,
         removals_approved=removals_approved, emit=logger.log,

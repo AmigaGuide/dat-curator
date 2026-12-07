@@ -289,6 +289,8 @@ def download_zip(url, destination, logger=None, *, expected_size=None):
             raise OSError("Incomplete TeknoParrot ZIP download.")
         if type(expected_size) is int and expected_size > 0 and downloaded != expected_size:
             raise ArchiveInspectionError("Downloaded ZIP size differs from release inventory.")
+        if logger:
+            logger.log(f"  Verifying downloaded ZIP integrity: {destination.name}")
         with zipfile.ZipFile(temp_destination) as archive:
             if archive.testzip() is not None:
                 raise ArchiveInspectionError("Downloaded TeknoParrot ZIP failed CRC verification.")
@@ -425,12 +427,14 @@ def prune_teknoparrot_archives(archive_root, keep_versions, logger, *, protected
         logger.log(f"TeknoParrot archive pruning: removed {folder}")
 
 
-def inspect_collection(zip_path, selected, root, version):
+def inspect_collection(zip_path, selected, root, version, *, emit=None):
     """Validate the full archive; record DAT ownership and selected TXT handoffs."""
     manifest = new_manifest("teknoparrot", root)
     handoffs = []
     with zipfile.ZipFile(zip_path) as archive:
         members = zip_deployment_members(archive)
+        if emit is not None:
+            emit(f"teknoparrot: Verifying collection ZIP integrity: {zip_path.name}")
         if archive.testzip() is not None:
             raise ArchiveInspectionError(f"Corrupt TeknoParrot collection ZIP: {zip_path}")
         folders = {path.split("/")[0] for path, _ in members
@@ -438,20 +442,22 @@ def inspect_collection(zip_path, selected, root, version):
         for folder in folders:
             if folder.casefold() in {name.casefold() for name in FOLDERS} and folder not in FOLDERS:
                 raise ArchiveInspectionError(f"Unexpected DAT folder spelling: {folder}")
+        if emit is not None:
+            emit("teknoparrot: Inspecting selected DATs and supporting files...")
         for folder in selected:
             if folder not in folders:
                 raise ArchiveInspectionError(f"Selected DAT folder absent from release: {folder}")
             files = []
             for path, member in members:
                 if path.startswith(folder + "/") and path.casefold().endswith(".dat"):
-                    files.append({"path": path, **hash_zip_member(archive, member)})
+                    files.append({"path": path, **hash_zip_member(archive, member, emit=emit)})
             manifest["collections"][folder] = {
                 "version": version, "files": files,
             }
         for path, member in members:
             if path.split("/")[0] in selected and path.casefold().endswith(".txt"):
                 handoffs.append((zip_path, member.filename, Path(path).name,
-                                 hash_zip_member(archive, member)))
+                                 hash_zip_member(archive, member, emit=emit)))
     validate_deployment_paths(
         r["path"] for c in manifest["collections"].values() for r in c["files"]
     )
@@ -545,7 +551,7 @@ def _deploy_selected_teknoparrot_entries(project, sources, state, logger):
                                message="Obtaining TeknoParrot release archives...")
         paths = obtain_selected_teknoparrot_archives(assets, assets, archive_root, logger)
         zip_path = paths[name]
-        proposed, available, handoffs = inspect_collection(zip_path, selected, root, version)
+        proposed, available, handoffs = inspect_collection(zip_path, selected, root, version, emit=logger.log)
         for extra_name in teknoparrot_assets_by_type(assets, "pcsx2x6_extras"):
             extra = paths[extra_name]
             with zipfile.ZipFile(extra) as archive:

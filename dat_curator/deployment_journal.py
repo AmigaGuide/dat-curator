@@ -677,7 +677,7 @@ def prune_terminal_payloads(project_root, source, transaction, *, dry_run=True, 
     def verify(relative, record):
         checked_workspace()
         target, before = ordinary_file(workspace, relative)
-        if not matches_record(target, record):
+        if not matches_record(target, record, emit=emit, description="Verifying transaction payload"):
             raise DeploymentJournalError(f"Payload contents differ: {target}")
         if ordinary_file(workspace, relative)[1] != before:
             raise DeploymentJournalError(f"Payload changed during verification: {target}")
