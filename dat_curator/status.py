@@ -14,6 +14,7 @@ from .result import (
     RESULT_NETWORK_FAILURE,
     RESULT_UNEXPECTED_FAILURE,
     load_source_result,
+    log_action_required,
     RESULT_REVIEW_REQUIRED,
     REVIEW_REASON_TERMS_ACCEPTANCE,
 )
@@ -262,6 +263,40 @@ def get_all_source_statuses():
     ]
 
 
+def cli_review_action(source_name, *, gate_path=None, state_dir=None):
+    """Describe a gate without assuming that it is safe to delete."""
+    gate = source_changes_path(source_name) if gate_path is None else gate_path
+    state = STATE_DIR if state_dir is None else state_dir
+    pending_names = {
+        "nointro": "nointro_pending_inventory.json",
+        "redump": "redump_inventory_pending.json",
+    }
+    pending_name = pending_names.get(source_name)
+    if pending_name:
+        pending = state / pending_name
+        if pending.exists() or pending.is_symlink():
+            return (
+                f"Run python -m dat_curator review {source_name} or use the GUI. "
+                "Do not delete this later review gate manually."
+            )
+    return (
+        f"Read {gate} and follow its review instructions. "
+        "Do not remove the gate before resolving the requirements."
+    )
+
+
+def cli_next_action(status):
+    """Translate GUI-oriented status guidance for CLI reports only."""
+    if status.action_type == "review_required":
+        return cli_review_action(status.name)
+    if status.action_type == REVIEW_REASON_TERMS_ACCEPTANCE:
+        return (
+            "Run python -m dat_curator nointro-terms to review and explicitly "
+            "accept the Terms, then run python -m dat_curator nointro."
+        )
+    return status.next_action
+
+
 def log_status_report(logger):
     """Write a status report to the configured logger."""
     statuses = get_all_source_statuses()
@@ -287,7 +322,7 @@ def log_status_report(logger):
     logger.log("Next actions:")
 
     for item in statuses:
-        logger.log(f"- {item.label}: {item.next_action}")
+        logger.log(f"- {item.label}: {cli_next_action(item)}")
 
     logger.log("")
     logger.log("Action metadata:")
@@ -295,3 +330,14 @@ def log_status_report(logger):
     for item in statuses:
         target = item.action_target or "-"
         logger.log(f"- {item.label}: {item.action_type} -> {target}")
+
+    reviews = [
+        item for item in statuses if item.enabled and item.action_type in (
+            "review_required", REVIEW_REASON_TERMS_ACCEPTANCE, RECOVERY_REQUIRED,
+        )
+    ]
+    if reviews:
+        log_action_required(logger, "Outstanding reviews", [
+            f"{item.label}: {item.status} - {cli_next_action(item)}"
+            for item in reviews
+        ])

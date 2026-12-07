@@ -41,7 +41,7 @@ from .teknoparrot_deploy import TeknoParrotDeploymentError
 from .utils import source_is_enabled
 from .status import (
     get_all_source_statuses, log_status_report, get_recovery_blockers,
-    RECOVERY_REQUIRED, RECOVERY_NEXT_ACTION,
+    RECOVERY_REQUIRED, RECOVERY_NEXT_ACTION, cli_next_action, cli_review_action,
 )
 from .result import (
     RESULT_ARCHIVE_FAILURE,
@@ -55,6 +55,8 @@ from .result import (
     RESULT_UNEXPECTED_FAILURE,
     SourceResult,
     log_run_summary,
+    log_action_required,
+    REVIEW_REASON_TERMS_ACCEPTANCE,
     log_source_result,
     save_source_result,
     nointro_terms_acceptance_pending,
@@ -389,7 +391,38 @@ def get_batch_readiness():
     return enabled_sources, blockers
 
 
-def run_all_sources(logger, stop_event=None, progress_callback=None):
+def log_cli_review_notice(logger, result):
+    """Show the actionable outcome without changing persisted result metadata."""
+    gate = SOURCES_DIR / f"{result.source_name}_changes.yaml"
+    has_gate = gate.exists() or gate.is_symlink()
+    if result.outcome != RESULT_REVIEW_REQUIRED and not (
+        result.outcome == RESULT_CONFIG_FAILURE and has_gate
+    ):
+        return False
+
+    if result.review_reason == REVIEW_REASON_TERMS_ACCEPTANCE:
+        title = "No-Intro - DAT-o-MATIC Terms acceptance required"
+        action = "Run python -m dat_curator nointro-terms."
+    elif result.review_reason == RECOVERY_REQUIRED:
+        title = "Deployment recovery required"
+        action = RECOVERY_NEXT_ACTION
+    elif has_gate:
+        title = f"{result.source_label} - Review required"
+        action = cli_review_action(
+            result.source_name, gate_path=gate, state_dir=STATE_DIR,
+        )
+    else:
+        title = f"{result.source_label} - Review required"
+        action = "Resolve the reported issue before running this source again."
+
+    log_action_required(logger, title, [
+        f"{result.source_label}: {result.outcome}",
+        result.message, *result.details, f"Next action: {action}",
+    ])
+    return True
+
+
+def run_all_sources(logger, stop_event=None, progress_callback=None, *, cli=False):
     """Run ready, enabled sources sequentially and return a BatchResult."""
     configuration = inspect_configuration(CONFIG_FILE, PROJECT_ROOT)
     if not configuration.ready:
@@ -429,16 +462,24 @@ def run_all_sources(logger, stop_event=None, progress_callback=None):
         reasons = []
 
         for status in blockers:
-            logger.log("")
-            logger.log(f"  {status.label}: {status.status}")
-            logger.log(f"  {status.next_action}")
+            if not cli:
+                logger.log("")
+                logger.log(f"  {status.label}: {status.status}")
+                logger.log(f"  {status.next_action}")
 
             reasons.append(
                 f"{status.label}: {status.status}"
             )
 
-        logger.log("")
-        logger.log("No sources were started.")
+        if cli:
+            log_action_required(logger, "Batch processing blocked", [
+                *(f"{status.label}: {status.status} - {cli_next_action(status)}"
+                  for status in blockers),
+                "No sources were started.",
+            ])
+        else:
+            logger.log("")
+            logger.log("No sources were started.")
 
         return BatchResult(
             outcome=BATCH_BLOCKED,
@@ -535,6 +576,9 @@ def run_all_sources(logger, stop_event=None, progress_callback=None):
 
     else:
         logger.log("Batch outcome: Completed.")
+
+    if cli and batch_outcome == BATCH_FAILED:
+        log_cli_review_notice(logger, results[-1])
 
     return batch_result
 
@@ -686,7 +730,8 @@ def run_command(command, logger):
 
     if command in SOURCE_LABELS:
         result = run_source_command(command, logger)
-        log_source_result(logger, result)
+        if not log_cli_review_notice(logger, result):
+            log_source_result(logger, result)
         return
 
     if command == "deploy":
@@ -698,4 +743,4 @@ def run_command(command, logger):
         return
 
     if command == "all":
-        run_all_sources(logger)
+        run_all_sources(logger, cli=True)

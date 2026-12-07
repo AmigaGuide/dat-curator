@@ -153,6 +153,19 @@ def resolve_nointro_terms_acceptance(state_dir):
     return True
 
 
+def log_action_required(logger, title, lines):
+    """Highlight an actionable stop in terminal and file logs without ANSI codes."""
+    border = "=" * 60
+    logger.log("")
+    logger.log(border)
+    logger.log(f"ACTION REQUIRED - {title}")
+    logger.log(border)
+    for line in lines:
+        logger.log(line)
+    logger.log(border)
+    logger.log("")
+
+
 def log_source_result(logger, result):
     """Log a single source result."""
     if result.review_reason == REVIEW_REASON_TERMS_ACCEPTANCE:
