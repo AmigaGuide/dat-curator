@@ -5,7 +5,7 @@
 dat-curator is a Python application for collecting, organising, archiving
 and deploying DAT files from game preservation projects and other freely
 accessible sources. It brings several different DAT sources into a single
-workflow, without requiring a paid DAT subscription service.
+workflow.
 
 Choose the collections you want, keep a versioned archive of their DATs
 and deploy them into a directory structure suitable for a ROM manager.
@@ -57,19 +57,37 @@ metadata used by applications that perform those tasks.
 | [MAME Reference Sets](https://pleasuredome.github.io/pleasuredome/mame/mame-reference-sets/index.html) | Historical Pleasuredome ROM, CHD and sample DAT collections | Independent selection and deployment |
 | [HBMAME](https://pleasuredome.github.io/pleasuredome/nonmame/hbmame/index.html) | Pleasuredome homebrew and modified arcade DAT collections | Version-aware folder naming, rollback and Update sets |
 | [NonMAME](https://pleasuredome.github.io/pleasuredome/nonmame/index.html) | Pleasuredome DATs for other emulators and collections | Demul, FinalBurn Neo, Fruit Machines, Kawaks, Pinball, PinMAME and Raine |
-| [TeknoParrot](https://github.com/Eggmansworld/TeknoParrot/releases) | Eggmansworld release ZIPs containing the main and supplementary DAT collections | Date and revision-aware releases; supported ancillary file handoffs |
+| [TeknoParrot](https://github.com/Eggmansworld/TeknoParrot/releases) | Eggman's release ZIPs containing the main and supplementary DAT collections | Date and revision-aware releases; supported ancillary file handoffs |
 
 Available collections and packaging are determined by upstream maintainers.
 Additional DAT sources may be supported in future.
 
 ## Installation
 
-Install Python 3.10 or newer and Git, then clone the repository and install
-the required Python packages:
+Install Python 3.10 or newer. Choose one of the following ways to obtain
+dat-curator:
+
+### Option 1: Download a ZIP (no Git required)
+
+Visit the [Releases page](https://github.com/AmigaGuide/dat-curator/releases),
+choose a release and download its **Source code (zip)** archive. Extract
+the entire archive to a folder of your choice and open a terminal in
+the extracted folder containing `requirements.txt`.
+
+### Option 2: Clone using Git
+
+With Git installed, run:
 
 ```bash
 git clone https://github.com/AmigaGuide/dat-curator.git
 cd dat-curator
+```
+
+### Install the Python dependencies
+
+From the dat-curator folder, run:
+
+```bash
 python -m pip install -r requirements.txt
 ```
 
@@ -80,6 +98,11 @@ the Python launcher (for example, `py -3.14` in place of `python`).
 
 Run dat-curator commands from the repository root. The application uses the
 current working directory for its configuration, archives, state and logs.
+
+For updates, Git users can pull the latest changes; ZIP users can obtain
+a new release archive. Back up the existing installation and preserve
+its configuration, archives and runtime state when updating. Follow any
+release-specific upgrade instructions.
 
 ## Getting started with the GUI
 
@@ -182,8 +205,13 @@ are test examples, not required versions. The numbered variants are separate sel
 standard DATs; a changed numbered suffix can currently trigger an
 inventory review.
 
-dat-curator archives imported packs and uses the latest archived Love Pack,
-so you do not need to download a fresh pack for every run.
+For routine No-Intro Love Pack updates, download a fresh pack and place
+it in the incoming folder before running No-Intro. dat-curator does not
+automatically obtain newer Love Packs.
+
+Imported packs are archived. If no new pack is supplied, dat-curator uses
+the latest archived pack when applying changed selections, checking
+supplemental DATs (if enabled), or processing No-Intro as part of **Run all**.
 
 Optional **Check for supplemental DATs** discovers other available
 DAT-o-MATIC offerings not already included in the Love Pack, such as the
@@ -231,7 +259,13 @@ deployments verify recorded ownership and file content before making changes.
   the source's deployment stops rather than doing only part of the update.
   Downloaded archives are retained for a later attempt.
 - Supported ToSort files are handed off without overwriting or removing
-  existing content. Prior deliveries are tracked to avoid needless repeats.
+  existing content. Once delivered, they are the responsibility of your ROM
+  manager or yourself; dat-curator does not manage or verify them afterwards.
+  A recorded delivery is not repeated merely because the recipient moves,
+  modifies or removes the file. New archive versions, changed outgoing
+  content or a different ToSort destination can require a new delivery.
+  If a new delivery encounters an occupied filename, dat-curator appends
+  a numeric suffix, such as ` (1)` or ` (2)`, before the extension.
 
 Existing user-maintained DATs may cause duplicates or conflicts; dat-curator
 does not automatically migrate existing collections into its ownership.
@@ -321,7 +355,9 @@ review one source at a time.
 | `python -m dat_curator --help` | List available commands |
 | `python -m dat_curator --version` | Show application version |
 
-The reserved `deploy` command is not implemented.
+The `deploy` command is a placeholder for a possible future offline
+deployment workflow using local archives only. It does not currently
+perform any deployment.
 
 ### Review requirements
 
@@ -359,16 +395,20 @@ python -m dat_curator nointro-terms
 
 ### Offline statistics and transaction recovery
 
+#### Refresh local DAT statistics
+
+Refresh statistics without contacting upstream sources, for all sources
+or for an individual source:
+
 ```bash
-# Refresh local DAT statistics without contacting upstream sources
 python -m dat_curator statistics
 python -m dat_curator statistics nointro
+```
 
-# Inspect deployment recovery state
+#### Inspect deployment recovery state
+
+```bash
 python -m dat_curator recovery
-
-# Preview reclaimable completed-transaction payloads
-python -m dat_curator recovery prune
 ```
 
 If a deployment is interrupted, dat-curator may block new source runs
@@ -380,6 +420,12 @@ Where inspection permits, the CLI provides `recovery resume <source> <transactio
 and `recovery rollback <source> <transaction>` subcommands. These require
 explicit confirmation and verify the transaction state before proceeding.
 Do not remove transaction files or ownership records to unblock a run.
+
+#### Preview reclaimable completed-transaction payloads
+
+```bash
+python -m dat_curator recovery prune
+```
 
 Completed transactions normally release temporary staging and backup
 payloads while retaining historical journals. The optional
