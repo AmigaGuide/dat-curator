@@ -1,8 +1,39 @@
 {
-  "exported_on": "2026-12-02",
+  "exported_on": "2026-12-08",
   "schema": "dat-curator.statistics.baseline.v1",
   "sources": {
     "hbmame": {
+      "HBMAME - Update CHDs (v0.289.4 to v0.289.6)": {
+        "collection_version": "HBMAME - Update CHDs (v0.289.4 to v0.289.6)",
+        "dat_count": 1,
+        "disk_count": 3,
+        "disk_size_bytes": 0,
+        "disk_unknown_size_count": 3,
+        "header_dates": [],
+        "header_versions": [],
+        "reference_size": {
+          "bytes": 310561429,
+          "collection": "HBMAME - Update CHDs (v0.289.4 to v0.289.6) (dir2dat)",
+          "collection_version": "HBMAME - Update CHDs (v0.289.4 to v0.289.6) (dir2dat)"
+        },
+        "rom_count": 0,
+        "rom_size_bytes": 0,
+        "rom_unknown_size_count": 0
+      },
+      "HBMAME - Update CHDs (v0.289.4 to v0.289.6) (dir2dat)": {
+        "collection_version": "HBMAME - Update CHDs (v0.289.4 to v0.289.6) (dir2dat)",
+        "dat_count": 1,
+        "disk_count": 0,
+        "disk_size_bytes": 0,
+        "disk_unknown_size_count": 0,
+        "header_dates": [],
+        "header_versions": [
+          "0.289.6"
+        ],
+        "rom_count": 3,
+        "rom_size_bytes": 310561429,
+        "rom_unknown_size_count": 0
+      },
       "HBMAME - Update ROMs (v0.289.4 to v0.289.6)": {
         "collection_version": "HBMAME - Update ROMs (v0.289.4 to v0.289.6)",
         "dat_count": 1,
@@ -13,6 +44,41 @@
         "header_versions": [],
         "rom_count": 742,
         "rom_size_bytes": 1796718656,
+        "rom_unknown_size_count": 0
+      },
+      "HBMAME CHDs (merged)": {
+        "collection_version": "HBMAME 0.289.6 CHDs (merged)",
+        "dat_count": 1,
+        "disk_count": 28,
+        "disk_size_bytes": 0,
+        "disk_unknown_size_count": 28,
+        "header_dates": [
+          "2026-11-20"
+        ],
+        "header_versions": [
+          "0.289.6"
+        ],
+        "reference_size": {
+          "bytes": 2262002325,
+          "collection": "HBMAME CHDs (merged) (dir2dat)",
+          "collection_version": "HBMAME 0.289.6 CHDs (merged) (dir2dat)"
+        },
+        "rom_count": 0,
+        "rom_size_bytes": 0,
+        "rom_unknown_size_count": 0
+      },
+      "HBMAME CHDs (merged) (dir2dat)": {
+        "collection_version": "HBMAME 0.289.6 CHDs (merged) (dir2dat)",
+        "dat_count": 1,
+        "disk_count": 0,
+        "disk_size_bytes": 0,
+        "disk_unknown_size_count": 0,
+        "header_dates": [],
+        "header_versions": [
+          "0.289.6"
+        ],
+        "rom_count": 28,
+        "rom_size_bytes": 2262002325,
         "rom_unknown_size_count": 0
       },
       "HBMAME ROMs (bios-devices)": {
@@ -950,14 +1016,14 @@
         "rom_unknown_size_count": 0
       },
       "[\"no-intro - aftermarket\", \"\", \"atari - atari 2600 (aftermarket)\"]": {
-        "collection_version": "20261122-010412",
+        "collection_version": "20261201-133712",
         "dat_count": 1,
         "disk_count": 0,
         "disk_size_bytes": 0,
         "disk_unknown_size_count": 0,
         "header_dates": [],
         "header_versions": [
-          "20261122-010412"
+          "20261201-133712"
         ],
         "rom_count": 49,
         "rom_size_bytes": 602112,
@@ -1286,31 +1352,31 @@
         "rom_unknown_size_count": 0
       },
       "[\"no-intro - aftermarket\", \"\", \"nintendo - game boy (aftermarket)\"]": {
-        "collection_version": "20261127-011146",
+        "collection_version": "20261204-113311",
         "dat_count": 1,
         "disk_count": 0,
         "disk_size_bytes": 0,
         "disk_unknown_size_count": 0,
         "header_dates": [],
         "header_versions": [
-          "20261127-011146"
+          "20261204-113311"
         ],
         "rom_count": 360,
         "rom_size_bytes": 213647360,
         "rom_unknown_size_count": 0
       },
       "[\"no-intro - aftermarket\", \"\", \"nintendo - game boy advance (aftermarket)\"]": {
-        "collection_version": "20261122-113507",
+        "collection_version": "20261204-235427",
         "dat_count": 1,
         "disk_count": 0,
         "disk_size_bytes": 0,
         "disk_unknown_size_count": 0,
         "header_dates": [],
         "header_versions": [
-          "20261122-113507"
+          "20261204-235427"
         ],
-        "rom_count": 259,
-        "rom_size_bytes": 1307341738,
+        "rom_count": 262,
+        "rom_size_bytes": 1274223094,
         "rom_unknown_size_count": 0
       },
       "[\"no-intro - aftermarket\", \"\", \"nintendo - game boy advance (e-reader) (aftermarket)\"]": {
@@ -1342,14 +1408,14 @@
         "rom_unknown_size_count": 0
       },
       "[\"no-intro - aftermarket\", \"\", \"nintendo - game boy color (aftermarket)\"]": {
-        "collection_version": "20261126-143637",
+        "collection_version": "20261204-131057",
         "dat_count": 1,
         "disk_count": 0,
         "disk_size_bytes": 0,
         "disk_unknown_size_count": 0,
         "header_dates": [],
         "header_versions": [
-          "20261126-143637"
+          "20261204-131057"
         ],
         "rom_count": 656,
         "rom_size_bytes": 453902336,
@@ -1384,56 +1450,56 @@
         "rom_unknown_size_count": 0
       },
       "[\"no-intro - aftermarket\", \"\", \"nintendo - nintendo ds (decrypted) (aftermarket)\"]": {
-        "collection_version": "20261126-175939",
+        "collection_version": "20261207-210240",
         "dat_count": 1,
         "disk_count": 0,
         "disk_size_bytes": 0,
         "disk_unknown_size_count": 0,
         "header_dates": [],
         "header_versions": [
-          "20261126-175939"
+          "20261207-210240"
         ],
         "rom_count": 31,
         "rom_size_bytes": 296541572,
         "rom_unknown_size_count": 0
       },
       "[\"no-intro - aftermarket\", \"\", \"nintendo - nintendo ds (encrypted) (aftermarket)\"]": {
-        "collection_version": "20261126-175939",
+        "collection_version": "20261207-210240",
         "dat_count": 1,
         "disk_count": 0,
         "disk_size_bytes": 0,
         "disk_unknown_size_count": 0,
         "header_dates": [],
         "header_versions": [
-          "20261126-175939"
+          "20261207-210240"
         ],
         "rom_count": 28,
         "rom_size_bytes": 276119428,
         "rom_unknown_size_count": 0
       },
       "[\"no-intro - aftermarket\", \"\", \"nintendo - nintendo entertainment system (headered) (aftermarket)\"]": {
-        "collection_version": "20261121-045604",
+        "collection_version": "20261208-001603",
         "dat_count": 1,
         "disk_count": 0,
         "disk_size_bytes": 0,
         "disk_unknown_size_count": 0,
         "header_dates": [],
         "header_versions": [
-          "20261121-045604"
+          "20261208-001603"
         ],
         "rom_count": 3133,
         "rom_size_bytes": 1898599872,
         "rom_unknown_size_count": 0
       },
       "[\"no-intro - aftermarket\", \"\", \"nintendo - nintendo entertainment system (headerless) (aftermarket)\"]": {
-        "collection_version": "20261121-045604",
+        "collection_version": "20261208-001603",
         "dat_count": 1,
         "disk_count": 0,
         "disk_size_bytes": 0,
         "disk_unknown_size_count": 0,
         "header_dates": [],
         "header_versions": [
-          "20261121-045604"
+          "20261208-001603"
         ],
         "rom_count": 3133,
         "rom_size_bytes": 1898549744,
@@ -1468,14 +1534,14 @@
         "rom_unknown_size_count": 0
       },
       "[\"no-intro - aftermarket\", \"\", \"nintendo - super nintendo entertainment system (aftermarket)\"]": {
-        "collection_version": "20261125-022418",
+        "collection_version": "20261204-090533",
         "dat_count": 1,
         "disk_count": 0,
         "disk_size_bytes": 0,
         "disk_unknown_size_count": 0,
         "header_dates": [],
         "header_versions": [
-          "20261125-022418"
+          "20261204-090533"
         ],
         "rom_count": 211,
         "rom_size_bytes": 366390527,
@@ -1510,14 +1576,14 @@
         "rom_unknown_size_count": 0
       },
       "[\"no-intro - aftermarket\", \"\", \"sega - game gear (aftermarket)\"]": {
-        "collection_version": "20261107-104734",
+        "collection_version": "20261201-111354",
         "dat_count": 1,
         "disk_count": 0,
         "disk_size_bytes": 0,
         "disk_unknown_size_count": 0,
         "header_dates": [],
         "header_versions": [
-          "20261107-104734"
+          "20261201-111354"
         ],
         "rom_count": 100,
         "rom_size_bytes": 10647369,
@@ -1538,17 +1604,17 @@
         "rom_unknown_size_count": 0
       },
       "[\"no-intro - aftermarket\", \"\", \"sega - mega drive - genesis (aftermarket)\"]": {
-        "collection_version": "20261127-233534",
+        "collection_version": "20261208-044618",
         "dat_count": 1,
         "disk_count": 0,
         "disk_size_bytes": 0,
         "disk_unknown_size_count": 0,
         "header_dates": [],
         "header_versions": [
-          "20261127-233534"
+          "20261208-044618"
         ],
-        "rom_count": 942,
-        "rom_size_bytes": 1966079549,
+        "rom_count": 972,
+        "rom_size_bytes": 2059000829,
         "rom_unknown_size_count": 0
       },
       "[\"no-intro - aftermarket\", \"\", \"sega - sg-1000 - sc-3000 (aftermarket)\"]": {
@@ -2042,17 +2108,17 @@
         "rom_unknown_size_count": 0
       },
       "[\"no-intro\", \"\", \"atari - atari 2600\"]": {
-        "collection_version": "20261122-010412",
+        "collection_version": "20261201-133712",
         "dat_count": 1,
         "disk_count": 0,
         "disk_size_bytes": 0,
         "disk_unknown_size_count": 0,
         "header_dates": [],
         "header_versions": [
-          "20261122-010412"
+          "20261201-133712"
         ],
-        "rom_count": 880,
-        "rom_size_bytes": 39264286,
+        "rom_count": 881,
+        "rom_size_bytes": 39272478,
         "rom_unknown_size_count": 0
       },
       "[\"no-intro\", \"\", \"atari - atari 5200\"]": {
@@ -2207,6 +2273,34 @@
         ],
         "rom_count": 155,
         "rom_size_bytes": 34472448,
+        "rom_unknown_size_count": 0
+      },
+      "[\"no-intro\", \"\", \"atari - atari st (#408)\"]": {
+        "collection_version": "2026-12-08",
+        "dat_count": 1,
+        "disk_count": 0,
+        "disk_size_bytes": 0,
+        "disk_unknown_size_count": 0,
+        "header_dates": [],
+        "header_versions": [
+          "#408"
+        ],
+        "rom_count": 546,
+        "rom_size_bytes": 344945422,
+        "rom_unknown_size_count": 0
+      },
+      "[\"no-intro\", \"\", \"atari - atari st (flux) (#408)\"]": {
+        "collection_version": "2026-12-08",
+        "dat_count": 1,
+        "disk_count": 0,
+        "disk_size_bytes": 0,
+        "disk_unknown_size_count": 0,
+        "header_dates": [],
+        "header_versions": [
+          "#408"
+        ],
+        "rom_count": 1176,
+        "rom_size_bytes": 228389662,
         "rom_unknown_size_count": 0
       },
       "[\"no-intro\", \"\", \"atari - atari st (flux)\"]": {
@@ -2364,17 +2458,17 @@
         "rom_unknown_size_count": 0
       },
       "[\"no-intro\", \"\", \"benesse - pocket challenge v2\"]": {
-        "collection_version": "20260917-163338",
+        "collection_version": "20261204-125909",
         "dat_count": 1,
         "disk_count": 0,
         "disk_size_bytes": 0,
         "disk_unknown_size_count": 0,
         "header_dates": [],
         "header_versions": [
-          "20260917-163338"
+          "20261204-125909"
         ],
-        "rom_count": 75,
-        "rom_size_bytes": 438304768,
+        "rom_count": 76,
+        "rom_size_bytes": 442499072,
         "rom_unknown_size_count": 0
       },
       "[\"no-intro\", \"\", \"benesse - pocket challenge w\"]": {
@@ -2475,6 +2569,34 @@
         "rom_size_bytes": 3751424,
         "rom_unknown_size_count": 0
       },
+      "[\"no-intro\", \"\", \"commodore - amiga (#3157 + x072)\"]": {
+        "collection_version": "2026-12-08",
+        "dat_count": 1,
+        "disk_count": 0,
+        "disk_size_bytes": 0,
+        "disk_unknown_size_count": 0,
+        "header_dates": [],
+        "header_versions": [
+          "#3157 + x072"
+        ],
+        "rom_count": 5797,
+        "rom_size_bytes": 5947955487,
+        "rom_unknown_size_count": 0
+      },
+      "[\"no-intro\", \"\", \"commodore - amiga (bitstream) (#3157 + x072)\"]": {
+        "collection_version": "2026-12-08",
+        "dat_count": 1,
+        "disk_count": 0,
+        "disk_size_bytes": 0,
+        "disk_unknown_size_count": 0,
+        "header_dates": [],
+        "header_versions": [
+          "#3157 + x072"
+        ],
+        "rom_count": 8,
+        "rom_size_bytes": 19614158,
+        "rom_unknown_size_count": 0
+      },
       "[\"no-intro\", \"\", \"commodore - amiga (bitstream)\"]": {
         "collection_version": "20261110-045253",
         "dat_count": 1,
@@ -2487,6 +2609,20 @@
         ],
         "rom_count": 8,
         "rom_size_bytes": 19614158,
+        "rom_unknown_size_count": 0
+      },
+      "[\"no-intro\", \"\", \"commodore - amiga (flux) (#3157 + x072)\"]": {
+        "collection_version": "2026-12-08",
+        "dat_count": 1,
+        "disk_count": 0,
+        "disk_size_bytes": 0,
+        "disk_unknown_size_count": 0,
+        "header_dates": [],
+        "header_versions": [
+          "#3157 + x072"
+        ],
+        "rom_count": 13944,
+        "rom_size_bytes": 3143834805,
         "rom_unknown_size_count": 0
       },
       "[\"no-intro\", \"\", \"commodore - amiga (flux)\"]": {
@@ -2993,6 +3129,20 @@
         "rom_size_bytes": 303061970705,
         "rom_unknown_size_count": 0
       },
+      "[\"no-intro\", \"\", \"ibm - pc and compatibles (digital) (updates and dlc) (#149)\"]": {
+        "collection_version": "2026-12-08",
+        "dat_count": 1,
+        "disk_count": 0,
+        "disk_size_bytes": 0,
+        "disk_unknown_size_count": 0,
+        "header_dates": [],
+        "header_versions": [
+          "#149"
+        ],
+        "rom_count": 154,
+        "rom_size_bytes": 12531054198,
+        "rom_unknown_size_count": 0
+      },
       "[\"no-intro\", \"\", \"ibm - pc and compatibles (digital) (updates and dlc)\"]": {
         "collection_version": "20241221-151011",
         "dat_count": 1,
@@ -3021,6 +3171,20 @@
         "rom_size_bytes": 101725061632,
         "rom_unknown_size_count": 0
       },
+      "[\"no-intro\", \"\", \"ibm - pc and compatibles (flux) (#517)\"]": {
+        "collection_version": "2026-12-08",
+        "dat_count": 1,
+        "disk_count": 0,
+        "disk_size_bytes": 0,
+        "disk_unknown_size_count": 0,
+        "header_dates": [],
+        "header_versions": [
+          "#517"
+        ],
+        "rom_count": 89509,
+        "rom_size_bytes": 26639376022,
+        "rom_unknown_size_count": 0
+      },
       "[\"no-intro\", \"\", \"ibm - pc and compatibles (flux)\"]": {
         "collection_version": "20261017-032157",
         "dat_count": 1,
@@ -3033,6 +3197,20 @@
         ],
         "rom_count": 89509,
         "rom_size_bytes": 26639376022,
+        "rom_unknown_size_count": 0
+      },
+      "[\"no-intro\", \"\", \"ibm - pc and compatibles (ipf) (#517)\"]": {
+        "collection_version": "2026-12-08",
+        "dat_count": 1,
+        "disk_count": 0,
+        "disk_size_bytes": 0,
+        "disk_unknown_size_count": 0,
+        "header_dates": [],
+        "header_versions": [
+          "#517"
+        ],
+        "rom_count": 3,
+        "rom_size_bytes": 2754756,
         "rom_unknown_size_count": 0
       },
       "[\"no-intro\", \"\", \"ibm - pc and compatibles (ipf)\"]": {
@@ -3049,6 +3227,20 @@
         "rom_size_bytes": 2754756,
         "rom_unknown_size_count": 0
       },
+      "[\"no-intro\", \"\", \"ibm - pc and compatibles (loosefilesarchive) (#517)\"]": {
+        "collection_version": "2026-12-08",
+        "dat_count": 1,
+        "disk_count": 0,
+        "disk_size_bytes": 0,
+        "disk_unknown_size_count": 0,
+        "header_dates": [],
+        "header_versions": [
+          "#517"
+        ],
+        "rom_count": 1,
+        "rom_size_bytes": 26393720,
+        "rom_unknown_size_count": 0
+      },
       "[\"no-intro\", \"\", \"ibm - pc and compatibles (loosefilesarchive)\"]": {
         "collection_version": "20261017-032157",
         "dat_count": 1,
@@ -3061,6 +3253,20 @@
         ],
         "rom_count": 1,
         "rom_size_bytes": 26393720,
+        "rom_unknown_size_count": 0
+      },
+      "[\"no-intro\", \"\", \"ibm - pc and compatibles (scp) (#517)\"]": {
+        "collection_version": "2026-12-08",
+        "dat_count": 1,
+        "disk_count": 0,
+        "disk_size_bytes": 0,
+        "disk_unknown_size_count": 0,
+        "header_dates": [],
+        "header_versions": [
+          "#517"
+        ],
+        "rom_count": 209,
+        "rom_size_bytes": 12193330874,
         "rom_unknown_size_count": 0
       },
       "[\"no-intro\", \"\", \"ibm - pc and compatibles (scp)\"]": {
@@ -3148,45 +3354,59 @@
         "rom_unknown_size_count": 0
       },
       "[\"no-intro\", \"\", \"leapfrog - leappad\"]": {
-        "collection_version": "20261122-171226",
+        "collection_version": "20261203-213334",
         "dat_count": 1,
         "disk_count": 0,
         "disk_size_bytes": 0,
         "disk_unknown_size_count": 0,
         "header_dates": [],
         "header_versions": [
-          "20261122-171226"
+          "20261203-213334"
         ],
-        "rom_count": 2,
-        "rom_size_bytes": 4194304,
+        "rom_count": 5,
+        "rom_size_bytes": 14680064,
         "rom_unknown_size_count": 0
       },
-      "[\"no-intro\", \"\", \"leapfrog - leapster learning game system (sdk)\"]": {
-        "collection_version": "20261128-100206",
+      "[\"no-intro\", \"\", \"leapfrog - leapster (sdk)\"]": {
+        "collection_version": "20261205-204713",
         "dat_count": 1,
         "disk_count": 0,
         "disk_size_bytes": 0,
         "disk_unknown_size_count": 0,
         "header_dates": [],
         "header_versions": [
-          "20261128-100206"
+          "20261205-204713"
         ],
-        "rom_count": 11,
-        "rom_size_bytes": 92064488,
+        "rom_count": 18,
+        "rom_size_bytes": 149161132,
         "rom_unknown_size_count": 0
       },
-      "[\"no-intro\", \"\", \"leapfrog - leapster learning game system\"]": {
-        "collection_version": "20261128-100206",
+      "[\"no-intro\", \"\", \"leapfrog - leapster\"]": {
+        "collection_version": "20261205-204713",
         "dat_count": 1,
         "disk_count": 0,
         "disk_size_bytes": 0,
         "disk_unknown_size_count": 0,
         "header_dates": [],
         "header_versions": [
-          "20261128-100206"
+          "20261205-204713"
         ],
-        "rom_count": 162,
-        "rom_size_bytes": 1310409408,
+        "rom_count": 169,
+        "rom_size_bytes": 1369129664,
+        "rom_unknown_size_count": 0
+      },
+      "[\"no-intro\", \"\", \"leapfrog - my first leappad\"]": {
+        "collection_version": "20261205-201306",
+        "dat_count": 1,
+        "disk_count": 0,
+        "disk_size_bytes": 0,
+        "disk_unknown_size_count": 0,
+        "header_dates": [],
+        "header_versions": [
+          "20261205-201306"
+        ],
+        "rom_count": 9,
+        "rom_size_bytes": 27262976,
         "rom_unknown_size_count": 0
       },
       "[\"no-intro\", \"\", \"luxor - abc 800 (flux)\"]": {
@@ -3288,14 +3508,14 @@
         "rom_unknown_size_count": 0
       },
       "[\"no-intro\", \"\", \"microsoft - xbox 360 (digital)\"]": {
-        "collection_version": "20261127-054314",
+        "collection_version": "20261206-164556",
         "dat_count": 1,
         "disk_count": 0,
         "disk_size_bytes": 0,
         "disk_unknown_size_count": 0,
         "header_dates": [],
         "header_versions": [
-          "20261127-054314"
+          "20261206-164556"
         ],
         "rom_count": 35124,
         "rom_size_bytes": 1693600871720,
@@ -3665,6 +3885,20 @@
         "rom_size_bytes": 181504,
         "rom_unknown_size_count": 0
       },
+      "[\"no-intro\", \"\", \"nintendo - game boy advance (#3320 + x506 + z014)\"]": {
+        "collection_version": "2026-12-08",
+        "dat_count": 1,
+        "disk_count": 0,
+        "disk_size_bytes": 0,
+        "disk_unknown_size_count": 0,
+        "header_dates": [],
+        "header_versions": [
+          "#3320 + x506 + z014"
+        ],
+        "rom_count": 3535,
+        "rom_size_bytes": 30987813515,
+        "rom_unknown_size_count": 0
+      },
       "[\"no-intro\", \"\", \"nintendo - game boy advance (e-reader)\"]": {
         "collection_version": "20260920-151102",
         "dat_count": 1,
@@ -3707,6 +3941,20 @@
         "rom_size_bytes": 8918172,
         "rom_unknown_size_count": 0
       },
+      "[\"no-intro\", \"\", \"nintendo - game boy advance (video) (#114)\"]": {
+        "collection_version": "2026-12-08",
+        "dat_count": 1,
+        "disk_count": 0,
+        "disk_size_bytes": 0,
+        "disk_unknown_size_count": 0,
+        "header_dates": [],
+        "header_versions": [
+          "#114"
+        ],
+        "rom_count": 47,
+        "rom_size_bytes": 1808516040,
+        "rom_unknown_size_count": 0
+      },
       "[\"no-intro\", \"\", \"nintendo - game boy advance (video)\"]": {
         "collection_version": "20261109-015220",
         "dat_count": 1,
@@ -3722,42 +3970,42 @@
         "rom_unknown_size_count": 0
       },
       "[\"no-intro\", \"\", \"nintendo - game boy advance\"]": {
-        "collection_version": "20261122-113507",
+        "collection_version": "20261204-235427",
         "dat_count": 1,
         "disk_count": 0,
         "disk_size_bytes": 0,
         "disk_unknown_size_count": 0,
         "header_dates": [],
         "header_versions": [
-          "20261122-113507"
+          "20261204-235427"
         ],
         "rom_count": 3535,
         "rom_size_bytes": 30987813515,
         "rom_unknown_size_count": 0
       },
       "[\"no-intro\", \"\", \"nintendo - game boy color\"]": {
-        "collection_version": "20261126-143637",
+        "collection_version": "20261204-131057",
         "dat_count": 1,
         "disk_count": 0,
         "disk_size_bytes": 0,
         "disk_unknown_size_count": 0,
         "header_dates": [],
         "header_versions": [
-          "20261126-143637"
+          "20261204-131057"
         ],
         "rom_count": 2044,
         "rom_size_bytes": 3229851376,
         "rom_unknown_size_count": 0
       },
       "[\"no-intro\", \"\", \"nintendo - game boy\"]": {
-        "collection_version": "20261127-011146",
+        "collection_version": "20261204-113311",
         "dat_count": 1,
         "disk_count": 0,
         "disk_size_bytes": 0,
         "disk_unknown_size_count": 0,
         "header_dates": [],
         "header_versions": [
-          "20261127-011146"
+          "20261204-113311"
         ],
         "rom_count": 2006,
         "rom_size_bytes": 490710016,
@@ -3805,6 +4053,20 @@
         "rom_size_bytes": 2046600702870,
         "rom_unknown_size_count": 0
       },
+      "[\"no-intro\", \"\", \"nintendo - new nintendo 3ds (decrypted) (#010 + z002)\"]": {
+        "collection_version": "2026-12-08",
+        "dat_count": 1,
+        "disk_count": 0,
+        "disk_size_bytes": 0,
+        "disk_unknown_size_count": 0,
+        "header_dates": [],
+        "header_versions": [
+          "#010 + z002"
+        ],
+        "rom_count": 11,
+        "rom_size_bytes": 35970351104,
+        "rom_unknown_size_count": 0
+      },
       "[\"no-intro\", \"\", \"nintendo - new nintendo 3ds (decrypted)\"]": {
         "collection_version": "20261110-081006",
         "dat_count": 1,
@@ -3817,6 +4079,20 @@
         ],
         "rom_count": 11,
         "rom_size_bytes": 35970351104,
+        "rom_unknown_size_count": 0
+      },
+      "[\"no-intro\", \"\", \"nintendo - new nintendo 3ds (digital) (deprecated) (#018 + z106)\"]": {
+        "collection_version": "2026-12-08",
+        "dat_count": 1,
+        "disk_count": 0,
+        "disk_size_bytes": 0,
+        "disk_unknown_size_count": 0,
+        "header_dates": [],
+        "header_versions": [
+          "#018 + z106"
+        ],
+        "rom_count": 337,
+        "rom_size_bytes": 19738207900,
         "rom_unknown_size_count": 0
       },
       "[\"no-intro\", \"\", \"nintendo - new nintendo 3ds (digital) (deprecated)\"]": {
@@ -3833,6 +4109,20 @@
         "rom_size_bytes": 19738207900,
         "rom_unknown_size_count": 0
       },
+      "[\"no-intro\", \"\", \"nintendo - new nintendo 3ds (encrypted) (#010 + z002)\"]": {
+        "collection_version": "2026-12-08",
+        "dat_count": 1,
+        "disk_count": 0,
+        "disk_size_bytes": 0,
+        "disk_unknown_size_count": 0,
+        "header_dates": [],
+        "header_versions": [
+          "#010 + z002"
+        ],
+        "rom_count": 11,
+        "rom_size_bytes": 35970351104,
+        "rom_unknown_size_count": 0
+      },
       "[\"no-intro\", \"\", \"nintendo - new nintendo 3ds (encrypted)\"]": {
         "collection_version": "20261110-081006",
         "dat_count": 1,
@@ -3847,18 +4137,32 @@
         "rom_size_bytes": 35970351104,
         "rom_unknown_size_count": 0
       },
-      "[\"no-intro\", \"\", \"nintendo - nintendo 3ds (decrypted)\"]": {
-        "collection_version": "20261125-054755",
+      "[\"no-intro\", \"\", \"nintendo - nintendo 3ds (decrypted) (#1873 + x062 + z252)\"]": {
+        "collection_version": "2026-12-08",
         "dat_count": 1,
         "disk_count": 0,
         "disk_size_bytes": 0,
         "disk_unknown_size_count": 0,
         "header_dates": [],
         "header_versions": [
-          "20261125-054755"
+          "#1873 + x062 + z252"
         ],
-        "rom_count": 2168,
-        "rom_size_bytes": 2139447917056,
+        "rom_count": 2186,
+        "rom_size_bytes": 2149648464384,
+        "rom_unknown_size_count": 0
+      },
+      "[\"no-intro\", \"\", \"nintendo - nintendo 3ds (decrypted)\"]": {
+        "collection_version": "20261207-153719",
+        "dat_count": 1,
+        "disk_count": 0,
+        "disk_size_bytes": 0,
+        "disk_unknown_size_count": 0,
+        "header_dates": [],
+        "header_versions": [
+          "20261207-153719"
+        ],
+        "rom_count": 2186,
+        "rom_size_bytes": 2149648464384,
         "rom_unknown_size_count": 0
       },
       "[\"no-intro\", \"\", \"nintendo - nintendo 3ds (digital) (cdn)\"]": {
@@ -3875,15 +4179,29 @@
         "rom_size_bytes": 2504703739756,
         "rom_unknown_size_count": 0
       },
-      "[\"no-intro\", \"\", \"nintendo - nintendo 3ds (digital) (deprecated)\"]": {
-        "collection_version": "20261117-113953",
+      "[\"no-intro\", \"\", \"nintendo - nintendo 3ds (digital) (deprecated) (#609 + z368)\"]": {
+        "collection_version": "2026-12-08",
         "dat_count": 1,
         "disk_count": 0,
         "disk_size_bytes": 0,
         "disk_unknown_size_count": 0,
         "header_dates": [],
         "header_versions": [
-          "20261117-113953"
+          "#609 + z368"
+        ],
+        "rom_count": 977,
+        "rom_size_bytes": 253225153216,
+        "rom_unknown_size_count": 0
+      },
+      "[\"no-intro\", \"\", \"nintendo - nintendo 3ds (digital) (deprecated)\"]": {
+        "collection_version": "20261129-110344",
+        "dat_count": 1,
+        "disk_count": 0,
+        "disk_size_bytes": 0,
+        "disk_unknown_size_count": 0,
+        "header_dates": [],
+        "header_versions": [
+          "20261129-110344"
         ],
         "rom_count": 977,
         "rom_size_bytes": 253225153216,
@@ -3931,18 +4249,32 @@
         "rom_size_bytes": 4125800616924,
         "rom_unknown_size_count": 0
       },
-      "[\"no-intro\", \"\", \"nintendo - nintendo 3ds (encrypted)\"]": {
-        "collection_version": "20261125-054755",
+      "[\"no-intro\", \"\", \"nintendo - nintendo 3ds (encrypted) (#1873 + x062 + z252)\"]": {
+        "collection_version": "2026-12-08",
         "dat_count": 1,
         "disk_count": 0,
         "disk_size_bytes": 0,
         "disk_unknown_size_count": 0,
         "header_dates": [],
         "header_versions": [
-          "20261125-054755"
+          "#1873 + x062 + z252"
         ],
-        "rom_count": 2170,
-        "rom_size_bytes": 2139448965632,
+        "rom_count": 2188,
+        "rom_size_bytes": 2149649512960,
+        "rom_unknown_size_count": 0
+      },
+      "[\"no-intro\", \"\", \"nintendo - nintendo 3ds (encrypted)\"]": {
+        "collection_version": "20261207-153719",
+        "dat_count": 1,
+        "disk_count": 0,
+        "disk_size_bytes": 0,
+        "disk_unknown_size_count": 0,
+        "header_dates": [],
+        "header_versions": [
+          "20261207-153719"
+        ],
+        "rom_count": 2188,
+        "rom_size_bytes": 2149649512960,
         "rom_unknown_size_count": 0
       },
       "[\"no-intro\", \"\", \"nintendo - nintendo 64 (bigendian)\"]": {
@@ -4001,18 +4333,32 @@
         "rom_size_bytes": 1449717760,
         "rom_unknown_size_count": 0
       },
-      "[\"no-intro\", \"\", \"nintendo - nintendo ds (decrypted)\"]": {
-        "collection_version": "20261126-175939",
+      "[\"no-intro\", \"\", \"nintendo - nintendo ds (decrypted) (#6800 + x220 + z695)\"]": {
+        "collection_version": "2026-12-08",
         "dat_count": 1,
         "disk_count": 0,
         "disk_size_bytes": 0,
         "disk_unknown_size_count": 0,
         "header_dates": [],
         "header_versions": [
-          "20261126-175939"
+          "#6800 + x220 + z695"
         ],
-        "rom_count": 7679,
-        "rom_size_bytes": 431212468730,
+        "rom_count": 7682,
+        "rom_size_bytes": 432017775098,
+        "rom_unknown_size_count": 0
+      },
+      "[\"no-intro\", \"\", \"nintendo - nintendo ds (decrypted)\"]": {
+        "collection_version": "20261207-210240",
+        "dat_count": 1,
+        "disk_count": 0,
+        "disk_size_bytes": 0,
+        "disk_unknown_size_count": 0,
+        "header_dates": [],
+        "header_versions": [
+          "20261207-210240"
+        ],
+        "rom_count": 7682,
+        "rom_size_bytes": 432017775098,
         "rom_unknown_size_count": 0
       },
       "[\"no-intro\", \"\", \"nintendo - nintendo ds (download play)\"]": {
@@ -4029,6 +4375,20 @@
         "rom_size_bytes": 1873825884,
         "rom_unknown_size_count": 0
       },
+      "[\"no-intro\", \"\", \"nintendo - nintendo ds (dsvision sd cards) (#008)\"]": {
+        "collection_version": "2026-12-08",
+        "dat_count": 1,
+        "disk_count": 0,
+        "disk_size_bytes": 0,
+        "disk_unknown_size_count": 0,
+        "header_dates": [],
+        "header_versions": [
+          "#008"
+        ],
+        "rom_count": 8,
+        "rom_size_bytes": 4765253632,
+        "rom_unknown_size_count": 0
+      },
       "[\"no-intro\", \"\", \"nintendo - nintendo ds (dsvision sd cards)\"]": {
         "collection_version": "20221023-022924",
         "dat_count": 1,
@@ -4043,32 +4403,88 @@
         "rom_size_bytes": 4765253632,
         "rom_unknown_size_count": 0
       },
-      "[\"no-intro\", \"\", \"nintendo - nintendo ds (encrypted)\"]": {
-        "collection_version": "20261126-175939",
+      "[\"no-intro\", \"\", \"nintendo - nintendo ds (encrypted) (#6800 + x220 + z695)\"]": {
+        "collection_version": "2026-12-08",
         "dat_count": 1,
         "disk_count": 0,
         "disk_size_bytes": 0,
         "disk_unknown_size_count": 0,
         "header_dates": [],
         "header_versions": [
-          "20261126-175939"
+          "#6800 + x220 + z695"
         ],
-        "rom_count": 7668,
-        "rom_size_bytes": 431069720089,
+        "rom_count": 7671,
+        "rom_size_bytes": 431875026457,
+        "rom_unknown_size_count": 0
+      },
+      "[\"no-intro\", \"\", \"nintendo - nintendo ds (encrypted)\"]": {
+        "collection_version": "20261207-210240",
+        "dat_count": 1,
+        "disk_count": 0,
+        "disk_size_bytes": 0,
+        "disk_unknown_size_count": 0,
+        "header_dates": [],
+        "header_versions": [
+          "20261207-210240"
+        ],
+        "rom_count": 7671,
+        "rom_size_bytes": 431875026457,
+        "rom_unknown_size_count": 0
+      },
+      "[\"no-intro\", \"\", \"nintendo - nintendo dsi (decrypted) (#012 + z058)\"]": {
+        "collection_version": "2026-12-08",
+        "dat_count": 1,
+        "disk_count": 0,
+        "disk_size_bytes": 0,
+        "disk_unknown_size_count": 0,
+        "header_dates": [],
+        "header_versions": [
+          "#012 + z058"
+        ],
+        "rom_count": 80,
+        "rom_size_bytes": 9882262928,
         "rom_unknown_size_count": 0
       },
       "[\"no-intro\", \"\", \"nintendo - nintendo dsi (decrypted)\"]": {
-        "collection_version": "20261028-114751",
+        "collection_version": "20261202-152104",
         "dat_count": 1,
         "disk_count": 0,
         "disk_size_bytes": 0,
         "disk_unknown_size_count": 0,
         "header_dates": [],
         "header_versions": [
-          "20261028-114751"
+          "20261202-152104"
         ],
-        "rom_count": 78,
-        "rom_size_bytes": 9613827472,
+        "rom_count": 80,
+        "rom_size_bytes": 9882262928,
+        "rom_unknown_size_count": 0
+      },
+      "[\"no-intro\", \"\", \"nintendo - nintendo dsi (digital) (#1068)\"]": {
+        "collection_version": "2026-12-08",
+        "dat_count": 1,
+        "disk_count": 0,
+        "disk_size_bytes": 0,
+        "disk_unknown_size_count": 0,
+        "header_dates": [],
+        "header_versions": [
+          "#1068"
+        ],
+        "rom_count": 1087,
+        "rom_size_bytes": 7743763668,
+        "rom_unknown_size_count": 0
+      },
+      "[\"no-intro\", \"\", \"nintendo - nintendo dsi (digital) (cdn) (decrypted) (#1726)\"]": {
+        "collection_version": "2026-12-08",
+        "dat_count": 1,
+        "disk_count": 0,
+        "disk_size_bytes": 0,
+        "disk_unknown_size_count": 0,
+        "header_dates": [],
+        "header_versions": [
+          "#1726"
+        ],
+        "rom_count": 7392,
+        "rom_size_bytes": 13938287052,
         "rom_unknown_size_count": 0
       },
       "[\"no-intro\", \"\", \"nintendo - nintendo dsi (digital) (cdn) (decrypted)\"]": {
@@ -4083,6 +4499,20 @@
         ],
         "rom_count": 7392,
         "rom_size_bytes": 13938287052,
+        "rom_unknown_size_count": 0
+      },
+      "[\"no-intro\", \"\", \"nintendo - nintendo dsi (digital) (cdn) (encrypted) (#1726)\"]": {
+        "collection_version": "2026-12-08",
+        "dat_count": 1,
+        "disk_count": 0,
+        "disk_size_bytes": 0,
+        "disk_unknown_size_count": 0,
+        "header_dates": [],
+        "header_versions": [
+          "#1726"
+        ],
+        "rom_count": 24044,
+        "rom_size_bytes": 14059624800,
         "rom_unknown_size_count": 0
       },
       "[\"no-intro\", \"\", \"nintendo - nintendo dsi (digital) (cdn) (encrypted)\"]": {
@@ -4113,46 +4543,60 @@
         "rom_size_bytes": 7743763668,
         "rom_unknown_size_count": 0
       },
-      "[\"no-intro\", \"\", \"nintendo - nintendo dsi (encrypted)\"]": {
-        "collection_version": "20261028-114751",
+      "[\"no-intro\", \"\", \"nintendo - nintendo dsi (encrypted) (#012 + z058)\"]": {
+        "collection_version": "2026-12-08",
         "dat_count": 1,
         "disk_count": 0,
         "disk_size_bytes": 0,
         "disk_unknown_size_count": 0,
         "header_dates": [],
         "header_versions": [
-          "20261028-114751"
+          "#012 + z058"
         ],
-        "rom_count": 73,
-        "rom_size_bytes": 9361907072,
+        "rom_count": 75,
+        "rom_size_bytes": 9630342528,
+        "rom_unknown_size_count": 0
+      },
+      "[\"no-intro\", \"\", \"nintendo - nintendo dsi (encrypted)\"]": {
+        "collection_version": "20261202-152104",
+        "dat_count": 1,
+        "disk_count": 0,
+        "disk_size_bytes": 0,
+        "disk_unknown_size_count": 0,
+        "header_dates": [],
+        "header_versions": [
+          "20261202-152104"
+        ],
+        "rom_count": 75,
+        "rom_size_bytes": 9630342528,
         "rom_unknown_size_count": 0
       },
       "[\"no-intro\", \"\", \"nintendo - nintendo entertainment system (headered)\"]": {
-        "collection_version": "20261121-045604",
+        "collection_version": "20261208-001603",
         "dat_count": 1,
         "disk_count": 0,
         "disk_size_bytes": 0,
         "disk_unknown_size_count": 0,
         "header_dates": [],
         "header_versions": [
-          "20261121-045604"
+          "20261208-001603"
         ],
-        "rom_count": 4572,
-        "rom_size_bytes": 1203465648,
+        "rom_count": 4573,
+        "rom_size_bytes": 1205038528,
         "rom_unknown_size_count": 0
       },
       "[\"no-intro\", \"\", \"nintendo - nintendo entertainment system (headerless)\"]": {
-        "collection_version": "20261121-045604",
+        "collection_version": "20261208-001603",
         "dat_count": 1,
         "disk_count": 0,
         "disk_size_bytes": 0,
         "disk_unknown_size_count": 0,
         "header_dates": [],
         "header_versions": [
-          "20261121-045604"
+          "20261208-001603"
         ],
-        "rom_count": 4575,
-        "rom_size_bytes": 1204043776,
+        "rom_count": 4576,
+        "rom_size_bytes": 1205616640,
         "rom_unknown_size_count": 0
       },
       "[\"no-intro\", \"\", \"nintendo - nintendo gamecube (memory card)\"]": {
@@ -4226,14 +4670,14 @@
         "rom_unknown_size_count": 0
       },
       "[\"no-intro\", \"\", \"nintendo - super nintendo entertainment system\"]": {
-        "collection_version": "20261125-022418",
+        "collection_version": "20261204-090533",
         "dat_count": 1,
         "disk_count": 0,
         "disk_size_bytes": 0,
         "disk_unknown_size_count": 0,
         "header_dates": [],
         "header_versions": [
-          "20261125-022418"
+          "20261204-090533"
         ],
         "rom_count": 4145,
         "rom_size_bytes": 6382614099,
@@ -4408,14 +4852,14 @@
         "rom_unknown_size_count": 0
       },
       "[\"no-intro\", \"\", \"project egg\"]": {
-        "collection_version": "20260829-053340",
+        "collection_version": "20261204-091739",
         "dat_count": 1,
         "disk_count": 0,
         "disk_size_bytes": 0,
         "disk_unknown_size_count": 0,
         "header_dates": [],
         "header_versions": [
-          "20260829-053340"
+          "20261204-091739"
         ],
         "rom_count": 2447,
         "rom_size_bytes": 13476135902,
@@ -4506,14 +4950,14 @@
         "rom_unknown_size_count": 0
       },
       "[\"no-intro\", \"\", \"sega - game gear\"]": {
-        "collection_version": "20261107-104734",
+        "collection_version": "20261201-111354",
         "dat_count": 1,
         "disk_count": 0,
         "disk_size_bytes": 0,
         "disk_unknown_size_count": 0,
         "header_dates": [],
         "header_versions": [
-          "20261107-104734"
+          "20261201-111354"
         ],
         "rom_count": 828,
         "rom_size_bytes": 307296344,
@@ -4534,17 +4978,17 @@
         "rom_unknown_size_count": 0
       },
       "[\"no-intro\", \"\", \"sega - mega drive - genesis\"]": {
-        "collection_version": "20261127-233534",
+        "collection_version": "20261208-044618",
         "dat_count": 1,
         "disk_count": 0,
         "disk_size_bytes": 0,
         "disk_unknown_size_count": 0,
         "header_dates": [],
         "header_versions": [
-          "20261127-233534"
+          "20261208-044618"
         ],
-        "rom_count": 2894,
-        "rom_size_bytes": 4150053357,
+        "rom_count": 2902,
+        "rom_size_bytes": 4161063405,
         "rom_unknown_size_count": 0
       },
       "[\"no-intro\", \"\", \"sega - pico\"]": {
@@ -4657,6 +5101,20 @@
         ],
         "rom_count": 336,
         "rom_size_bytes": 127868318,
+        "rom_unknown_size_count": 0
+      },
+      "[\"no-intro\", \"\", \"sinclair - zx spectrum +3 (#130)\"]": {
+        "collection_version": "2026-12-08",
+        "dat_count": 1,
+        "disk_count": 0,
+        "disk_size_bytes": 0,
+        "disk_unknown_size_count": 0,
+        "header_dates": [],
+        "header_versions": [
+          "#130"
+        ],
+        "rom_count": 130,
+        "rom_size_bytes": 29374550,
         "rom_unknown_size_count": 0
       },
       "[\"no-intro\", \"\", \"sinclair - zx spectrum +3\"]": {
@@ -4883,6 +5341,20 @@
         "rom_size_bytes": 14087911104,
         "rom_unknown_size_count": 0
       },
+      "[\"no-intro\", \"\", \"sony - playstation vita (blackfinpsv) (#624 + x002 + z297)\"]": {
+        "collection_version": "2026-12-08",
+        "dat_count": 1,
+        "disk_count": 0,
+        "disk_size_bytes": 0,
+        "disk_unknown_size_count": 0,
+        "header_dates": [],
+        "header_versions": [
+          "#624 + x002 + z297"
+        ],
+        "rom_count": 67,
+        "rom_size_bytes": 181084880896,
+        "rom_unknown_size_count": 0
+      },
       "[\"no-intro\", \"\", \"sony - playstation vita (blackfinpsv)\"]": {
         "collection_version": "20261124-075750",
         "dat_count": 1,
@@ -4895,6 +5367,20 @@
         ],
         "rom_count": 67,
         "rom_size_bytes": 181084880896,
+        "rom_unknown_size_count": 0
+      },
+      "[\"no-intro\", \"\", \"sony - playstation vita (nonpdrm) (#624 + x002 + z297)\"]": {
+        "collection_version": "2026-12-08",
+        "dat_count": 1,
+        "disk_count": 0,
+        "disk_size_bytes": 0,
+        "disk_unknown_size_count": 0,
+        "header_dates": [],
+        "header_versions": [
+          "#624 + x002 + z297"
+        ],
+        "rom_count": 431605,
+        "rom_size_bytes": 794116379530,
         "rom_unknown_size_count": 0
       },
       "[\"no-intro\", \"\", \"sony - playstation vita (nonpdrm)\"]": {
@@ -4939,6 +5425,20 @@
         "rom_size_bytes": 1413337342465,
         "rom_unknown_size_count": 0
       },
+      "[\"no-intro\", \"\", \"sony - playstation vita (psvgamesd) (#624 + x002 + z297)\"]": {
+        "collection_version": "2026-12-08",
+        "dat_count": 1,
+        "disk_count": 0,
+        "disk_size_bytes": 0,
+        "disk_unknown_size_count": 0,
+        "header_dates": [],
+        "header_versions": [
+          "#624 + x002 + z297"
+        ],
+        "rom_count": 527,
+        "rom_size_bytes": 1256932291560,
+        "rom_unknown_size_count": 0
+      },
       "[\"no-intro\", \"\", \"sony - playstation vita (psvgamesd)\"]": {
         "collection_version": "20261124-075750",
         "dat_count": 1,
@@ -4951,6 +5451,20 @@
         ],
         "rom_count": 527,
         "rom_size_bytes": 1256932291560,
+        "rom_unknown_size_count": 0
+      },
+      "[\"no-intro\", \"\", \"sony - playstation vita (vpk) (#624 + x002 + z297)\"]": {
+        "collection_version": "2026-12-08",
+        "dat_count": 1,
+        "disk_count": 0,
+        "disk_size_bytes": 0,
+        "disk_unknown_size_count": 0,
+        "header_dates": [],
+        "header_versions": [
+          "#624 + x002 + z297"
+        ],
+        "rom_count": 240,
+        "rom_size_bytes": 434559088033,
         "rom_unknown_size_count": 0
       },
       "[\"no-intro\", \"\", \"sony - playstation vita (vpk)\"]": {
@@ -5023,7 +5537,21 @@
         "rom_size_bytes": 863296154,
         "rom_unknown_size_count": 0
       },
-      "[\"no-intro\", \"\", \"timetop gameking\"]": {
+      "[\"no-intro\", \"\", \"timetop - gameking 3\"]": {
+        "collection_version": "20261204-134143",
+        "dat_count": 1,
+        "disk_count": 0,
+        "disk_size_bytes": 0,
+        "disk_unknown_size_count": 0,
+        "header_dates": [],
+        "header_versions": [
+          "20261204-134143"
+        ],
+        "rom_count": 4,
+        "rom_size_bytes": 2097152,
+        "rom_unknown_size_count": 0
+      },
+      "[\"no-intro\", \"\", \"timetop - gameking\"]": {
         "collection_version": "20261117-080830",
         "dat_count": 1,
         "disk_count": 0,
@@ -5136,14 +5664,14 @@
         "rom_unknown_size_count": 0
       },
       "[\"no-intro\", \"\", \"vtech - v.smile\"]": {
-        "collection_version": "20261119-084528",
+        "collection_version": "20261206-114424",
         "dat_count": 1,
         "disk_count": 0,
         "disk_size_bytes": 0,
         "disk_unknown_size_count": 0,
         "header_dates": [],
         "header_versions": [
-          "20261119-084528"
+          "20261206-114424"
         ],
         "rom_count": 461,
         "rom_size_bytes": 3902799872,
@@ -5178,17 +5706,17 @@
         "rom_unknown_size_count": 0
       },
       "[\"no-intro\", \"\", \"yamaha - copera\"]": {
-        "collection_version": "20260910-012310",
+        "collection_version": "20261207-221706",
         "dat_count": 1,
         "disk_count": 0,
         "disk_size_bytes": 0,
         "disk_unknown_size_count": 0,
         "header_dates": [],
         "header_versions": [
-          "20260910-012310"
+          "20261207-221706"
         ],
-        "rom_count": 8,
-        "rom_size_bytes": 8388608,
+        "rom_count": 9,
+        "rom_size_bytes": 8912896,
         "rom_unknown_size_count": 0
       },
       "[\"no-intro\", \"\", \"zeebo - zeebo\"]": {
@@ -5206,17 +5734,17 @@
         "rom_unknown_size_count": 0
       },
       "[\"non-game\", \"\", \"cd-rom\"]": {
-        "collection_version": "20261124-082521",
+        "collection_version": "20261205-074600",
         "dat_count": 1,
         "disk_count": 0,
         "disk_size_bytes": 0,
         "disk_unknown_size_count": 0,
         "header_dates": [],
         "header_versions": [
-          "20261124-082521"
+          "20261205-074600"
         ],
-        "rom_count": 1346,
-        "rom_size_bytes": 273389390568,
+        "rom_count": 1348,
+        "rom_size_bytes": 273466244617,
         "rom_unknown_size_count": 0
       },
       "[\"non-game\", \"\", \"dvd-rom\"]": {
@@ -5681,6 +6209,20 @@
         "rom_size_bytes": 47580839936,
         "rom_unknown_size_count": 0
       },
+      "[\"non-redump\", \"\", \"non-redump - sony - playstation portable (#210 + x020 + z028)\"]": {
+        "collection_version": "2026-12-08",
+        "dat_count": 1,
+        "disk_count": 0,
+        "disk_size_bytes": 0,
+        "disk_unknown_size_count": 0,
+        "header_dates": [],
+        "header_versions": [
+          "#210 + x020 + z028"
+        ],
+        "rom_count": 285,
+        "rom_size_bytes": 256856091464,
+        "rom_unknown_size_count": 0
+      },
       "[\"non-redump\", \"\", \"non-redump - sony - playstation portable\"]": {
         "collection_version": "20261116-002916",
         "dat_count": 1,
@@ -5751,64 +6293,6 @@
         "rom_size_bytes": 4049023415,
         "rom_unknown_size_count": 0
       },
-      "[\"redump bios\", \"\", \"microsoft - xbox - bios images (dom version) (9)\"]": {
-        "collection_version": "2024-03-26",
-        "dat_count": 1,
-        "disk_count": 0,
-        "disk_size_bytes": 0,
-        "disk_unknown_size_count": 0,
-        "header_dates": [],
-        "header_versions": [
-          "2024-03-26"
-        ],
-        "rom_count": 9,
-        "rom_size_bytes": 4195328,
-        "rom_unknown_size_count": 0
-      },
-      "[\"redump bios\", \"\", \"nintendo - gamecube - bios images (dom version) (17)\"]": {
-        "collection_version": "2024-03-26",
-        "dat_count": 1,
-        "disk_count": 0,
-        "disk_size_bytes": 0,
-        "disk_unknown_size_count": 0,
-        "header_dates": [],
-        "header_versions": [
-          "2024-03-26"
-        ],
-        "rom_count": 17,
-        "rom_size_bytes": 25821184,
-        "rom_unknown_size_count": 0
-      },
-      "[\"redump bios\", \"\", \"sony - playstation - bios images (dom version) (24)\"]": {
-        "collection_version": "2024-03-26",
-        "dat_count": 1,
-        "disk_count": 0,
-        "disk_size_bytes": 0,
-        "disk_unknown_size_count": 0,
-        "header_dates": [],
-        "header_versions": [
-          "2024-03-26"
-        ],
-        "rom_count": 24,
-        "rom_size_bytes": 13107200,
-        "rom_unknown_size_count": 0
-      },
-      "[\"redump bios\", \"\", \"sony - playstation 2 - bios images (dom version) (140)\"]": {
-        "collection_version": "2025-12-04",
-        "dat_count": 1,
-        "disk_count": 0,
-        "disk_size_bytes": 0,
-        "disk_unknown_size_count": 0,
-        "header_dates": [
-          "2025-12-04"
-        ],
-        "header_versions": [
-          "1.0"
-        ],
-        "rom_count": 141,
-        "rom_size_bytes": 482050048,
-        "rom_unknown_size_count": 0
-      },
       "[\"redump custom\", \"\", \"audio cd - spillover tracks - datfile (103)\"]": {
         "collection_version": "2024-05-01 05-24-00",
         "dat_count": 1,
@@ -5825,100 +6309,100 @@
         "rom_size_bytes": 142251940,
         "rom_unknown_size_count": 0
       },
-      "[\"redump custom\", \"\", \"nintendo - gamecube - nkit ciso [lossless] (2021)\"]": {
-        "collection_version": "2026-08-29 15-47-32",
+      "[\"redump custom\", \"\", \"nintendo - gamecube - nkit ciso [lossless] (2022)\"]": {
+        "collection_version": "2026-11-14 21-50-17",
         "dat_count": 1,
         "disk_count": 0,
         "disk_size_bytes": 0,
         "disk_unknown_size_count": 0,
         "header_dates": [
-          "2026-08-29 15-47-32"
+          "2026-11-14 21-50-17"
         ],
         "header_versions": [
-          "2026-08-29 15-47-32"
+          "2026-11-14 21-50-17"
         ],
-        "rom_count": 2021,
-        "rom_size_bytes": 2206724277056,
+        "rom_count": 2022,
+        "rom_size_bytes": 2208186025344,
         "rom_unknown_size_count": 0
       },
-      "[\"redump custom\", \"\", \"nintendo - gamecube - nkit iso (2021)\"]": {
-        "collection_version": "2026-08-29 15-47-33",
+      "[\"redump custom\", \"\", \"nintendo - gamecube - nkit iso (2022)\"]": {
+        "collection_version": "2026-11-14 21-50-17",
         "dat_count": 1,
         "disk_count": 0,
         "disk_size_bytes": 0,
         "disk_unknown_size_count": 0,
         "header_dates": [
-          "2026-08-29 15-47-33"
+          "2026-11-14 21-50-17"
         ],
         "header_versions": [
-          "2026-08-29 15-47-33"
+          "2026-11-14 21-50-17"
         ],
-        "rom_count": 2021,
-        "rom_size_bytes": 2080151683072,
+        "rom_count": 2022,
+        "rom_size_bytes": 2080155076608,
         "rom_unknown_size_count": 0
       },
-      "[\"redump custom\", \"\", \"nintendo - gamecube - nkit rvz [zstd-19-128k] (2021)\"]": {
-        "collection_version": "2026-08-29 15-47-32",
+      "[\"redump custom\", \"\", \"nintendo - gamecube - nkit rvz [zstd-19-128k] (2022)\"]": {
+        "collection_version": "2026-11-14 21-50-17",
         "dat_count": 1,
         "disk_count": 0,
         "disk_size_bytes": 0,
         "disk_unknown_size_count": 0,
         "header_dates": [
-          "2026-08-29 15-47-32"
+          "2026-11-14 21-50-17"
         ],
         "header_versions": [
-          "2026-08-29 15-47-32"
+          "2026-11-14 21-50-17"
         ],
-        "rom_count": 2021,
-        "rom_size_bytes": 1635506709624,
+        "rom_count": 2022,
+        "rom_size_bytes": 1635508615816,
         "rom_unknown_size_count": 0
       },
-      "[\"redump custom\", \"\", \"nintendo - wii - nkit rvz [zstd-19-128k] (3781)\"]": {
-        "collection_version": "2026-08-29 15-51-08",
+      "[\"redump custom\", \"\", \"nintendo - wii - nkit rvz [zstd-19-128k] (3782)\"]": {
+        "collection_version": "2026-11-14 21-05-33",
         "dat_count": 1,
         "disk_count": 0,
         "disk_size_bytes": 0,
         "disk_unknown_size_count": 0,
         "header_dates": [
-          "2026-08-29 15-51-08"
+          "2026-11-14 21-05-33"
         ],
         "header_versions": [
-          "2026-08-29 15-51-08"
+          "2026-11-14 21-05-33"
         ],
-        "rom_count": 3781,
+        "rom_count": 3782,
         "rom_size_bytes": 6471353243716,
-        "rom_unknown_size_count": 0
+        "rom_unknown_size_count": 1
       },
-      "[\"redump custom\", \"\", \"nintendo - wii - nkit wbfs [lossless] (3781)\"]": {
-        "collection_version": "2026-08-29 15-51-09",
+      "[\"redump custom\", \"\", \"nintendo - wii - nkit wbfs [lossless] (3782)\"]": {
+        "collection_version": "2026-11-14 21-05-34",
         "dat_count": 1,
         "disk_count": 0,
         "disk_size_bytes": 0,
         "disk_unknown_size_count": 0,
         "header_dates": [
-          "2026-08-29 15-51-09"
+          "2026-11-14 21-05-34"
         ],
         "header_versions": [
-          "2026-08-29 15-51-09"
+          "2026-11-14 21-05-34"
         ],
-        "rom_count": 3781,
+        "rom_count": 3782,
         "rom_size_bytes": 8211006488576,
-        "rom_unknown_size_count": 0
+        "rom_unknown_size_count": 1
       },
-      "[\"redump custom\", \"\", \"nintendo - wii u - wux (541)\"]": {
-        "collection_version": "2026-08-29 15-52-43",
+      "[\"redump custom\", \"\", \"nintendo - wii u - wux (542)\"]": {
+        "collection_version": "2026-11-14 21-02-57",
         "dat_count": 1,
         "disk_count": 0,
         "disk_size_bytes": 0,
         "disk_unknown_size_count": 0,
         "header_dates": [
-          "2026-08-29 15-52-43"
+          "2026-11-14 21-02-57"
         ],
         "header_versions": [
-          "2026-08-29 15-52-43"
+          "2026-11-14 21-02-57"
         ],
-        "rom_count": 541,
-        "rom_size_bytes": 4351177719808,
+        "rom_count": 542,
+        "rom_size_bytes": 4368835117056,
         "rom_unknown_size_count": 0
       },
       "[\"source code - aftermarket\", \"\", \"source code - atari - atari 2600 (aftermarket)\"]": {
@@ -6230,17 +6714,17 @@
         "rom_unknown_size_count": 0
       },
       "[\"unofficial\", \"\", \"unofficial - nintendo - wii (digital) (deprecated) (wad)\"]": {
-        "collection_version": "20261107-152816",
+        "collection_version": "20261207-223713",
         "dat_count": 1,
         "disk_count": 0,
         "disk_size_bytes": 0,
         "disk_unknown_size_count": 0,
         "header_dates": [],
         "header_versions": [
-          "20261107-152816"
+          "20261207-223713"
         ],
-        "rom_count": 3298,
-        "rom_size_bytes": 70090791240,
+        "rom_count": 3299,
+        "rom_size_bytes": 70122607432,
         "rom_unknown_size_count": 0
       },
       "[\"unofficial\", \"\", \"unofficial - nintendo - wii (digital) (split dlc) (deprecated) (wad)\"]": {
@@ -6255,6 +6739,20 @@
         ],
         "rom_count": 4839,
         "rom_size_bytes": 109275123030,
+        "rom_unknown_size_count": 0
+      },
+      "[\"unofficial\", \"\", \"unofficial - nintendo - wii u (digital) (deprecated) (#142)\"]": {
+        "collection_version": "2026-12-08",
+        "dat_count": 1,
+        "disk_count": 0,
+        "disk_size_bytes": 0,
+        "disk_unknown_size_count": 0,
+        "header_dates": [],
+        "header_versions": [
+          "#142"
+        ],
+        "rom_count": 20946,
+        "rom_size_bytes": 101858180023,
         "rom_unknown_size_count": 0
       },
       "[\"unofficial\", \"\", \"unofficial - nintendo - wii u (digital) (deprecated)\"]": {
@@ -6370,17 +6868,17 @@
         "rom_unknown_size_count": 0
       },
       "[\"unofficial\", \"\", \"unofficial - sony - playstation portable (umd video)\"]": {
-        "collection_version": "20260912-034718",
+        "collection_version": "20261204-014800",
         "dat_count": 1,
         "disk_count": 0,
         "disk_size_bytes": 0,
         "disk_unknown_size_count": 0,
         "header_dates": [],
         "header_versions": [
-          "20260912-034718"
+          "20261204-014800"
         ],
         "rom_count": 1206,
-        "rom_size_bytes": 1895436251136,
+        "rom_size_bytes": 1895480293376,
         "rom_unknown_size_count": 0
       },
       "[\"unofficial\", \"\", \"unofficial - sony - playstation vita (psn) (decrypted) (nonpdrm)\"]": {
@@ -6841,19 +7339,19 @@
         "rom_unknown_size_count": 0
       },
       "[\"systems\", \"Apple Macintosh\"]": {
-        "collection_version": "2026-12-01 16-47-35",
+        "collection_version": "2026-12-06 05-43-40",
         "dat_count": 1,
         "disk_count": 0,
         "disk_size_bytes": 0,
         "disk_unknown_size_count": 0,
         "header_dates": [
-          "2026-12-01 16-47-35"
+          "2026-12-06 05-43-40"
         ],
         "header_versions": [
-          "2026-12-01 16-47-35"
+          "2026-12-06 05-43-40"
         ],
-        "rom_count": 4616,
-        "rom_size_bytes": 1286845286692,
+        "rom_count": 4624,
+        "rom_size_bytes": 1289575862752,
         "rom_unknown_size_count": 0
       },
       "[\"systems\", \"Apple Newton\"]": {
@@ -6921,48 +7419,48 @@
         "rom_unknown_size_count": 0
       },
       "[\"systems\", \"Audio CD - Extras\"]": {
-        "collection_version": "2026-12-01 16-47-35",
+        "collection_version": "2026-12-07 17-13-38",
         "dat_count": 1,
         "disk_count": 0,
         "disk_size_bytes": 0,
         "disk_unknown_size_count": 0,
         "header_dates": [
-          "2026-12-01 16-47-35"
+          "2026-12-07 17-13-38"
         ],
         "header_versions": [
-          "2026-12-01 16-47-35"
+          "2026-12-07 17-13-38"
         ],
-        "rom_count": 235,
-        "rom_size_bytes": 577169908,
+        "rom_count": 237,
+        "rom_size_bytes": 577734388,
         "rom_unknown_size_count": 0
       },
       "[\"systems\", \"Audio CD\"]": {
-        "collection_version": "2026-12-01 16-47-35",
+        "collection_version": "2026-12-07 17-13-38",
         "dat_count": 1,
         "disk_count": 0,
         "disk_size_bytes": 0,
         "disk_unknown_size_count": 0,
         "header_dates": [
-          "2026-12-01 16-47-35"
+          "2026-12-07 17-13-38"
         ],
         "header_versions": [
-          "2026-12-01 16-47-35"
+          "2026-12-07 17-13-38"
         ],
-        "rom_count": 168690,
-        "rom_size_bytes": 4201162362921,
+        "rom_count": 169321,
+        "rom_size_bytes": 4217583940998,
         "rom_unknown_size_count": 0
       },
       "[\"systems\", \"BD-Video\"]": {
-        "collection_version": "2026-11-28 23-24-28",
+        "collection_version": "2026-12-03 04-42-38",
         "dat_count": 1,
         "disk_count": 0,
         "disk_size_bytes": 0,
         "disk_unknown_size_count": 0,
         "header_dates": [
-          "2026-11-28 23-24-28"
+          "2026-12-03 04-42-38"
         ],
         "header_versions": [
-          "2026-11-28 23-24-28"
+          "2026-12-03 04-42-38"
         ],
         "rom_count": 270,
         "rom_size_bytes": 7417371033600,
@@ -7065,19 +7563,19 @@
         "rom_unknown_size_count": 0
       },
       "[\"systems\", \"DVD-Video\"]": {
-        "collection_version": "2026-11-30 00-00-28",
+        "collection_version": "2026-12-08 15-53-38",
         "dat_count": 1,
         "disk_count": 0,
         "disk_size_bytes": 0,
         "disk_unknown_size_count": 0,
         "header_dates": [
-          "2026-11-30 00-00-28"
+          "2026-12-08 15-53-38"
         ],
         "header_versions": [
-          "2026-11-30 00-00-28"
+          "2026-12-08 15-53-38"
         ],
-        "rom_count": 3735,
-        "rom_size_bytes": 14419886319616,
+        "rom_count": 3742,
+        "rom_size_bytes": 14448383037440,
         "rom_unknown_size_count": 0
       },
       "[\"systems\", \"Datel PlayStation Cheat Device Updates\"]": {
@@ -7097,19 +7595,19 @@
         "rom_unknown_size_count": 0
       },
       "[\"systems\", \"Enhanced CD\"]": {
-        "collection_version": "2026-11-26 14-51-22",
+        "collection_version": "2026-12-04 01-01-35",
         "dat_count": 1,
         "disk_count": 0,
         "disk_size_bytes": 0,
         "disk_unknown_size_count": 0,
         "header_dates": [
-          "2026-11-26 14-51-22"
+          "2026-12-04 01-01-35"
         ],
         "header_versions": [
-          "2026-11-26 14-51-22"
+          "2026-12-04 01-01-35"
         ],
-        "rom_count": 4290,
-        "rom_size_bytes": 142355508189,
+        "rom_count": 4346,
+        "rom_size_bytes": 144430462791,
         "rom_unknown_size_count": 0
       },
       "[\"systems\", \"Fujitsu FM Towns series\"]": {
@@ -7241,19 +7739,19 @@
         "rom_unknown_size_count": 0
       },
       "[\"systems\", \"IBM PC compatible\"]": {
-        "collection_version": "2026-12-01 16-47-10",
+        "collection_version": "2026-12-08 15-53-39",
         "dat_count": 1,
         "disk_count": 0,
         "disk_size_bytes": 0,
         "disk_unknown_size_count": 0,
         "header_dates": [
-          "2026-12-01 16-47-10"
+          "2026-12-08 15-53-39"
         ],
         "header_versions": [
-          "2026-12-01 16-47-10"
+          "2026-12-08 15-53-39"
         ],
-        "rom_count": 203174,
-        "rom_size_bytes": 81705814571279,
+        "rom_count": 203561,
+        "rom_size_bytes": 81875221796418,
         "rom_unknown_size_count": 0
       },
       "[\"systems\", \"Incredible Technologies Eagle\"]": {
@@ -7465,96 +7963,96 @@
         "rom_unknown_size_count": 0
       },
       "[\"systems\", \"Microsoft Xbox - Extras\"]": {
-        "collection_version": "2026-11-29 23-20-48",
+        "collection_version": "2026-12-06 05-44-23",
         "dat_count": 1,
         "disk_count": 0,
         "disk_size_bytes": 0,
         "disk_unknown_size_count": 0,
         "header_dates": [
-          "2026-11-29 23-20-48"
+          "2026-12-06 05-44-23"
         ],
         "header_versions": [
-          "2026-11-29 23-20-48"
+          "2026-12-06 05-44-23"
         ],
         "rom_count": 8420,
         "rom_size_bytes": 17244160,
         "rom_unknown_size_count": 0
       },
       "[\"systems\", \"Microsoft Xbox 360 - Extras\"]": {
-        "collection_version": "2026-12-01 17-07-10",
+        "collection_version": "2026-12-08 15-54-06",
         "dat_count": 1,
         "disk_count": 0,
         "disk_size_bytes": 0,
         "disk_unknown_size_count": 0,
         "header_dates": [
-          "2026-12-01 17-07-10"
+          "2026-12-08 15-54-06"
         ],
         "header_versions": [
-          "2026-12-01 17-07-10"
+          "2026-12-08 15-54-06"
         ],
-        "rom_count": 15277,
-        "rom_size_bytes": 31287296,
+        "rom_count": 15292,
+        "rom_size_bytes": 31318016,
         "rom_unknown_size_count": 0
       },
       "[\"systems\", \"Microsoft Xbox 360\"]": {
-        "collection_version": "2026-12-01 17-07-10",
+        "collection_version": "2026-12-08 15-54-06",
         "dat_count": 1,
         "disk_count": 0,
         "disk_size_bytes": 0,
         "disk_unknown_size_count": 0,
         "header_dates": [
-          "2026-12-01 17-07-10"
+          "2026-12-08 15-54-06"
         ],
         "header_versions": [
-          "2026-12-01 17-07-10"
+          "2026-12-08 15-54-06"
         ],
-        "rom_count": 3758,
-        "rom_size_bytes": 29895392313488,
+        "rom_count": 3759,
+        "rom_size_bytes": 29904131160208,
         "rom_unknown_size_count": 0
       },
       "[\"systems\", \"Microsoft Xbox One\"]": {
-        "collection_version": "2026-11-30 07-17-50",
+        "collection_version": "2026-12-06 05-44-28",
         "dat_count": 1,
         "disk_count": 0,
         "disk_size_bytes": 0,
         "disk_unknown_size_count": 0,
         "header_dates": [
-          "2026-11-30 07-17-50"
+          "2026-12-06 05-44-28"
         ],
         "header_versions": [
-          "2026-11-30 07-17-50"
+          "2026-12-06 05-44-28"
         ],
         "rom_count": 1211,
         "rom_size_bytes": 37416448524288,
         "rom_unknown_size_count": 0
       },
       "[\"systems\", \"Microsoft Xbox Series X\"]": {
-        "collection_version": "2026-11-29 23-20-53",
+        "collection_version": "2026-12-06 05-44-29",
         "dat_count": 1,
         "disk_count": 0,
         "disk_size_bytes": 0,
         "disk_unknown_size_count": 0,
         "header_dates": [
-          "2026-11-29 23-20-53"
+          "2026-12-06 05-44-29"
         ],
         "header_versions": [
-          "2026-11-29 23-20-53"
+          "2026-12-06 05-44-29"
         ],
         "rom_count": 164,
         "rom_size_bytes": 6575417860096,
         "rom_unknown_size_count": 0
       },
       "[\"systems\", \"Microsoft Xbox\"]": {
-        "collection_version": "2026-11-29 23-20-48",
+        "collection_version": "2026-12-06 05-44-23",
         "dat_count": 1,
         "disk_count": 0,
         "disk_size_bytes": 0,
         "disk_unknown_size_count": 0,
         "header_dates": [
-          "2026-11-29 23-20-48"
+          "2026-12-06 05-44-23"
         ],
         "header_versions": [
-          "2026-11-29 23-20-48"
+          "2026-12-06 05-44-23"
         ],
         "rom_count": 2697,
         "rom_size_bytes": 20773110308247,
@@ -7737,48 +8235,48 @@
         "rom_unknown_size_count": 0
       },
       "[\"systems\", \"Nintendo GameCube\"]": {
-        "collection_version": "2026-11-30 07-17-10",
+        "collection_version": "2026-12-06 05-43-39",
         "dat_count": 1,
         "disk_count": 0,
         "disk_size_bytes": 0,
         "disk_unknown_size_count": 0,
         "header_dates": [
-          "2026-11-30 07-17-10"
+          "2026-12-06 05-43-39"
         ],
         "header_versions": [
-          "2026-11-30 07-17-10"
+          "2026-12-06 05-43-39"
         ],
         "rom_count": 2022,
         "rom_size_bytes": 2949387841536,
         "rom_unknown_size_count": 0
       },
       "[\"systems\", \"Nintendo Wii U\"]": {
-        "collection_version": "2026-11-12 14-32-39",
+        "collection_version": "2026-12-06 05-44-23",
         "dat_count": 1,
         "disk_count": 0,
         "disk_size_bytes": 0,
         "disk_unknown_size_count": 0,
         "header_dates": [
-          "2026-11-12 14-32-39"
+          "2026-12-06 05-44-23"
         ],
         "header_versions": [
-          "2026-11-12 14-32-39"
+          "2026-12-06 05-44-23"
         ],
         "rom_count": 542,
         "rom_size_bytes": 13563720630272,
         "rom_unknown_size_count": 0
       },
       "[\"systems\", \"Nintendo Wii\"]": {
-        "collection_version": "2026-11-29 14-00-48",
+        "collection_version": "2026-12-06 05-44-21",
         "dat_count": 1,
         "disk_count": 0,
         "disk_size_bytes": 0,
         "disk_unknown_size_count": 0,
         "header_dates": [
-          "2026-11-29 14-00-48"
+          "2026-12-06 05-44-21"
         ],
         "header_versions": [
-          "2026-11-29 14-00-48"
+          "2026-12-06 05-44-21"
         ],
         "rom_count": 3782,
         "rom_size_bytes": 17912444190720,
@@ -7993,19 +8491,19 @@
         "rom_unknown_size_count": 0
       },
       "[\"systems\", \"Sega Dreamcast\"]": {
-        "collection_version": "2026-12-01 16-07-10",
+        "collection_version": "2026-12-07 20-53-38",
         "dat_count": 1,
         "disk_count": 0,
         "disk_size_bytes": 0,
         "disk_unknown_size_count": 0,
         "header_dates": [
-          "2026-12-01 16-07-10"
+          "2026-12-07 20-53-38"
         ],
         "header_versions": [
-          "2026-12-01 16-07-10"
+          "2026-12-07 20-53-38"
         ],
-        "rom_count": 12644,
-        "rom_size_bytes": 1751820409219,
+        "rom_count": 12675,
+        "rom_size_bytes": 1753009029024,
         "rom_unknown_size_count": 0
       },
       "[\"systems\", \"Sega Lindbergh Satellite Terminal PC\"]": {
@@ -8105,19 +8603,19 @@
         "rom_unknown_size_count": 0
       },
       "[\"systems\", \"Sega Naomi\"]": {
-        "collection_version": "2026-11-25 04-39-10",
+        "collection_version": "2026-12-06 16-23-38",
         "dat_count": 1,
         "disk_count": 0,
         "disk_size_bytes": 0,
         "disk_unknown_size_count": 0,
         "header_dates": [
-          "2026-11-25 04-39-10"
+          "2026-12-06 16-23-38"
         ],
         "header_versions": [
-          "2026-11-25 04-39-10"
+          "2026-12-06 16-23-38"
         ],
-        "rom_count": 208,
-        "rom_size_bytes": 62107414959,
+        "rom_count": 216,
+        "rom_size_bytes": 64498277894,
         "rom_unknown_size_count": 0
       },
       "[\"systems\", \"Sega Nu 1.1\"]": {
@@ -8345,99 +8843,115 @@
         "rom_unknown_size_count": 0
       },
       "[\"systems\", \"Sony PlayStation 2\"]": {
-        "collection_version": "2026-11-30 07-17-36",
+        "collection_version": "2026-12-07 16-33-38",
         "dat_count": 1,
         "disk_count": 0,
         "disk_size_bytes": 0,
         "disk_unknown_size_count": 0,
         "header_dates": [
-          "2026-11-30 07-17-36"
+          "2026-12-07 16-33-38"
         ],
         "header_versions": [
-          "2026-11-30 07-17-36"
+          "2026-12-07 16-33-38"
         ],
         "rom_count": 15081,
         "rom_size_bytes": 28188015666084,
         "rom_unknown_size_count": 0
       },
-      "[\"systems\", \"Sony PlayStation 3\"]": {
-        "collection_version": "2026-11-30 07-17-41",
+      "[\"systems\", \"Sony PlayStation 3 - Decrypted\"]": {
+        "collection_version": "2026-12-08 08-53-38",
         "dat_count": 1,
         "disk_count": 0,
         "disk_size_bytes": 0,
         "disk_unknown_size_count": 0,
         "header_dates": [
-          "2026-11-30 07-17-41"
+          "2026-12-08 08-53-38"
         ],
         "header_versions": [
-          "2026-11-30 07-17-41"
+          "2026-12-08 08-53-38"
         ],
-        "rom_count": 4536,
-        "rom_size_bytes": 41199076869342,
+        "rom_count": 4437,
+        "rom_size_bytes": 40440584863744,
+        "rom_unknown_size_count": 0
+      },
+      "[\"systems\", \"Sony PlayStation 3\"]": {
+        "collection_version": "2026-12-08 08-53-38",
+        "dat_count": 1,
+        "disk_count": 0,
+        "disk_size_bytes": 0,
+        "disk_unknown_size_count": 0,
+        "header_dates": [
+          "2026-12-08 08-53-38"
+        ],
+        "header_versions": [
+          "2026-12-08 08-53-38"
+        ],
+        "rom_count": 4537,
+        "rom_size_bytes": 41215079384286,
         "rom_unknown_size_count": 0
       },
       "[\"systems\", \"Sony PlayStation 4\"]": {
-        "collection_version": "2026-12-01 05-17-10",
+        "collection_version": "2026-12-08 11-14-03",
         "dat_count": 1,
         "disk_count": 0,
         "disk_size_bytes": 0,
         "disk_unknown_size_count": 0,
         "header_dates": [
-          "2026-12-01 05-17-10"
+          "2026-12-08 11-14-03"
         ],
         "header_versions": [
-          "2026-12-01 05-17-10"
+          "2026-12-08 11-14-03"
         ],
-        "rom_count": 3741,
-        "rom_size_bytes": 81947197517824,
+        "rom_count": 3745,
+        "rom_size_bytes": 82030269050880,
         "rom_unknown_size_count": 0
       },
       "[\"systems\", \"Sony PlayStation 5\"]": {
-        "collection_version": "2026-11-24 21-39-10",
+        "collection_version": "2026-12-07 11-53-38",
         "dat_count": 1,
         "disk_count": 0,
         "disk_size_bytes": 0,
         "disk_unknown_size_count": 0,
         "header_dates": [
-          "2026-11-24 21-39-10"
+          "2026-12-07 11-53-38"
         ],
         "header_versions": [
-          "2026-11-24 21-39-10"
+          "2026-12-07 11-53-38"
         ],
-        "rom_count": 592,
-        "rom_size_bytes": 28683196432384,
+        "rom_count": 597,
+        "rom_size_bytes": 28933704122368,
         "rom_unknown_size_count": 0
       },
       "[\"systems\", \"Sony PlayStation Portable\"]": {
-        "collection_version": "2026-11-30 04-48-38",
+        "collection_version": "2026-12-07 12-13-38",
         "dat_count": 1,
         "disk_count": 0,
         "disk_size_bytes": 0,
         "disk_unknown_size_count": 0,
         "header_dates": [
-          "2026-11-30 04-48-38"
+          "2026-12-07 12-13-38"
         ],
         "header_versions": [
-          "2026-11-30 04-48-38"
+          "2026-12-07 12-13-38"
         ],
-        "rom_count": 3546,
-        "rom_size_bytes": 3418803544064,
+        "rom_count": 3547,
+        "rom_size_bytes": 3420528943104,
         "rom_unknown_size_count": 0
       },
       "[\"systems\", \"Sony PlayStation\"]": {
-        "collection_version": "2026-11-30 20-37-34",
+        "collection_version": "2026-12-07 16-23-38",
         "dat_count": 1,
         "disk_count": 0,
         "disk_size_bytes": 0,
         "disk_unknown_size_count": 0,
         "header_dates": [
-          "2026-11-30 20-37-34"
+          "2026-12-07 16-23-38"
         ],
         "header_versions": [
-          "2026-11-30 20-37-34"
+          "2026-12-07 16-23-38"
         ],
         "rom_count": 60512,
-        "rom_size_bytes": 5071418419445,
+        "rom_size_bytes": 5071418419488,
         "rom_unknown_size_count": 0
       },
       "[\"systems\", \"Sun Microsystems Ultra\"]": {
@@ -8587,21 +9101,21 @@
     },
     "teknoparrot": {
       "TeknoParrot Collection": {
-        "collection_version": "2026-11-28",
+        "collection_version": "2026-12-07",
         "dat_count": 1,
         "disk_count": 0,
         "disk_size_bytes": 0,
         "disk_unknown_size_count": 0,
         "header_dates": [
-          "2026-11-28"
+          "2026-12-07"
         ],
         "header_versions": [],
-        "rom_count": 3596278,
-        "rom_size_bytes": 3708351453183,
+        "rom_count": 3686547,
+        "rom_size_bytes": 3726429607238,
         "rom_unknown_size_count": 0
       },
       "TeknoParrot Supplementary": {
-        "collection_version": "2026-11-28",
+        "collection_version": "2026-12-07",
         "dat_count": 1,
         "disk_count": 0,
         "disk_size_bytes": 0,
