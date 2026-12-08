@@ -7,7 +7,8 @@ from .deployment_manifest import SOURCES
 def build_parser():
     parser = argparse.ArgumentParser(
         prog="dat-curator",
-        description="Curated DAT acquisition and deployment helper for ROM managers.",
+        description="Curated DAT acquisition and deployment helper for ROM managers. "
+        "The GUI is recommended; command-line workflows are experimental.",
     )
 
     subparsers = parser.add_subparsers(
@@ -110,7 +111,7 @@ def build_parser():
 
     subparsers.add_parser(
         "gui",
-        help="Launch the experimental Tkinter GUI.",
+        help="Launch the recommended graphical interface.",
     )
 
     parser.add_argument(
