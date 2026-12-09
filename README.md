@@ -26,7 +26,7 @@ directory structures supported by those applications.
 does it scan, verify, rebuild or modify ROM collections. It maintains the
 metadata used by applications that perform those tasks.
 
-> **Current version:** v0.9.0 · **Python:** 3.10 or newer
+> **Current version:** v1.0.0 · **Python:** 3.10 or newer
 >
 > Developed and tested primarily on Windows. Familiarity with DAT collections
 > and your chosen ROM manager is recommended.
