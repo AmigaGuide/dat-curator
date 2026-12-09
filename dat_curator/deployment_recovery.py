@@ -212,10 +212,14 @@ def _inspect_action(
 
     if status == "missing":
         if action["action"] == "remove":
-            # A removal never deletes directories. A missing parent
-            # indicates a separate filesystem change.
+            # Empty deployment directories may be pruned after a
+            # successful commit. Before commitment, a missing parent
+            # still indicates an unexpected filesystem change.
             try:
-                require_directory(destination.parent)
+                if phase == "committed":
+                    require_directory(Path(destination_root))
+                else:
+                    require_directory(destination.parent)
             except DeploymentExecutionError:
                 result["state"] = "unexpected"
                 return result
